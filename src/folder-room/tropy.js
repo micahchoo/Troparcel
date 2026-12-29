@@ -11,8 +11,9 @@ const stem = name => String(name || '').replace(/\.[^.]*$/, '')
 
 /** One Tropy project, read and written as the entries plan.js works on. */
 class Tropy {
-  constructor(adapter) {
-    this.adapter = adapter
+  /** `tag` marks what this member makes as theirs (member-file.js). */
+  constructor(adapter, tag) {
+    Object.assign(this, { adapter, tag })
     this.uuids = new Map() // local id → the uuid it gets if it is published
   }
 
@@ -23,7 +24,7 @@ class Tropy {
     for (let [key, k] of known) if (key.startsWith('selection ')) selections.set(Number(k.id), key.slice(10))
     let uuid = (kind, id) => {
       let at = `${kind} ${id}`
-      if (!this.uuids.has(at)) this.uuids.set(at, randomUUID())
+      if (!this.uuids.has(at)) this.uuids.set(at, `${this.tag}-${randomUUID()}`)
       return this.uuids.get(at)
     }
 

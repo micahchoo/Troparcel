@@ -15,25 +15,26 @@ const isShipped = uri => !uri || SHIPPED.has(uri)
 /**
  * Photos that travel with the room, so that a member who lacks an item gets
  * it. One member's file describes each item, in an entry `item <checksum>`;
- * the photo itself is `photos/<md5>`, named as Tropy names it. The item's
+ * the photo itself is `photos/<md5>`, named as Tropy names it, or sealed
+ * under a name that says nothing in a private room. The item's
  * notes, tags and fields follow by the ordinary rounds.
  */
 class Photos {
-  constructor({ adapter, logger, room, dir, had }) {
-    Object.assign(this, { adapter, logger, room: path.join(room, 'photos'), dir, waiting: 0 })
+  constructor({ adapter, logger, room, dir, roomKey = null, had }) {
+    Object.assign(this, { adapter, logger, roomKey, room: path.join(room, 'photos'), dir, waiting: 0 })
     this.had = new Set(had || []) // every photo this project ever held: never import one again
     this.copied = new Set()
     this.failed = new Set()
   }
 
   /** Describe the items nobody describes yet, and copy the photos of mine. */
-  async share({ known, files, me, fresh }) {
+  async share({ known, files, me, restore }) {
     let described = new Set()
     for (let f of files) {
       for (let [key, e] of Object.entries(f.entries)) {
         if (!key.startsWith('item ')) continue
-        if (f.name === me && fresh) known.set(key, { by: me, at: e.at, v: e.v })
-        if (f.name !== me || fresh) for (let p of e.v.photos) described.add(p.checksum)
+        if (f.name === me && restore) known.set(key, { by: me, at: e.at, v: e.v })
+        if (f.name !== me || restore) for (let p of e.v.photos) described.add(p.checksum)
       }
     }
     for (let [key, k] of known) if (key.startsWith('item ')) for (let p of k.v.photos) described.add(p.checksum)
@@ -57,11 +58,12 @@ class Photos {
     for (let [key, k] of known) if (key.startsWith('item ')) for (let p of k.v.photos) mine.add(p.checksum)
     for (let p of Object.values(this.adapter._getState().photos)) {
       if (!mine.has(p.checksum) || this.copied.has(p.checksum) || (p.protocol && p.protocol !== 'file')) continue
-      let to = path.join(this.room, p.checksum)
+      let to = this.shared(p.checksum)
       try {
         if (!fs.existsSync(to)) {
           await fs.promises.mkdir(this.room, { recursive: true })
-          await fs.promises.copyFile(p.path, `${to}.part`)
+          if (this.roomKey) await fs.promises.writeFile(`${to}.part`, this.roomKey.sealPhoto(await fs.promises.readFile(p.path)))
+          else await fs.promises.copyFile(p.path, `${to}.part`)
           await fs.promises.rename(`${to}.part`, to)
         }
         this.copied.add(p.checksum)
@@ -98,6 +100,8 @@ class Photos {
     return done
   }
 
+  shared(checksum) { return path.join(this.room, this.roomKey ? this.roomKey.photoName(checksum) : checksum) }
+
   /** Local copies of the photos, or null while the sync app still brings one. */
   async fetch(photos) {
     let paths = []
@@ -106,7 +110,10 @@ class Photos {
       let to = path.join(this.dir, p.checksum + extension(p))
       if (!fs.existsSync(to)) {
         let bytes
-        try { bytes = await fs.promises.readFile(path.join(this.room, p.checksum)) } catch { return null }
+        try {
+          bytes = await fs.promises.readFile(this.shared(p.checksum))
+          if (this.roomKey) bytes = this.roomKey.openPhoto(bytes)
+        } catch { return null }
         if (crypto.createHash('md5').update(bytes).digest('hex') !== p.checksum) return null
         await fs.promises.mkdir(this.dir, { recursive: true })
         await fs.promises.writeFile(`${to}.part`, bytes)

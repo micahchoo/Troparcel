@@ -7,6 +7,7 @@ const { StoreAdapter } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
+const { Signer, RoomKey } = require('./keys')
 const { kindOf, placeOf, nameOf } = require('./plan')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -33,7 +34,7 @@ class FolderRoom {
     this.journal = options.journal || new Journal()
     this.adapter = new StoreAdapter(store, logger)
     this.dataDir = options.dataDir || path.join(os.homedir(), '.troparcel')
-    this.user = String(options.userId || os.userInfo().username)
+    this.user = String(options.userId || os.userInfo().username).normalize('NFC')
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
@@ -59,8 +60,9 @@ class FolderRoom {
     this.poll = setInterval(() => this.background(), this.options.filePollInterval)
   }
 
-  /** Finishes the round in progress; what it did is saved. */
+  /** Finishes the round in progress, and sends what waited for its turn. */
   async stop() {
+    if (this.sync && this.sync.folder.waiting) await this.share().catch(() => {})
     this.stopping = true
     clearTimeout(this.debounce)
     clearInterval(this.poll)
@@ -75,7 +77,7 @@ class FolderRoom {
     return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, true).catch(() => {})
   }
 
-  share() { return this.run({ send: true, receive: false }) }
+  share() { return this.run({ send: true, receive: false, urgent: true }) }
   receive() { return this.run({ send: false, receive: true }) }
 
   run(what, ifChanged = false) {
@@ -94,7 +96,8 @@ class FolderRoom {
       let stamp = this.sync.folder.stamp()
       let now = this.store.getState()
       let photosComing = this.sync.photos && this.sync.photos.waiting > 0 // the stamp does not cover photos
-      if (ifChanged && !photosComing && stamp === this.stamp && SLICES.every(s => now[s] === this.seen[s])) {
+      let waiting = this.sync.hold || this.sync.folder.due
+      if (ifChanged && !photosComing && !waiting && stamp === this.stamp && SLICES.every(s => now[s] === this.seen[s])) {
         this.lastSync = new Date()
         return []
       }
@@ -105,7 +108,7 @@ class FolderRoom {
       this.say(done)
       if (this.sync.elsewhere && !this.saidElsewhere) {
         this.saidElsewhere = true
-        this.journal.problem(`Another computer also shares this project as “${this.user}”. If that is not you, choose another name.`)
+        this.journal.problem(`Your file in the shared folder was newer than what this computer knew: you also use this project on another computer, or it was put back from a backup. The two were joined. What you deleted on one of them may be back.`)
       }
       if (this.state !== 'connected') this.logger.info(`Troparcel: in step with ${this.sync.folder.dir}`)
       this.state = 'connected'
@@ -120,7 +123,7 @@ class FolderRoom {
   }
 
   open(project) {
-    let { syncFolder, sharePhotos, syncDeletions } = this.options
+    let { syncFolder, sharePhotos, syncDeletions, roomKey } = this.options
     let dir = syncFolder ? findRoomFolder(syncFolder) : this.options.syncDir
     if (!dir) throw new Error(`There is no folder named “${syncFolder}” in a sync folder on this computer.`)
     // One person may share several projects in one room: a file for each.
@@ -131,6 +134,8 @@ class FolderRoom {
       logger: this.logger,
       dir,
       me,
+      signer: Signer.load(path.join(this.dataDir, 'keys'), me),
+      roomKey: roomKey ? new RoomKey(roomKey) : null,
       stateFile: path.join(this.dataDir, 'rooms', `${place}.json`),
       shares: key => this.shares(key),
       shareDeletions: syncDeletions,
@@ -179,7 +184,7 @@ class FolderRoom {
     })
     this.queue = turn.catch(() => {})
     await turn
-    await this.run({ send: this.options.syncMode !== 'pull', receive: false })
+    await this.run({ send: this.options.syncMode !== 'pull', receive: false, urgent: true })
   }
 
   titleOf(place) {
@@ -243,14 +248,13 @@ class FolderRoom {
 
   dashboardStatus() {
     let open = this.sync && this.sync.local
-    let copying = open && this.sync.unreadable.length
-      ? [{ at: Date.now(), count: 1, text: `Your sync app is still copying: ${this.sync.unreadable.join(', ')}.` }] : []
+    let files = this.sync ? this.sync.folder.problems().map(text => ({ at: Date.now(), count: 1, text })) : []
     return {
       ...this.getStatus(),
       user: this.user,
       members: open ? this.members() : [],
       recent: this.journal.recent(),
-      problems: [...copying, ...this.journal.problems()],
+      problems: [...files, ...this.journal.problems()],
       conflicts: open ? this.conflicts() : [],
       unmatched: open ? this.unmatched() : { count: 0, examples: [] },
       photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0,

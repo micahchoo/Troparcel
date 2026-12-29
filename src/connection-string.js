@@ -11,7 +11,7 @@
  *
  * `?photos=1` makes a project room: photos travel too (`sharePhotos`).
  * `?key=<43 characters>` makes a private room (`roomKey`): anyone with the
- * invite can read it, so share it like a password.
+ * invite can read it, so send it like a password.
  *
  * @returns {{ syncFolder?, syncDir?, sharePhotos?, roomKey? } | null} null: not an invite
  */

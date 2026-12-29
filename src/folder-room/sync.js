@@ -2,9 +2,9 @@
 
 const fs = require('fs')
 const path = require('path')
-const { randomUUID } = require('crypto')
 const { plan, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
+const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
 const { Photos } = require('./photos')
 const { Copies } = require('./copies')
@@ -15,70 +15,75 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  * Keeps one Tropy project and one shared folder in step. One round: read,
  * plan, write.
  *
+ *   signer           this person's key (keys.js)
+ *   roomKey          set: a private room
  *   shares(key)      false for entries this member's settings keep apart
  *   shareDeletions   false: what is deleted here stays for the others
  *   copiesFile       where what a round replaces or removes is copied first
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
-  constructor({ adapter, logger, dir, me, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, stateFile, shares, shareDeletions, differences: [], waiting: new Set(), unreadable: [] })
-    this.tropy = new Tropy(adapter)
+  constructor({ adapter, logger, dir, me, signer, roomKey = null, now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
+    Object.assign(this, { logger, me, stateFile, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
+    this.tropy = new Tropy(adapter, tagOf(me))
     let saved = null
     try { saved = JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { /* first time here */ }
     this.fresh = !saved
     this.known = new Map(saved ? saved.known : [])
-    this.folder = new Folder(dir, me, saved ? saved.device : randomUUID())
-    this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, had: saved && saved.had })
+    this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
+    this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had })
     this.copies = new Copies(copiesFile)
     this.warned = new Set()
   }
 
   /**
    * One round. `send` writes this member's file, `receive` changes Tropy;
-   * what one leaves out, a later round does. Returns what changed here:
-   * [{ do, key, by }].
+   * what one leaves out, a later round does. `urgent`: send now, however
+   * large the file. Returns what changed here: [{ do, key, by }].
    */
-  async round({ send = true, receive = true } = {}) {
-    let { files, unreadable, elsewhere } = this.folder.read()
+  async round({ send = true, receive = true, urgent = false } = {}) {
+    let { files, newer, hold } = this.folder.read({ joining: this.fresh })
     this.files = files
-    this.unreadable = unreadable
-    if (this.fresh && unreadable.length) return [] // never join half a room
-    // Another computer wrote our file since: our record is of an older
-    // project. Start again from the file, as on a first round.
-    if (elsewhere && !this.fresh) { this.fresh = true; this.known = new Map() }
-    this.elsewhere = this.elsewhere || elsewhere
-
-    let local = this.tropy.read(this.known)
-    this.local = local
-    // What the settings keep apart is not read, and what is known of it is
-    // kept: a setting turned off must not look like everything deleted.
-    let apart = [...this.known].filter(([key]) => !this.shares(key))
-    let { known, ops, differences, waiting } = plan({
-      me: this.me,
-      local: {
-        ...local,
-        shared: new Map([...local.shared].filter(([key]) => this.shares(key))),
-        owned: local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`))
-      },
-      known: new Map([...this.known].filter(([key]) => this.shares(key))),
-      files: files.map(f => ({ ...f, entries: Object.fromEntries(Object.entries(f.entries).filter(([key]) => this.shares(key))) })),
-      fresh: this.fresh,
-      shareDeletions: this.shareDeletions
-    })
-    for (let [key, k] of apart) known.set(key, k)
-    this.known = known
+    this.hold = hold
+    if (hold) return [] // never join half a room
+    if (newer) { // take in what my file knows and my record does not, before I write it again
+      this.elsewhere = true
+      let { ops } = this.plan(files, true)
+      await this.apply(ops.filter(op => op.by === this.me), this.local)
+    }
+    let { ops, differences, waiting } = this.plan(files, this.fresh)
+    let { known, local } = this
     this.differences = differences
     this.waiting = waiting
     if (send) {
-      if (this.photos) await this.photos.share({ known, files, me: this.me, fresh: this.fresh })
-      this.folder.write({ entries: fileOf(this.me, known), items: local.groups })
+      if (this.photos) await this.photos.share({ known, files, me: this.me, restore: this.fresh || newer })
       this.fresh = false
+      await this.folder.write({ entries: fileOf(this.me, known), items: local.groups }, { urgent, save: () => this.save() })
     }
     let done = receive && ops.length ? await this.apply(ops, local) : []
     if (receive && this.photos) done.push(...await this.photos.importMissing(files))
     this.save()
     return done
+  }
+
+  /** Read Tropy, and decide. Sets `local` and `known`. */
+  plan(files, restore) {
+    this.local = this.tropy.read(this.known)
+    // What the settings keep apart is not read, and what is known of it is
+    // kept: a setting turned off must not look like everything deleted.
+    let shared = entries => [...entries].filter(([key]) => this.shares(key))
+    let apart = [...this.known].filter(([key]) => !this.shares(key))
+    let { known, ...rest } = plan({
+      me: this.me,
+      local: { ...this.local, shared: new Map(shared(this.local.shared)), owned: this.local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) },
+      known: new Map(shared(this.known)),
+      files: files.map(f => ({ ...f, entries: Object.fromEntries(shared(Object.entries(f.entries))) })),
+      restore,
+      shareDeletions: this.shareDeletions
+    })
+    for (let [key, k] of apart) known.set(key, k)
+    this.known = known
+    return rest
   }
 
   async apply(ops, local) {
@@ -178,7 +183,7 @@ class Sync {
   save() {
     fs.mkdirSync(path.dirname(this.stateFile), { recursive: true })
     fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({
-      device: this.folder.device, known: [...this.known], ...(this.photos ? { had: [...this.photos.had] } : {})
+      ...this.folder.state(), known: [...this.known], ...(this.photos ? { had: [...this.photos.had] } : {})
     }))
     fs.renameSync(`${this.stateFile}.tmp`, this.stateFile)
   }

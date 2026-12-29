@@ -171,7 +171,7 @@ describe('plugin', () => {
     it('is a problem on the page, and nothing is written', async () => {
       let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-refused-'))
       for (let [connection, says] of [
-        [`troparcel://file${dir}?key=${'k'.repeat(43)}`, /private room/],
+        [`troparcel://file${dir}?key=tooshort`, /not complete/],
         ['troparcel://ws/host:2468/letters', /not an invite to a shared folder/]
       ]) {
         let plugin = new TroparcelPlugin({ autoSync: false, userId: 'ada', connection }, mockContext({ window: { store: fakeTropy().store } }))

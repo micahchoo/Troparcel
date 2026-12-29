@@ -66,11 +66,11 @@ function sameThing(kind, mine, theirs, by) {
  *                wrote it. v: only on my own entries, and what my file holds.
  *                parked: mine, but not in this Tropy (yet): kept in my file.
  * @param files   [{ name, entries: { key: { at, v } }, items: { rep: [checksum] } }]
- * @param fresh   no record here yet: my own file, if any, is work to bring back
+ * @param restore my own file may hold work this computer has no record of: bring it back
  * @param shareDeletions  false: what I delete stays in my file, so others keep it
  * @returns { known, ops, differences, waiting }
  */
-function plan({ me, local, known: before, files, fresh = false, shareDeletions = true }) {
+function plan({ me, local, known: before, files, restore = false, shareDeletions = true }) {
   let known = new Map()
   let ops = []
   let differences = []
@@ -101,7 +101,7 @@ function plan({ me, local, known: before, files, fresh = false, shareDeletions =
 
   let theirs = new Map() // key → the latest { at, v, by }
   let authors = new Set()
-  let said = files.filter(f => f.name !== me || fresh)
+  let said = files.filter(f => f.name !== me || restore)
   for (let { name, entries, items } of [...said, { name: me, entries: parked }]) {
     authors.add(name)
     for (let [raw, e] of Object.entries(entries)) {
@@ -146,15 +146,16 @@ function plan({ me, local, known: before, files, fresh = false, shareDeletions =
     let tie = r && k && r.at === k.at && digest(kind, r.v) !== k.src
     let ahead = r && (!k || r.at > k.at)
 
-    if (ahead && now === digest(kind, r.v)) known.set(key, { by: r.by, at: r.at, seen: now, src: now })
+    if (ahead && now === digest(kind, r.v)) known.set(key, { by: r.by, at: r.at, seen: now, src: now, ...(r.by === me ? { v: r.v } : {}) })
     else if (ahead && !edited) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
-    else if (edited) mine(key, ahead || tie ? r.at : (k ? k.at : 0) + 1, v && { ...v, auto: undefined })
+    else if (edited) mine(key, ahead || tie ? r.at + (r.by === me ? 1 : 0) : (k ? k.at : 0) + 1, v && { ...v, auto: undefined })
     // The two who tie each keep their own; everyone else follows the same one of them.
-    else if (tie && k.by !== me) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
+    // A tie with my own file is another computer of mine: follow it.
+    else if (tie && (k.by !== me || r.by === me)) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
     else if (tie && kind !== 'field' && r.v && !v) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at }) // adding beats removing
 
     let after = known.get(key)
-    if (kind === 'field' && r && after && after.by === me && r.at === after.at && digest(kind, r.v) !== after.src) {
+    if (kind === 'field' && r && r.by !== me && after && after.by === me && r.at === after.at && digest(kind, r.v) !== after.src) {
       differences.push({ key, mine: v && v.text, theirs: r.v && r.v.text, by: r.by, at: r.at })
     }
   }

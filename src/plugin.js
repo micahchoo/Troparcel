@@ -17,6 +17,7 @@
  */
 
 const { FolderRoom } = require('./folder-room/room')
+const { RoomKey } = require('./folder-room/keys')
 const { parseConnectionString } = require('./connection-string')
 const { findRoomFolder } = require('./sync-folders')
 const { Journal } = require('./journal')
@@ -221,8 +222,7 @@ class TroparcelPlugin {
 
   _newEngine() {
     let { connectionGiven, syncFolder, syncDir, roomKey } = this.options
-    // A private room's files must never be written in the clear.
-    if (roomKey) throw new Error('this version of Troparcel cannot open a private room. Nothing was read or shared.')
+    if (roomKey) new RoomKey(roomKey) // an invite cut short is no private room
     if (!syncFolder && !syncDir) throw new Error(`“${connectionGiven}” is not an invite to a shared folder. It starts with troparcel://folder/ or troparcel://file/.`)
     return new FolderRoom(this.options, this.context.logger, this._store())
   }
@@ -295,7 +295,7 @@ class TroparcelPlugin {
 
   getStatus() {
     let options = { ...this.options }
-    if (options.roomKey) options.roomKey = '***'
+    if (options.roomKey) options.roomKey = options.connectionGiven = '***'
     delete options.journal
     return {
       version: require('../package.json').version,
