@@ -11,6 +11,9 @@
   landed on the wrong part, for everyone. This was a known limit of 7.0.0.
 - Fixed: while Tropy's window was minimised, what a colleague shared took up to a
   minute to arrive. It now takes a few seconds, as with the window open.
+- What a colleague shared shows at once, where the folder tells Troparcel that a
+  file came in. On Windows, and on most network drives, it still takes up to 5
+  seconds.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

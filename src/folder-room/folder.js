@@ -49,6 +49,7 @@ class Folder {
     this.kept = [] // what of mine cannot be shared
     this.accepts = entryCheck(me)
     this.waiting = false // a change waits for nextWrite
+    this.watcher = null
   }
 
   state() { return { pins: [...this.pins], revs: [...this.revs] } }
@@ -68,7 +69,10 @@ class Folder {
    */
   async changed() {
     let { seen } = this
-    let names = await fs.promises.readdir(this.dir).catch(() => { throw this.missing() })
+    let names = await fs.promises.readdir(this.dir).catch(() => {
+      this.unwatch() // it would watch the folder that is gone, not the one that comes back
+      throw this.missing()
+    })
     names = names.filter(isMemberFile)
     if (names.length !== seen.size) return true
     for (let n of names) {
@@ -76,6 +80,36 @@ class Folder {
       if (stamp !== seen.get(n)) return true
     }
     return this.completed()
+  }
+
+  /**
+   * Call `tell` when someone else's file may have changed, until unwatch().
+   * It is a hint and may never come: a network drive tells only what this
+   * computer did, and a system may have no watches left. So keep looking, and
+   * call this after each look: it starts again when it has stopped. Only after
+   * a look that was answered: a drive that is gone would stop Tropy here.
+   *
+   * Not on Windows: libuv 1.52, which Tropy 1.18 has, can end the whole
+   * program at an event there (libuv issue 5010), and no catch stops that.
+   * Let it in once Tropy has libuv 1.53, with the fix, and someone has tried it.
+   */
+  watch(tell) {
+    if (this.watcher || process.platform === 'win32') return
+    try {
+      let dir = path.resolve(this.dir) // without a slash at its end, or its own events have no name
+      this.watcher = fs.watch(dir, { persistent: false }, (_, name) => {
+        if (name === path.basename(dir)) return this.unwatch() // the folder itself: moved or removed
+        if (name && (!isMemberFile(name) || name === this.own)) return
+        if (this.unread.has(name)) this.recheckAt = 0 // it may be whole now, with the stamp it had
+        tell()
+      })
+      this.watcher.on('error', () => this.unwatch())
+    } catch { /* the next look tries again */ }
+  }
+
+  unwatch() {
+    if (this.watcher) this.watcher.close()
+    this.watcher = null
   }
 
   /** Does a file that could not be taken hold something else by now, though its stamp is the same? */
