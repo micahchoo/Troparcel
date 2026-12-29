@@ -203,16 +203,19 @@ function apartFrom(groups, items) {
 }
 
 /** In most rounds no item was regrouped, and a large project has tens of thousands of keys to look at. */
-function isRegrouped(known, local, former = {}) {
-  for (let [rep, photos] of Object.entries(former)) {
+function isRegrouped(known, local, former) {
+  for (let [rep, photos] of Object.entries(former || {})) {
     if (photos.some(p => (local.items.get(p) || rep) !== rep)) return true
   }
-  for (let [rep, photos] of Object.entries(local.groups)) if (photos.length > (former[rep] || [rep]).length) return true
+  for (let [rep, photos] of Object.entries(former ? local.groups : {})) {
+    let was = former[rep] || [rep] // both are sorted
+    if (photos.length !== was.length || photos.some((p, i) => p !== was[i])) return true
+  }
   for (let key of known.keys()) {
     let photo = itemPhoto(key)
     if (!photo) continue
     let rep = local.items.get(photo)
-    if (rep ? rep !== photo : former[photo]) return true
+    if (rep ? rep !== photo : former && former[photo]) return true
     if ((local.shared.get(key) || {}).auto) return true // it may have come with a photo
   }
   return false
