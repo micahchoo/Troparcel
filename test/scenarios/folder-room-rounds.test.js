@@ -664,6 +664,7 @@ test('a drive that does not answer: Tropy can still close, and nothing runs afte
   let drive = stuck(t, g.shared)
   let look = ada.sync()
   await drive.reached
+  await ada.note('<p>Typed just before closing</p>')
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let stopped = ada.room.stop()
   t.mock.timers.tick(2000)
@@ -688,6 +689,66 @@ test('a project that closes while the drive is slow deletes nothing', async t =>
   await look
   await ben.sync()
   assert.deepEqual(ben.notes(), ['Keep me— ada', 'News'])
+})
+
+test('a file that is replaced while a round reads it is read again', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  let before = fs.readFileSync(ada.file())
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  let file = ada.file(), after = fs.readFileSync(file)
+  fs.writeFileSync(file, before)
+  let { readFileSync } = fs
+  let mock = t.mock.method(fs, 'readFileSync', (from, ...rest) => {
+    let bytes = readFileSync(from, ...rest)
+    if (from === file) fs.writeFileSync(file, after)
+    return bytes
+  })
+  await ben.sync()
+  mock.mock.restore()
+  assert.deepEqual(ben.notes(), [])
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+})
+
+test('what my other computer puts there just after I wrote is taken in', async t => {
+  let start = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.note('<p>Desk</p>'); await ada.sync()
+  fs.cpSync(path.join(g.dir, 'home-ada', 'keys'), path.join(g.dir, 'home-laptop', 'keys'), { recursive: true })
+  let laptop = await g.join('ada', { home: 'laptop' })
+  await ada.sync(); await laptop.sync()
+  let file = ada.file(), mine = fs.readFileSync(file)
+  t.mock.timers.tick(10000)
+  await laptop.title('Set on the laptop'); await laptop.sync()
+  let theirs = fs.readFileSync(file)
+  fs.writeFileSync(file, mine)
+  t.mock.timers.setTime(start + 1000)
+  let { renameSync } = fs
+  let mock = t.mock.method(fs, 'renameSync', (from, to) => { renameSync(from, to); if (to === file) fs.writeFileSync(file, theirs) })
+  await ada.note('<p>Desk again</p>'); await ada.sync()
+  mock.mock.restore()
+  await ada.sync()
+  assert.equal(ada.titled(), 'Set on the laptop')
+})
+
+test('another project opened in the window while the drive is slow: nothing of the first is deleted', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await ada.note('<p>Keep me</p>'); await g.settle(ada, ben)
+  let drive = stuck(t, g.shared)
+  let look = ada.sync()
+  await drive.reached
+  let other = fakeTropy()
+  seedItem(other, { id: 1, photos: ['c1'] })
+  ada.tropy.replace({ ...other.state(), project: { ...other.state().project, id: 'second-project' } })
+  drive.answer()
+  await look; await ada.sync()
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['Keep me— ada'])
 })
 
 test('a folder that goes away during a look is a problem on the page, until it is back', async t => {

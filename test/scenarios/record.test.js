@@ -85,6 +85,31 @@ test('one edit in a large project does not write the whole record, for its autho
   } finally { fs.writeFileSync = write }
 })
 
+test('a power cut that takes the last saves from the log, one or all of them: nothing is lost, doubled or brought back', async t => {
+  for (let who of ['ada', 'ben']) for (let lost = 1, more = true; more; lost++) {
+    let r = room(t)
+    let ada = r.join('ada'), ben = r.join('ben')
+    for (let text of ['edited', 'deleted', 'kept']) await ada.note(`<p>${text}</p>`)
+    await ada.field('Old'); await ben.note('<p>ben’s</p>'); await r.settle()
+    let p = who === 'ada' ? ada : ben, [file, log] = files(r, p)
+    let whole = fs.readFileSync(file)
+    ada.rewrite('edited twice', 'edited'); await ada.round(); await ben.round()
+    await ada.field('New'); await ben.note('<p>ben’s new</p>'); await ada.round(); await ben.round()
+    await ada.cmd('note.delete', [ada.tropy.notes().find(q => q.text === 'deleted').id]); await ada.note('<p>new</p>')
+    await ada.round(); await ben.round()
+    assert.deepEqual(fs.readFileSync(file), whole, 'all of that is in the log')
+    let lines = fs.readFileSync(log, 'utf8').split('\n').slice(0, -1)
+    more = lost < lines.length
+    fs.writeFileSync(log, lines.slice(0, -lost).map(line => `${line}\n`).join(''))
+    p.restart(); await r.settle()
+
+    let at = `${who}, ${lost} of ${lines.length} lines lost`
+    assert.deepEqual(ada.notes(), ['ben’s new— ben', 'ben’s— ben', 'edited twice', 'kept', 'new'].sort(), at)
+    assert.deepEqual(ben.notes(), ['ben’s', 'ben’s new', 'edited twice— ada', 'kept— ada', 'new— ada'].sort(), at)
+    assert.deepEqual([ada.title(), ben.title()], ['New', 'New'], at)
+  }
+})
+
 test('a settled difference stays settled when Tropy closes at once', async t => {
   let r = room(t)
   let ada = r.join('ada'), ben = r.join('ben')
