@@ -143,7 +143,7 @@ test('items whose photos were added, merged or split still find each other', asy
 })
 
 /** A sync app between four folders: late, out of order, half-written. */
-test('random groups always end in step', async t => {
+test('random groups always end in step, and nobody publishes a title they did not type, though Tropy fails to save one in four', async t => {
   // SEEDS=300 FROM=301 runs seeds 301 to 600: more groups, side by side
   let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 40
   for (let seed = from; seed < from + seeds; seed++) {
@@ -159,25 +159,36 @@ test('random groups always end in step', async t => {
         fs.writeFileSync(path.join(r.dir, to, f), half ? body.subarray(0, body.length >> 1) : body)
       }
     }
+    let breaks = p => { p.tropy.fails = a => shaky && a.type.startsWith('metadata.') && rand(4) === 0 ? 'SQLITE_BUSY' : null }
     let people = names.slice(0, 2).map(n => r.join(n, ['c0', 'c1', 'c2'], { folder: n }))
+    let shaky = true, typed = new Set()
+    for (let p of people) breaks(p)
     let expect = new Set(), own = new Map(), n = 0
     for (let step = 0; step < 60; step++) {
-      if (step === 20 || step === 40) people.push(r.join(names[people.length], ['c0', 'c1', 'c2'], { folder: names[people.length] }))
+      if (step === 20 || step === 40) people.push(r.join(names[people.length], ['c0', 'c1', 'c2'], { folder: names[people.length] })), breaks(people.at(-1))
       let p = people[rand(people.length)], i = rand(3)
       let mine = p.tropy.notes().filter(q => own.get(q.text) === p.me), q = mine[rand(mine.length || 1)]
       let say = text => { expect.add(text); own.set(text, p.me) }
       switch (rand(12)) {
         case 0: case 1: say(`n${++n}`); await p.note(`<p>n${n}</p>`, i); break
-        case 2: await p.field(`t${++n}`, i); break
+        case 2: typed.add(`${p.me} t${++n}`); await p.field(`t${n}`, i); break
         case 3: case 4: await p.tag(`g${rand(2)}`, i); break
         case 5: await p.untag(`g${rand(2)}`, i); break
         case 6: if (q) { await p.cmd('note.delete', [q.id]); expect.delete(q.text) } break
         case 7: if (q) { say(`n${++n}`); expect.delete(q.text); p.rewrite(`n${n}`, q.text) } break
         case 8: p.sync.close(p.tropy.state()); p.restart(); break
-        default: await p.round(); carry(p.me, names[rand(4)], rand(5) === 0)
+        default:
+          await p.round()
+          for (let [key, k] of p.sync.known) {
+            if (!key.startsWith('field ') || k.by !== p.me || !/^t\d/.test(k.v?.text)) continue
+            assert.ok(typed.has(`${p.me} ${k.v.text}`), `seed ${seed}, step ${step}: ${p.me} publishes ${k.v.text}, which someone else typed`)
+          }
+          carry(p.me, names[rand(4)], rand(5) === 0)
       }
     }
     let quiet = async () => { for (let k = 0; k < 6; k++) { for (let p of people) await p.round(); for (let a of names) for (let b of names) if (a !== b) carry(a, b) } }
+    shaky = false
+    for (let p of people) { p.sync.close(p.tropy.state()); p.restart() } // a field that failed is tried at once, not minutes later
     await quiet()
     for (let p; (p = people.find(q => q.sync.differences.length));) { await p.sync.settle(p.sync.differences[0], rand(2) ? 'mine' : 'theirs'); await quiet() }
     let view = p => [0, 1, 2].map(i => [p.title(i), p.tags(i)])
@@ -186,7 +197,7 @@ test('random groups always end in step', async t => {
       assert.deepEqual(view(p), view(people[0]), `seed ${seed}: ${p.me} differs from ${people[0].me}`)
       assert.equal(p.sync.differences.length, 0, `seed ${seed}: differences left`)
     }
-    assert.deepEqual(r.warnings, [], `seed ${seed}`)
+    assert.deepEqual(r.warnings.filter(w => !/metadata\.\w+ finished without effect/.test(w)), [], `seed ${seed}`)
     fs.rmSync(r.dir, { recursive: true }) // a thousand seeds leave too many files to keep until the end
   }
 })

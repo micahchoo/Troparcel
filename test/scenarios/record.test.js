@@ -1,0 +1,127 @@
+'use strict'
+
+/** This computer's record (record.js) under whole rounds, with someone else in the room. */
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { room } = require('../harness/room')
+
+const files = (r, p) => ['', '.log'].map(end => path.join(r.dir, `${p.me}.state${end}`))
+
+/**
+ * Tropy stops at the `n`th change to a file from now: just before it, half way
+ * through, or just after. Nothing is written after that. Returns whether it came to that.
+ */
+async function stopped(n, when, round) {
+  let names = ['writeFileSync', 'appendFileSync', 'renameSync']
+  let real = Object.fromEntries(names.map(name => [name, fs[name]]))
+  let count = 0
+  for (let name of names) {
+    fs[name] = (to, body, options) => {
+      if (++count < n) return real[name](to, body, options)
+      if (count === n && when === 'after') real[name](to, body, options)
+      if (count === n && when === 'half way' && name !== 'renameSync') real[name](to, body.slice(0, body.length >> 1), options)
+      throw new Error('stopped')
+    }
+  }
+  try { await round() } catch (err) { if (err.message !== 'stopped') throw err } finally { Object.assign(fs, real) }
+  return count >= n
+}
+
+for (let who of ['ada', 'ben']) for (let whole of [false, true]) {
+  test(`Tropy stopped at any moment of ${who}’s round loses, doubles and brings back nothing (${whole ? 'a whole record' : 'a line in its log'})`, async t => {
+    let moments = 0
+    for (let when of ['before', 'half way', 'after']) {
+      for (let n = 1, more = true; more; n++) {
+        let r = room(t)
+        let ada = r.join('ada', ['c1', 'c2']), ben = r.join('ben', ['c1', 'c2'])
+        for (let text of ['edited', 'deleted', 'kept']) await ada.note(`<p>${text}</p>`)
+        await ada.field('Old'); await ben.note('<p>ben’s</p>'); await r.settle()
+
+        ada.rewrite('edited twice', 'edited')
+        await ada.cmd('note.delete', [ada.tropy.notes().find(q => q.text === 'deleted').id])
+        await ada.field('New'); await ada.note('<p>new</p>')
+        await ben.field('Other', 1); await ben.note('<p>ben’s new</p>')
+        let p = who === 'ada' ? ada : ben
+        if (p === ada) await ben.round(); else await ada.round() // something to take in, too
+        // Changed by someone else: this window writes a whole record.
+        if (whole) fs.utimesSync(files(r, p)[0], 1, 1)
+        more = await stopped(n, when, p.round)
+        if (more) moments++
+        p.restart(); await r.settle()
+
+        let at = `${when} change ${n}`
+        assert.deepEqual(ada.notes(), ['ben’s new— ben', 'ben’s— ben', 'edited twice', 'kept', 'new'].sort(), at)
+        assert.deepEqual(ben.notes(), ['ben’s', 'ben’s new', 'edited twice— ada', 'kept— ada', 'new— ada'].sort(), at)
+        for (let q of [ada, ben]) assert.deepEqual([q.title(0), q.title(1)], ['New', 'Other'], at)
+        assert.ok(!p.sync.elsewhere, `${at}: the own file is not another computer’s`)
+
+        // ... and what comes later still arrives
+        await ada.field('Newest'); ada.rewrite('thrice', 'edited twice'); await r.settle()
+        assert.equal(ben.title(0), 'Newest', at)
+        assert.ok(ben.notes().includes('thrice— ada'), at)
+      }
+    }
+    assert.ok(moments >= 12, `${moments} moments`)
+  })
+}
+
+test('one edit in a large project does not write the whole record, for its author or for a peer', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  for (let i = 0; i < 300; i++) await ada.note(`<p>${i} ${'x'.repeat(300)}</p>`)
+  await r.settle()
+  let written = 0
+  let write = fs.writeFileSync
+  fs.writeFileSync = (to, body, options) => { if (to.includes('.state')) written += body.length; write(to, body, options) }
+  try {
+    await ada.field('New'); await r.settle()
+    assert.equal(ben.title(), 'New')
+    assert.ok(written > 0 && written < 3000, `${written} characters`)
+    written = 0
+    await r.settle()
+    assert.equal(written, 0, 'nothing changed')
+  } finally { fs.writeFileSync = write }
+})
+
+test('a settled difference stays settled when Tropy closes at once', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.field('First'); await r.settle()
+  await ada.field('ADA'); await ben.field('BEN'); await r.settle()
+  await ada.sync.settle(ada.sync.differences[0], 'mine')
+  ada.restart(); await r.settle()
+  assert.deepEqual([ada.title(), ben.title()], ['ADA', 'ADA'])
+})
+
+test('two windows on one project: each may write, and nothing is lost for the other member', async t => {
+  let r = room(t)
+  let one = r.join('ada'), ben = r.join('ben')
+  await one.note('<p>A</p>'); await r.settle()
+  let two = r.join('ada', [], { tropy: one.tropy })
+  for (let i = 0; i < 6; i++) {
+    let p = i % 3 ? one : two
+    await p.field(`t${i}`); await p.note(`<p>n${i}</p>`)
+    await p.round(); if (i % 2) await ben.round()
+  }
+  await r.settle()
+  two.restart(); await r.settle()
+  assert.deepEqual([one.title(), ben.title()], ['t5', 't5'])
+  assert.deepEqual(ben.notes(), ['A', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map(n => `${n}— ada`))
+  assert.deepEqual(one.notes(), ['A', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5'])
+})
+
+test('a record from before there was a log goes on: nothing is sent or made again', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.note('<p>A</p>'); await ben.note('<p>B</p>'); await ada.field('T'); await r.settle()
+  let { known, ...rest } = new (require('../../src/folder-room/record').Record)(files(r, ben)[0]).load()
+  fs.writeFileSync(files(r, ben)[0], JSON.stringify({ ...rest, known: [...known] }))
+  fs.rmSync(files(r, ben)[1], { force: true })
+  let file = path.join(r.dir, 'room', ben.sync.folder.own), before = fs.readFileSync(file)
+  await ada.cmd('note.delete', [ada.tropy.notes().find(q => q.text === 'A').id]); await ada.round()
+  ben.restart(); await r.settle()
+  assert.deepEqual([ada.notes(), ben.notes()], [['B— ben'], ['B']])
+  assert.deepEqual(fs.readFileSync(file), before)
+})
