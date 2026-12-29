@@ -29,6 +29,9 @@
 const MAX_AT = 2 ** 48
 const after = at => Math.min(at + 1, MAX_AT)
 
+// `gone`, of a note Tropy took from the window and not from its database: it is back when Tropy opens again
+const HIDDEN = 'hidden'
+
 const OWNED = ['selection', 'note', 'transcription'] // selections first: the others sit on them
 const kindOf = key => key.slice(0, key.indexOf(' '))
 const placeOf = key => key.split(' ', 2)[1]
@@ -82,7 +85,8 @@ function finder(things, left, keyOf) {
 
 /**
  * Once a project is pruned, a new note can get a deleted one's id. So: what was missing
- * and is back unchanged was undeleted; anything else under its id is new.
+ * and is back unchanged was undeleted; anything else under its id is new. A HIDDEN
+ * note never left the database: whatever it says now, it is the same one.
  * @returns the local things, `<kind> <id>`, that our record was wrong about
  */
 function recognise(known, local) {
@@ -97,7 +101,7 @@ function recognise(known, local) {
       if (!k.gone && (k.on.startsWith('s:') || local.items.has(k.on.slice(2)))) known.set(key, { ...k, gone: true })
     } else if (k.gone) {
       let { gone, ...back } = k
-      let same = e.v.on === k.on && digest(e.kind, e.v) === k.seen
+      let same = k.gone === HIDDEN || (e.v.on === k.on && digest(e.kind, e.v) === k.seen)
       known.set(key, same ? back : { ...back, id: null })
       if (!same) strangers.push(at)
     }
@@ -147,7 +151,7 @@ function arrived(known, local) {
   for (let [key, { coming, ...k }] of known) {
     let kind = kindOf(key)
     let at = `${kind} ${k.id}`
-    if (!coming || (position.has(at) && ids.get(at) === key)) { result.set(key, k); continue } // not begun
+    if (!coming || k.gone === HIDDEN || (position.has(at) && ids.get(at) === key)) { result.set(key, k); continue } // not begun
     let [made] = [bySource(key), byPlace(`${kind} ${coming.on}`, e => sameThing(kind, e.v, coming, k.by))].filter(Boolean)
       .sort((a, b) => position.get(`${kind} ${a.id}`) - position.get(`${kind} ${b.id}`)) // the first in Tropy
     if (made) {
@@ -168,7 +172,7 @@ function arrived(known, local) {
  *                seen/src: digests of the value as Tropy holds it / as its author
  *                wrote it. v: only on my own entries, and what my file holds.
  *                parked: mine, but not in this Tropy (yet): kept in my file.
- *                gone: deleted here (recognise).
+ *                gone: deleted here (recognise), or HIDDEN: Tropy failed to delete it.
  *                coming: the version that was being made here when we last wrote
  *                this down (arrived).
  * @param files   [{ name, entries: { key: { at, v } }, items: { rep: [checksum] } }]
@@ -309,7 +313,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
       if (k) {
         let e = here.get(`${kind} ${k.id}`)
         // Changed here, or deleted here: that is this person's own affair.
-        if (e && digest(kind, r.v) !== k.src && digest(kind, e.v) === k.seen) {
+        if (digest(kind, r.v) !== k.src && (e ? digest(kind, e.v) === k.seen : k.gone === HIDDEN)) {
           ops.push({ do: 'replace', key, id: k.id, v: r.v, by: r.by, at: r.at })
         }
         continue
@@ -342,8 +346,8 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
       } else if (!theirs.has(key) && authors.has(k.by)) {
         // Its author's file no longer holds it: they deleted it.
         let mineOnIt = kind === 'selection' && holdsMine(`s:${key.slice(10)}`)
-        if (!e) known.delete(key)
-        else if (digest(kind, e.v) === k.seen && !mineOnIt) ops.push({ do: 'delete', key, id: k.id, by: k.by })
+        if (!e && k.gone !== HIDDEN) known.delete(key)
+        else if (!e || (digest(kind, e.v) === k.seen && !mineOnIt)) ops.push({ do: 'delete', key, id: k.id, by: k.by })
       }
     }
 
@@ -366,4 +370,4 @@ function fileOf(me, known) {
   return entries
 }
 
-module.exports = { plan, recognise, findSelections, MAX_AT, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf }
+module.exports = { plan, recognise, findSelections, MAX_AT, after, HIDDEN, OWNED, fileOf, digest, kindOf, placeOf, nameOf }
