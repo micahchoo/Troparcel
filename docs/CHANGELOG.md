@@ -38,6 +38,12 @@
   also arrive about four times as fast.
 - Fixed: a note you made on a photo while a colleague's note arrived on it could
   be taken for theirs.
+- Your notes are shared before your photos, and a new member sees the first
+  items while the rest still arrive.
+- Fixed: in Tropy 1.17, each photo that arrived closed the item you were reading
+  and cleared your search.
+- A shared folder that is full is tried less and less often, at most every five
+  minutes; "Share now" tries at once.
 - The plugin is 80 KB instead of 317 KB.
 
 ## v6.1.0 (2026-10-05) — Set up from a page, rooms for every group
