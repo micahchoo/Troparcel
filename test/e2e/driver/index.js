@@ -6,6 +6,7 @@
  * window, and see what they see, where Tropy's HTTP API cannot:
  *
  *   GET  /state?path=nav.mode     any part of the project window's state
+ *   GET  /loaded              has the project loaded, so that commands run?
  *   POST /dispatch  { action }    any Tropy action, as a menu would send it
  *   POST /export    { items, plugin }   File > Export with plugin entry #plugin
  *
@@ -47,6 +48,12 @@ class TestDriver {
       let value = store.getState()
       for (let k of (url.searchParams.get('path') || '').split('.').filter(Boolean)) value = value == null ? value : value[k]
       return reply(value)
+    }
+
+    // Before that, Tropy drops commands. Its first search result is a plain [], each later one is frozen.
+    if (req.method === 'GET' && url.pathname === '/loaded') {
+      let { project, qr } = store.getState()
+      return reply(!!project && project.id != null && Object.isFrozen(qr.items))
     }
 
     let body = ''
