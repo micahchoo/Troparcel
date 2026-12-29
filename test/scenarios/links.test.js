@@ -34,12 +34,18 @@ const PIECES = {
   'photos regrouped in my own file, or not yet in it': ['if (!this.isWritten || !isSame(former, this.former) ||', 'if (']
 }
 
+// Random groups meet these too seldom: a test of only-changes.test.js that needs just this piece
+const OWN_TEST = {
+  'a received note, pasted elsewhere, and the one it was': 'copied to another',
+  'a region that the settings keep apart, and its photo': 'settings keep apart'
+}
+
 test('each piece is needed', { concurrency: 8 }, async t => {
   await Promise.all(Object.entries(PIECES).map(([what, piece]) => t.test(`missed without: ${what}`, async () => {
     let [from, to] = [piece, ''].flat()
     let { NODE_TEST_CONTEXT, ...env } = process.env
     let failure = await run(process.execPath, [
-      '--test-name-pattern', /^a received/.test(what) ? 'copied to another' : 'planning only', ...['../setup.js', 'without.js'].flatMap(f => ['--import', path.join(HARNESS, f)]), path.join(__dirname, 'only-changes.test.js')
+      '--test-name-pattern', OWN_TEST[what] || 'planning only', ...['../setup.js', 'without.js'].flatMap(f => ['--import', path.join(HARNESS, f)]), path.join(__dirname, 'only-changes.test.js')
     ], { env: { ...env, SEEDS: env.SEEDS || '400', WITHOUT: JSON.stringify(['changed.js', from, to]) }, maxBuffer: 1e9 }).then(() => null, err => err)
     assert.ok(failure, 'no round decided anything else')
     assert.match(failure.stderr + failure.stdout, /AssertionError/)

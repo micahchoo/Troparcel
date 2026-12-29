@@ -168,6 +168,21 @@ test('a received note that was copied to another item is found there when the fi
   assert.deepEqual([notesOn('c0'), notesOn('c1')], [1, 0], 'the copy is Ada’s note, and goes back to her photo')
 })
 
+test('a note is deleted from a region that the settings keep apart', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2'])
+  ada.sync.shares = key => !key.startsWith('selection ')
+  await r.settle() // what is made after everything was planned
+  await ada.cmd('selection.create', { photo: ada.photo(), x: 1, y: 2, width: 3, height: 4, angle: 0 })
+  let [region] = Object.keys(ada.tropy.state().selections)
+  await ada.cmd('note.create', { text: '<p>On a region</p>', photo: ada.photo(), selection: Number(region) })
+  await ada.round(); await ada.round()
+  await ada.cmd('note.delete', [ada.tropy.notes()[0].id])
+  let { parts } = ada.sync
+  await ada.round() // both-ways.js compares
+  assert.equal(ada.sync.parts, parts + 1)
+  assert.deepEqual([...ada.sync.known].filter(([key, k]) => key.startsWith('note ') && k.v), [])
+})
+
 test('links that a round began to make are left when a later round makes them anew', async t => {
   let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2'])
   await r.settle()
