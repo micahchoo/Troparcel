@@ -3,6 +3,7 @@
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
+const timers = require('timers') // Node's: Chromium runs a hidden window's own as rarely as once a minute
 const { StoreAdapter, LEFT } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
@@ -64,11 +65,11 @@ class FolderRoom {
       this.background()
     }
     this.unsubscribe = this.adapter.subscribe(() => {
-      clearTimeout(this.debounce)
-      this.debounce = setTimeout(pause, this.options.localDebounce)
-      this.limit = this.limit || setTimeout(pause, LONGEST_WAIT)
+      timers.clearTimeout(this.debounce)
+      this.debounce = timers.setTimeout(pause, this.options.localDebounce)
+      this.limit = this.limit || timers.setTimeout(pause, LONGEST_WAIT)
     })
-    this.poll = setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
+    this.poll = timers.setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
   }
 
   /**
@@ -81,10 +82,10 @@ class FolderRoom {
     if (this.photos) this.photos.stop()
     if (this.sync && this.sync.folder.waiting && await this.answers()) await this.share().catch(() => {})
     this.stopping = true
-    clearTimeout(this.next)
+    timers.clearTimeout(this.next)
     this.forgetTimers()
-    clearInterval(this.poll)
-    clearTimeout(this.silence)
+    timers.clearInterval(this.poll)
+    timers.clearTimeout(this.silence)
     if (this.unsubscribe) this.unsubscribe()
     await this.queue
     if (this.sync) this.sync.close()
@@ -96,15 +97,15 @@ class FolderRoom {
   async answers() {
     if (!this.looking) return true
     let timer
-    let late = new Promise(resolve => { timer = setTimeout(resolve, PATIENCE, false) })
+    let late = new Promise(resolve => { timer = timers.setTimeout(resolve, PATIENCE, false) })
     let answer = await Promise.race([this.looking.then(() => true), late])
-    clearTimeout(timer)
+    timers.clearTimeout(timer)
     return answer
   }
 
   forgetTimers() {
-    clearTimeout(this.debounce)
-    clearTimeout(this.limit)
+    timers.clearTimeout(this.debounce)
+    timers.clearTimeout(this.limit)
     this.debounce = this.limit = null
   }
 
@@ -128,8 +129,8 @@ class FolderRoom {
         let what = { send: syncMode !== 'pull', receive: syncMode === 'auto' }
         await this.run(what, { news, polled: this.polled })
         if (!autoSync || !this.hasMore(what)) return
-        clearTimeout(this.next)
-        this.next = setTimeout(() => this.background({ polled: true }), 0)
+        timers.clearTimeout(this.next)
+        this.next = timers.setTimeout(() => this.background({ polled: true }), 0)
       }).catch(() => {})
       this.polled = true
     }
@@ -141,12 +142,12 @@ class FolderRoom {
   async look() {
     if (this.stopping || !this.sync) return true
     let { folder, photos } = this.sync
-    this.silence = setTimeout(() => {
+    this.silence = timers.setTimeout(() => {
       this.state = 'offline'
       this.seen = null // in step again only after a whole round
       this.journal.problem(`The shared folder “${folder.dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
     }, SILENCE)
-    let changed = await folder.changed().finally(() => clearTimeout(this.silence))
+    let changed = await folder.changed().finally(() => timers.clearTimeout(this.silence))
     return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
   }
 
