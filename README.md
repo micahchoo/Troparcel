@@ -14,7 +14,7 @@ Troparcel is a plugin that connects the projects of a group. When you add a note
 
 [![A note written in alice's Tropy arrives in bob's, marked with alice's name](docs/media/note-arrives.gif)](docs/media/troparcel.mp4)
 
-**[Watch the 68-second film](docs/media/troparcel.mp4)** of two real Tropys and a newcomer.
+**[Watch the 64-second film](docs/media/troparcel.mp4)** of two real Tropys and a newcomer.
 
 ## How it works
 
