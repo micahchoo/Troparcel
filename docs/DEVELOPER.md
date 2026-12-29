@@ -84,7 +84,7 @@ Every one of these was a shipped defect. Each was checked against Tropy's source
 - **Payloads are the action creators' shapes.** `metadata.save` takes `{ ids: [...], data }`. `tag.create` asserts a `name` and takes `items`; it assigns its own id. Copy the shape from Tropy's `src/actions/*.js` or `src/slices/*.js`.
 - **A field shows before it is saved, and goes back if saving fails** (`SQLITE_BUSY`). Troparcel once settled fields when they showed: the old value came back, looked like this person's own edit, and replaced the author's for the whole group. `applyFields` settles a field only when its command has ended and the field still holds.
 - **`metadata.restore` saves fields of many items in one transaction.** One item the database refuses takes the whole batch back. It sorts the item list only with `meta.search`.
-- **`note.create` selects the new note**, which moves the owner's view. `createNote` puts `nav` back afterwards.
+- **`note.create` selects the new note**, which moves the owner's view. `createNote` puts it back inside the same store notification, before React draws; done after an `await`, each note cost two full renders and undid what the owner had just clicked.
 - **`history.tick` with an empty payload crashes Tropy's history reducer** (`canMerge` reads `undo.type`). There is no way to group a cycle into one undo entry; send no history instead.
 - **`dialog.notify` is a modal** that looks up `dialog.notify.<key>` in Tropy's strings. A plugin cannot add strings, so it shows an empty dialog. `dialog.info` and `dialog.warning` do not exist.
 - **A deleted selection stays in `state.selections`.** Tropy's selections reducer has no delete case; only the photo's `selections` list loses it. Read a photo's children through its lists.
