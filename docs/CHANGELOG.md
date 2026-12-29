@@ -53,7 +53,7 @@
 - The setup page says when each person last shared.
 - An item received in a project room keeps the title Tropy made from its file
   name.
-- **Ready for Tropy 1.18**, checked against its source: a note that arrives does
+- **Ready for Tropy 1.18**, tested in its beta 10: a note that arrives does
   not move your view, sync waits for the project to load, and a command that
   fails is reported at once.
 - Fixed: while notes arrived, Tropy took back most of what you clicked. They
