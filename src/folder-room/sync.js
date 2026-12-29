@@ -47,12 +47,13 @@ class Sync {
   /**
    * One round. `send` writes this member's file, `receive` changes Tropy;
    * what one leaves out, a later round does. `urgent`: send now, however
-   * large the file. Returns what changed here: [{ do, key, by }].
+   * large the file. `looked`: folder.changed() has just ended. Returns what
+   * changed here: [{ do, key, by }].
    */
-  async round({ send = true, receive = true, urgent = false } = {}) {
+  async round({ send = true, receive = true, urgent = false, looked = false } = {}) {
     this.trouble = false // did something fail that the next round may do?
     if (this.photos) this.photos.failing = false
-    let { files, newer, hold } = this.folder.read({ joining: this.fresh })
+    let { files, newer, hold } = this.folder.read({ joining: this.fresh, looked })
     this.files = files
     this.hold = hold
     if (hold) return [] // never join half a room

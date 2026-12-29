@@ -74,26 +74,29 @@ class FolderRoom {
   /** Finishes the round in progress, and sends what waited for its turn. */
   async stop() {
     if (this.photos) this.photos.stop()
-    if (this.sync && this.sync.folder.waiting && await this.answers()) await this.share().catch(() => {})
+    let ended = true
+    if (this.sync && this.sync.folder.waiting && await this.answers()) ended = await this.unlessStuck(this.share().catch(() => {}))
     this.stopping = true
     clearTimeout(this.next)
     this.forgetTimers()
     clearInterval(this.poll)
     if (this.unsubscribe) this.unsubscribe()
-    await this.queue
+    if (!ended || !await this.unlessStuck(this.queue)) this.sync.folder.close()
     if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
     if (this.sync && this.lastOpen && this.lastOpen.project.id === this.project) this.sync.close(this.lastOpen)
     this.state = 'idle'
   }
 
-  /** Is no look at the folder stuck? A write would then stop Tropy, too. */
-  async answers() {
-    if (!this.looking) return true
-    let timer
-    let late = new Promise(resolve => { timer = setTimeout(resolve, PATIENCE, false) })
-    let answer = await Promise.race([this.looking.then(() => true), late])
-    clearTimeout(timer)
-    return answer
+  /** Is no look at the folder stuck? A write would then be, too. */
+  async answers() { return !this.looking || inTime(this.looking) }
+
+  /** Wait for `work`, however long, unless the folder does not take my file. Returns whether it ended. */
+  async unlessStuck(work) {
+    for (;;) {
+      let writing = this.sync && this.sync.folder.writing
+      if (await inTime(work)) return true
+      if (writing && writing === this.sync.folder.writing) return false
+    }
   }
 
   forgetTimers() {
@@ -133,7 +136,11 @@ class FolderRoom {
 
   /** Is there something new in the folder? */
   async look() {
-    if (this.stopping || !this.sync) return true
+    if (this.stopping) return true
+    if (!this.sync) { // the first look may be the longest: it reads every file
+      if (!this.isOpen()) return true
+      this.open(this.store.getState().project)
+    }
     let { folder, photos } = this.sync
     return await folder.changed() || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
   }
@@ -181,7 +188,7 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
-      let done = await this.sync.round(what)
+      let done = await this.sync.round({ ...what, looked: ifChanged })
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
@@ -201,6 +208,7 @@ class FolderRoom {
       this.lastSync = new Date()
       return done
     } catch (err) {
+      if (this.sync && this.sync.folder.closed) throw err // stop() gave this round up: there is nobody to tell
       this.seen = null
       if (this.state !== 'offline') this.logger.warn(`Troparcel: ${err.message}`)
       this.state = 'offline'
@@ -363,6 +371,15 @@ class FolderRoom {
       projectRoom: !!this.options.sharePhotos
     }
   }
+}
+
+/** Does `work` end within PATIENCE, well or not? */
+async function inTime(work) {
+  let timer
+  let late = new Promise(resolve => { timer = setTimeout(resolve, PATIENCE, false) })
+  let ended = await Promise.race([work.then(() => true, () => true), late])
+  clearTimeout(timer)
+  return ended
 }
 
 /**

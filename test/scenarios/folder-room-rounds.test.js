@@ -376,20 +376,23 @@ function stuck(t, folder) {
   return { answer, reached, asked: () => asked }
 }
 
-test('looking at the folder never stops Tropy', async t => {
+test('no round that runs by itself stops Tropy for the folder: not the first, not to look, read or write', async t => {
   let g = group(t)
-  let ada = await g.join('ada')
-  await ada.sync()
+  let ben = await g.join('ben')
+  await ben.note('<p>From ben</p>'); await ben.sync()
   let stops = []
-  for (let name of ['existsSync', 'readdirSync', 'statSync', 'readFileSync']) {
+  for (let name of ['existsSync', 'readdirSync', 'statSync', 'readFileSync', 'writeFileSync', 'renameSync']) {
     let real = fs[name]
     t.mock.method(fs, name, (file, ...args) => {
       if (String(file).startsWith(g.shared)) stops.push(name)
       return real(file, ...args)
     })
   }
-  await ada.sync()
+  let ada = await g.join('ada')
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  await ben.type('More from ben'); await g.settle(ben, ada)
   assert.deepEqual(stops, [])
+  assert.deepEqual([ada.notes(), ben.notes()], [['From ada', 'More from ben— ben'], ['From ada— ada', 'More from ben']])
 })
 
 test('a drive that does not answer: one look at a time, and what is typed meanwhile is shared after', async t => {
@@ -466,4 +469,137 @@ test('a folder that goes away during a look is a problem on the page, until it i
   fs.renameSync(`${g.shared}-away`, g.shared)
   await ada.sync()
   assert.equal(ada.room.getStatus().state, 'connected')
+})
+
+/** The next write of a member's file: `reached` when it starts, and it ends once `answer(error)` is called. */
+function slowWrite(t) {
+  let answer, reach
+  let reached = new Promise(resolve => { reach = resolve })
+  let wait = new Promise((resolve, reject) => { answer = err => err ? reject(err) : resolve() })
+  let { writeFile } = fs.promises, caught = false
+  t.mock.method(fs.promises, 'writeFile', async (file, ...args) => {
+    if (caught || !String(file).includes('.troparcel.tmp')) return writeFile(file, ...args)
+    caught = true; reach()
+    await wait
+    return writeFile(file, ...args)
+  })
+  return { answer, reached }
+}
+
+test('a write that never ends: Tropy can still close, and the work goes out from the next start', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await ada.note('<p>One</p>'); await g.settle(ada, ben)
+  let before = fs.readFileSync(ada.file())
+  let drive = slowWrite(t)
+  await ada.type('Two')
+  let round = ada.sync()
+  await drive.reached
+  await ada.type('Three')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let stopped = false, stopping = ada.room.stop().then(() => { stopped = true })
+  for (let i = 0; i < 6 && !stopped; i++) { await tick(); t.mock.timers.tick(2000); await tick() }
+  assert.ok(stopped, 'in a few seconds')
+  await stopping
+  t.mock.timers.reset()
+
+  let again = await g.join('ada', { tropy: ada.tropy })
+  let sent = fs.readFileSync(ada.file())
+  assert.notDeepEqual(sent, before)
+  drive.answer() // the drive is back: the round given up must change nothing
+  await round; await tick()
+  assert.deepEqual(fs.readFileSync(ada.file()), sent)
+  assert.deepEqual(ada.room.dashboardStatus().problems, [])
+  await g.settle(again, ben)
+  assert.deepEqual([again.notes(), ben.notes()], [['Three'], ['Three— ada']])
+})
+
+test('closing waits for a write that is only slow', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  let drive = slowWrite(t)
+  await ada.note('<p>Last words</p>')
+  let round = ada.sync()
+  await drive.reached
+  let stopping = ada.room.stop()
+  setTimeout(drive.answer, 100)
+  await stopping; await round
+  assert.deepEqual((await g.join('ben')).notes(), ['Last words— ada'])
+})
+
+test('a drive that dies during a write is a problem on the page; back again, it gets what was typed before and since', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  let drive = slowWrite(t)
+  await ada.note('<p>One</p>')
+  let round = ada.sync()
+  await drive.reached
+  await ada.title('Typed meanwhile')
+  drive.answer(Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' }))
+  await round
+  assert.equal(ada.room.getStatus().state, 'offline')
+  assert.match(ada.room.dashboardStatus().problems[0].text, /EIO/)
+  await g.settle(ada, ben)
+  assert.equal(ada.room.getStatus().state, 'connected')
+  assert.deepEqual([ben.notes(), ben.titled()], [['One— ada'], 'Typed meanwhile'])
+  assert.ok(!ada.room.sync.elsewhere, 'her own file is not another computer’s')
+})
+
+test('a file that changes between the look and the round is read by the next one', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await ben.note('<p>One</p>'); await g.settle(ada, ben)
+  await ben.type('Two'); await ben.sync()
+  let { folder } = ada.room.sync, { changed } = folder
+  folder.changed = async () => {
+    folder.changed = changed
+    let news = await changed.call(folder)
+    await ben.type('Three'); await ben.sync()
+    return news
+  }
+  await ada.sync()
+  assert.deepEqual(ada.notes(), ['Two— ben'])
+  await ada.sync()
+  assert.deepEqual(ada.notes(), ['Three— ben'])
+})
+
+test('“share now” during a slow look: nobody’s work is lost, and my file is not taken for an older one', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ben.note('<p>From ben</p>'); await ben.sync()
+  let drive = stuck(t, g.shared)
+  let look = ada.sync()
+  await drive.reached
+  await ada.note('<p>From ada</p>')
+  let share = ada.room.share()
+  await tick()
+  drive.answer()
+  await share; await look
+  let sent = fs.readFileSync(ada.file())
+  await ada.sync(); await ada.sync()
+  assert.deepEqual(fs.readFileSync(ada.file()), sent)
+  await ben.sync()
+  assert.deepEqual([ada.notes(), ben.notes()], [['From ada', 'From ben— ben'], ['From ada— ada', 'From ben']])
+})
+
+test('a project that closes during the first look: nothing is written, nothing is deleted', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await ada.note('<p>Keep me</p>'); await g.settle(ada, ben)
+  await ada.room.stop()
+  let before = fs.readFileSync(ada.file()), open = ada.tropy.state()
+  let drive = stuck(t, g.shared)
+  let starting = g.join('ada', { tropy: ada.tropy })
+  await drive.reached
+  ada.tropy.replace({ ...open, project: { ...open.project, isClosing: true }, photos: { 101: { ...open.photos[101], notes: [] } }, notes: {} })
+  drive.answer()
+  let again = await starting
+  await again.room.stop()
+  assert.deepEqual(fs.readFileSync(ada.file()), before)
+  ada.tropy.replace(open)
+  let third = await g.join('ada', { tropy: ada.tropy })
+  await g.settle(third, ben)
+  assert.deepEqual([third.notes(), ben.notes()], [['Keep me'], ['Keep me— ada']])
 })
