@@ -111,7 +111,7 @@ class FolderRoom {
    */
   background({ polled = false } = {}) {
     if (!this.looking) {
-      this.looking = this.queue.then(() => this.look()).then(news => {
+      this.looking = this.queue.then(() => this.look()).catch(err => err).then(news => {
         this.looking = null
         let { syncMode } = this.options
         return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, { news, polled: this.polled })
@@ -122,12 +122,11 @@ class FolderRoom {
     return this.looking
   }
 
-  /** Is there something new in the folder? true, false, or why it cannot be read. */
+  /** Is there something new in the folder? */
   async look() {
     if (this.stopping || !this.sync) return true
     let { folder, photos } = this.sync
-    let isNew = await folder.changed().catch(err => err)
-    return isNew || (this.options.syncMode === 'auto' && !!photos && photos.arrived())
+    return await folder.changed() || (this.options.syncMode === 'auto' && !!photos && await photos.arrived())
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }

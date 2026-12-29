@@ -34,6 +34,8 @@
 - **Ready for Tropy 1.18**, checked against its source: a note that arrives does
   not move your view, sync waits for the project to load, and a command that
   fails is reported at once.
+- In a large project, an edit no longer makes Troparcel write its whole record of
+  the project to your disk, several times: only the edit is added.
 - The plugin is 80 KB instead of 317 KB.
 
 ## v6.1.0 (2026-10-05) — Set up from a page, rooms for every group

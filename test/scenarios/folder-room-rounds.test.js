@@ -242,14 +242,15 @@ test('typing without a pause: shared after 30 s, while others’ work still arri
 
 /** The folder is on a network drive that stops answering, until `answer()`. */
 function stuck(t, folder) {
-  let asked = 0, answer
+  let asked = 0, answer, reach
   let wait = new Promise(resolve => { answer = resolve })
+  let reached = new Promise(resolve => { reach = resolve })
   let { stat } = fs.promises
   t.mock.method(fs.promises, 'stat', async file => {
-    if (path.dirname(file) === folder) { asked++; await wait }
+    if (path.dirname(file) === folder) { asked++; reach(); await wait }
     return stat(file)
   })
-  return { answer, asked: () => asked }
+  return { answer, reached, asked: () => asked }
 }
 
 test('looking at the folder never stops Tropy', async t => {
@@ -274,7 +275,7 @@ test('a drive that does not answer: one look at a time, and what is typed meanwh
   await ada.sync()
   let drive = stuck(t, g.shared)
   let first = ada.room.background({ polled: true })
-  await tick()
+  await drive.reached
   await ada.note('<p>Typed meanwhile</p>')
   let second = ada.sync()
   ada.room.background({ polled: true })
@@ -299,7 +300,7 @@ test('a drive that does not answer: Tropy can still close, and nothing runs afte
   ada.rounds()
   let drive = stuck(t, g.shared)
   let look = ada.sync()
-  await tick()
+  await drive.reached
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let stopped = ada.room.stop()
   t.mock.timers.tick(2000)
@@ -317,7 +318,7 @@ test('a project that closes while the drive is slow deletes nothing', async t =>
   let drive = stuck(t, g.shared)
   await ben.note('<p>News</p>')
   let look = ada.sync()
-  await tick()
+  await drive.reached
   let s = ada.tropy.state()
   ada.tropy.replace({ ...s, project: { ...s.project, isClosing: true }, photos: { 101: { ...s.photos[101], notes: [] } }, notes: {} })
   drive.answer()
@@ -332,7 +333,7 @@ test('a folder that goes away during a look is a problem on the page, until it i
   await ada.sync()
   let drive = stuck(t, g.shared)
   let look = ada.sync()
-  await tick()
+  await drive.reached
   fs.renameSync(g.shared, `${g.shared}-away`)
   drive.answer()
   await look
