@@ -23,6 +23,10 @@ const SRC = path.join(TROPY_ROOT, 'src')
 // Asked for by name, a checkout without src/constants is drift: fail, do not skip.
 const test = process.env.TROPY_SRC || fs.existsSync(path.join(SRC, 'constants')) ? nodeTest : nodeTest.skip
 
+// Tropy 1.18 moved the view, the search result and commands into src/slices.
+const MODERN = fs.existsSync(path.join(SRC, 'slices', 'qr.js'))
+const read = (...file) => fs.readFileSync(path.join(SRC, ...file), 'utf8')
+
 const MIRROR = require('../../src/tropy-action-types')
 
 // Constant files are pure data with no imports; load each one directly.
@@ -39,7 +43,7 @@ test('every mirrored constant matches Tropy', async () => {
     [MIRROR.METADATA.SAVE, (await upstream('metadata.js')).SAVE],
     [MIRROR.NOTE.CREATE, (await upstream('note.js')).CREATE],
     [MIRROR.NOTE.DELETE, (await upstream('note.js')).DELETE],
-    [MIRROR.NAV.UPDATE, (await upstream('nav.js')).UPDATE],
+    ...(MODERN ? [] : [[MIRROR.NAV.UPDATE, (await upstream('nav.js')).UPDATE]]),
     [MIRROR.SELECTION.CREATE, (await upstream('selection.js')).CREATE],
     [MIRROR.SELECTION.DELETE, (await upstream('selection.js')).DELETE],
     [MIRROR.LIST.CREATE, (await upstream('list.js')).CREATE],
@@ -59,16 +63,33 @@ test('the transcriptions slice still creates with "transcriptions/create"', () =
   assert.equal(MIRROR.TRANSCRIPTION.REMOVE, 'transcriptions/remove')
 })
 
-test('Tropy still marks a loaded project with a frozen search result (whenLoaded)', () => {
-  assert.match(fs.readFileSync(path.join(SRC, 'reducers', 'qr.js'), 'utf8'), /const init = \{ items: \[\] \}/)
-  assert.match(fs.readFileSync(path.join(SRC, 'models', 'item.js'), 'utf8'), /return \{ items: Object\.freeze\(items\) \}/)
-  assert.match(fs.readFileSync(path.join(SRC, 'sagas', 'search.js'), 'utf8'), /put\(act\.qr\.update\(result\)\)/)
+test('Tropy still marks a loaded project (whenLoaded)', () => {
+  if (MODERN) {
+    assert.match(read('slices', 'qr.js'), /^\s+matches: null,/m)
+    assert.match(read('reducers', 'project.js'), /case PROJECT\.READY:\s+return \{ \.\.\.state, isReady: true \}/)
+    // Commands are taken before `ready`, so none sent after it is dropped
+    let open = read('sagas', 'project.js')
+    assert.ok(open.indexOf("actionChannel(commands('project'))") < open.indexOf('act.project.ready(project)'))
+    return
+  }
+  assert.match(read('reducers', 'qr.js'), /const init = \{ items: \[\] \}/)
+  assert.match(read('models', 'item.js'), /return \{ items: Object\.freeze\(items\) \}/)
+  assert.match(read('sagas', 'search.js'), /put\(act\.qr\.update\(result\)\)/)
 })
 
-test('Tropy still runs a command only without meta.done', () => {
-  let src = fs.readFileSync(path.join(SRC, 'sagas', 'cmd.js'), 'utf8')
-  assert.match(src, /!meta\.done && meta\.cmd === scope/,
+test('Tropy still runs a command only without meta.done, and lists it while it runs', () => {
+  assert.match(MODERN ? read('slices', 'cmd.js') : read('sagas', 'cmd.js'), /!meta\.done && meta\.cmd === scope/,
     'store-adapter.js relies on this; see its header')
+  if (MODERN) assert.match(read('slices', 'activities.js'), /busy\[meta\.rel\] = \{/)
+})
+
+test('Tropy still puts a selection back as _restoreNav asks', () => {
+  if (!MODERN) return // nav.update, checked above
+  assert.ok(read('slices', 'nav', 'actions.js').includes(`createAction('${MIRROR.NAV.SELECT_ITEM}'`))
+  let select = read('slices', 'nav', 'select.js')
+  assert.match(select, /state\.item = payload\.item/)
+  assert.match(select, /if \(photo\)\s+return photo/)
+  assert.match(select, /if \(note !== undefined\)\s+return note/)
 })
 
 test('Tropy still deletes a note only from its parent, leaving it in state.notes (liveNote)', () => {

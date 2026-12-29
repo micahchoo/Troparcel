@@ -96,6 +96,16 @@ class SyncEngine {
     this._listCacheRefreshedAt = 0
   }
 
+  /** Connected far enough to report on (see control.js). */
+  get ready() { return this.doc !== null }
+
+  share() { return this.syncOnce() }
+
+  receive() {
+    this._remoteAnnotationsDirty = true
+    return this.syncOnce()
+  }
+
   // --- Logging ---
 
   _log(msg, data) {

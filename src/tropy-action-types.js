@@ -38,9 +38,9 @@ module.exports = {
     DELETE: 'note.delete'
   },
 
-  // src/constants/nav.js
   NAV: {
-    UPDATE: 'nav.update'
+    UPDATE: 'nav.update', // src/constants/nav.js, until 1.17
+    SELECT_ITEM: 'nav/select/itemSelected' // src/slices/nav/actions.js, from 1.18
   },
 
   // src/constants/selection.js

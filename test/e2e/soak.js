@@ -43,7 +43,7 @@
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
-const { Run, SyntheticPeer, build, until, sleep } = require('./harness')
+const { Run, build, until, sleep } = require('./harness')
 const { SyncApp } = require('./sync-app')
 const { read, summarize } = require('./timeline')
 
@@ -116,7 +116,7 @@ async function main() {
         for (let i = 0; i < files.length; i++) await importOne(t, files[i], checksums[i])
       }
     }
-    let peers = ['dave', 'erin'].map(name => FOLDER ? run.folderPeer(name, folders.get(name)) : run.peer(name))
+    let peers = ['dave', 'erin'].map(name => FOLDER ? run.folderPeer(name, folders.get(name), { encrypted: !!KEY }) : run.peer(name))
     if (KEY) for (let p of peers) p.schema.setRoomKey(p.doc, new RoomKey(KEY))
     for (let p of peers) await p.connected()
     log(`${tropys.length} Tropys and ${peers.length} synthetic members on ${PHOTOS} photos, ` +
@@ -186,7 +186,7 @@ async function main() {
           ledger.notes.get(`${victim.checksum}|${victim.text}`).deleted = true
         }
       } else {
-        let identity = SyntheticPeer.identityOf([c])
+        let identity = peer.identityOf(c)
         if (kind === 'note') {
           let uuid = `n_${member}-${word()}`
           peer.write((s, me, seq) => s.setNote(peer.doc, identity, uuid, { text, html: `<p>${text}</p>`, photo: c }, me, seq))
@@ -204,7 +204,7 @@ async function main() {
           ledger.transcriptions.set(`${c}|${text}`, true)
         } else {
           let victim = own.splice(rand(own.length), 1)[0]
-          let at = SyntheticPeer.identityOf([victim.checksum]) // the note's own item
+          let at = peer.identityOf(victim.checksum) // the note's own item
           peer.write((s, me, seq) => s.removeNote(peer.doc, at, victim.uuid, me, seq))
           ledger.notes.get(`${victim.checksum}|${victim.text}`).deleted = true
         }

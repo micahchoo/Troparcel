@@ -60,7 +60,7 @@
       "label": "Share what I delete",
       "type": "boolean",
       "default": false,
-      "hint": "Notes, selections and transcriptions you wrote and then delete are removed for everyone else; your notes show crossed out. Tags and list memberships you remove are removed for everyone too."
+      "hint": "Notes, selections and transcriptions you wrote and then delete are removed for everyone else (on a server, your notes show crossed out). Tags and list memberships you remove are removed for everyone too."
     },
     {
       "field": "syncLists",

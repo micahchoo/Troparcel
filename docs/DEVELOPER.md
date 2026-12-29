@@ -4,6 +4,11 @@ How Troparcel is built, the rules the code depends on, and how to test a change.
 
 ## The shape of it
 
+There are two engines, and `plugin.js#_newEngine` picks one:
+
+- **`folder-room/`** for a shared folder. No CRDT and no server: `room.js` runs rounds; `sync.js` is one round (read, plan, write); `plan.js` decides, as a pure function; `tropy.js` and `folder.js` read and write the two sides; `photos.js` carries photos.
+- **`sync-engine.js`** for a server room or an encrypted folder: the rest of this section.
+
 ```
 Tropy project window                       the room (a Yjs doc)
 ┌──────────────────────┐                  ┌──────────────────────┐
@@ -79,6 +84,7 @@ Every one of these was a shipped defect. Each was checked against Tropy's source
 - **The photo checksum is the MD5 of the stored file**, computed after any conversion at import.
 - **Templates are read raw** from `state.ontology.template`, not through `getAllTemplates`, which resolves and flattens them.
 - **Lists load after the project opens.** Do not require the root list (id 0) at start.
+- **Tropy 1.18 moved three things Troparcel reads:** the view (`nav.select`, put back with `nav/select/itemSelected`), running commands (`activities.busy`) and the sign that a project has loaded (`project.isReady`; commands sent earlier are dropped). `store-adapter.js` handles both layouts, and `fakeTropy(state, { version: '1.18' })` fakes the new one.
 - **A fresh data folder seeds its ontology after the project opens.** An import before the default template exists fails inside Tropy.
 
 ## Tests

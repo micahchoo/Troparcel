@@ -1,0 +1,187 @@
+'use strict'
+
+const fs = require('fs')
+const path = require('path')
+const { randomUUID } = require('crypto')
+const { plan, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { Folder } = require('./folder')
+const { Tropy } = require('./tropy')
+const { Photos } = require('./photos')
+const { Copies } = require('./copies')
+
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
+
+/**
+ * Keeps one Tropy project and one shared folder in step. One round: read,
+ * plan, write.
+ *
+ *   shares(key)      false for entries this member's settings keep apart
+ *   shareDeletions   false: what is deleted here stays for the others
+ *   copiesFile       where what a round replaces or removes is copied first
+ *   photosDir        set: photos travel too; received ones are kept there
+ */
+class Sync {
+  constructor({ adapter, logger, dir, me, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
+    Object.assign(this, { logger, me, stateFile, shares, shareDeletions, differences: [], waiting: new Set(), unreadable: [] })
+    this.tropy = new Tropy(adapter)
+    let saved = null
+    try { saved = JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { /* first time here */ }
+    this.fresh = !saved
+    this.known = new Map(saved ? saved.known : [])
+    this.folder = new Folder(dir, me, saved ? saved.device : randomUUID())
+    this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, had: saved && saved.had })
+    this.copies = new Copies(copiesFile)
+    this.warned = new Set()
+  }
+
+  /**
+   * One round. `send` writes this member's file, `receive` changes Tropy;
+   * what one leaves out, a later round does. Returns what changed here:
+   * [{ do, key, by }].
+   */
+  async round({ send = true, receive = true } = {}) {
+    let { files, unreadable, elsewhere } = this.folder.read()
+    this.files = files
+    this.unreadable = unreadable
+    if (this.fresh && unreadable.length) return [] // never join half a room
+    // Another computer wrote our file since: our record is of an older
+    // project. Start again from the file, as on a first round.
+    if (elsewhere && !this.fresh) { this.fresh = true; this.known = new Map() }
+    this.elsewhere = this.elsewhere || elsewhere
+
+    let local = this.tropy.read(this.known)
+    this.local = local
+    // What the settings keep apart is not read, and what is known of it is
+    // kept: a setting turned off must not look like everything deleted.
+    let apart = [...this.known].filter(([key]) => !this.shares(key))
+    let { known, ops, differences, waiting } = plan({
+      me: this.me,
+      local: {
+        ...local,
+        shared: new Map([...local.shared].filter(([key]) => this.shares(key))),
+        owned: local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`))
+      },
+      known: new Map([...this.known].filter(([key]) => this.shares(key))),
+      files: files.map(f => ({ ...f, entries: Object.fromEntries(Object.entries(f.entries).filter(([key]) => this.shares(key))) })),
+      fresh: this.fresh,
+      shareDeletions: this.shareDeletions
+    })
+    for (let [key, k] of apart) known.set(key, k)
+    this.known = known
+    this.differences = differences
+    this.waiting = waiting
+    if (send) {
+      if (this.photos) await this.photos.share({ known, files, me: this.me, fresh: this.fresh })
+      this.folder.write({ entries: fileOf(this.me, known), items: local.groups })
+      this.fresh = false
+    }
+    let done = receive && ops.length ? await this.apply(ops, local) : []
+    if (receive && this.photos) done.push(...await this.photos.importMissing(files))
+    this.save()
+    return done
+  }
+
+  async apply(ops, local) {
+    let done = []
+    let assign = new Map() // one command per tag or list, however many items
+    let settled = (op, more) => {
+      let mine = op.by === this.me ? { v: op.v } : {}
+      let src = digest(kindOf(op.key), op.v)
+      this.known.set(op.key, { by: op.by, at: op.at, seen: src, src, ...mine, ...more })
+      done.push(op)
+    }
+    for (let op of ops) {
+      let kind = kindOf(op.key)
+      try {
+        this.copy(op, local)
+        if (op.do === 'set') {
+          let place = placeOf(op.key)
+          let id = local.ids.get(place)
+          let rest = op.key.slice(kind.length + place.length + 2)
+          if (kind === 'field') {
+            // Typed while this round was running: the next one compares it.
+            if (!this.tropy.isStill(id, rest, local.shared.get(op.key))) continue
+            await this.tropy.setField(id, rest, op.v)
+          } else if (op.v) {
+            let group = assign.get(`${kind} ${rest}`) || { kind, v: op.v, ids: [], ops: [] }
+            assign.set(`${kind} ${rest}`, group)
+            group.ids.push(id)
+            group.ops.push(op)
+            continue
+          } else await this.tropy.unassign(kind, rest, id)
+          settled(op)
+        } else if (op.do === 'delete') {
+          await this.tropy.remove(kind, op.id)
+          this.known.delete(op.key)
+          done.push(op)
+        } else {
+          if (op.do === 'replace') await this.tropy.remove(kind, op.id)
+          let uuid = op.key.slice(kind.length + 1)
+          let id = await this.tropy.create(kind, uuid, op.v, local.ids.get(op.v.on), op.by === this.me ? null : op.by)
+          if (kind === 'selection') local.ids.set(`s:${uuid}`, id)
+          settled(op, { id, on: op.v.on, seen: null })
+        }
+      } catch (err) { this.warn(op.key, `${op.do} ${op.key}: ${err.message}`) }
+    }
+    for (let [name, { kind, v, ids, ops }] of assign) {
+      try {
+        await this.tropy.assign(kind, v, ids)
+        for (let op of ops) settled(op)
+      } catch (err) { this.warn(name, `${kind} “${v.name}”: ${err.message}`) }
+    }
+    // Tropy rewrites a note's HTML: what counts as unedited is what it stored.
+    if (done.some(op => 'v' in op)) {
+      let stored = new Map(this.tropy.read(this.known).owned.map(e => [`${e.kind} ${e.id}`, e]))
+      for (let op of done) {
+        let k = this.known.get(op.key)
+        if (!k || k.seen !== null) continue
+        let e = stored.get(`${kindOf(op.key)} ${k.id}`)
+        k.seen = e ? digest(e.kind, e.v) : ''
+      }
+    }
+    return done
+  }
+
+  /** Before `op` replaces or removes something here, copy what is here. */
+  copy(op, local) {
+    let kind = kindOf(op.key)
+    let owned = op.id != null && local.owned.find(e => e.kind === kind && e.id === op.id)
+    let was = owned ? owned.v : local.shared.get(op.key)
+    if (!was || (op.do === 'set' && digest(kind, was) === digest(kind, op.v))) return
+    let place = owned ? was.on : placeOf(op.key)
+    let sel = place.startsWith('s:') && local.owned.find(e => e.kind === 'selection' && e.uuid === place.slice(2))
+    let rep = local.items.get((sel ? sel.v.on : place).slice(2))
+    let title = local.shared.get(`field i:${rep} ${TITLE}`)
+    this.copies.keep({ by: nameOf(op.by), change: op.do, kind, item: title ? title.text : null, key: op.key, was })
+  }
+
+  /** An entry that fails is tried every round; it is reported once. */
+  warn(key, text) {
+    if (this.warned.has(key)) return
+    this.warned.add(key)
+    this.logger.warn(`Troparcel: ${text}`)
+  }
+
+  /** Settle a field two people changed at once. */
+  async settle({ key, by, at }, whose) {
+    let k = this.known.get(key)
+    if (whose === 'mine') {
+      k.at = at + 1
+    } else {
+      let theirs = this.folder.read().files.find(f => f.name === by).entries[key]
+      await this.apply([{ do: 'set', key, v: theirs.v, by, at }], this.tropy.read(this.known))
+    }
+    this.differences = this.differences.filter(d => d.key !== key)
+    this.save()
+  }
+
+  save() {
+    fs.mkdirSync(path.dirname(this.stateFile), { recursive: true })
+    fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({
+      device: this.folder.device, known: [...this.known], ...(this.photos ? { had: [...this.photos.had] } : {})
+    }))
+    fs.renameSync(`${this.stateFile}.tmp`, this.stateFile)
+  }
+}
+
+module.exports = { Sync }
