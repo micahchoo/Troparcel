@@ -210,6 +210,7 @@ class TroparcelPlugin {
     try {
       this.engine = this._newEngine()
       await this.engine.start()
+      if (this._unloading) return // Tropy closed during the first round
       this.notify('sync.started', { room: this.engine.name, mode: this.options.syncMode })
     } catch (err) {
       if (this.engine) await this.engine.stop()

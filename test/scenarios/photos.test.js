@@ -1102,3 +1102,29 @@ test('a drive that no longer answers keeps at most two copies, and another room 
   await started; await ada.sync()
   assert.ok(photos.every(p => fs.existsSync(p.shared)))
 })
+
+for (let way of ['sent', 'received']) {
+  test(`another project is opened while photos are ${way}: the round ends only when no copy is left running`, async t => {
+    let g = group(t)
+    let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`))
+    let ada = g.join('ada', photos.map(p => [p])), m = ada
+    if (way === 'received') { await ada.start(); await rounds(ada); m = g.join('ben') }
+    let running = 0, begun = 0
+    let name = way === 'sent' ? 'copyFile' : 'readFile', real = fs.promises[name]
+    t.mock.method(fs.promises, name, async (...args) => {
+      if (!args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith(path.join(g.folder, 'photos')))) return real.apply(fs.promises, args)
+      running++
+      if (++begun === 5) {
+        let s = m.tropy.state()
+        m.tropy.replace({ ...s, project: { ...s.project, id: 'another' } })
+      }
+      await new Promise(r => setTimeout(r, 5 + 20 * (begun % 2)))
+      try { return await real.apply(fs.promises, args) } finally { running-- }
+    })
+    let ended = null, { round } = m.room
+    m.room.round = async (...args) => { try { return await round.apply(m.room, args) } finally { ended ??= running } }
+    await m.start()
+    assert.ok(begun >= 5 && begun <= 7, `${begun}`)
+    assert.equal(ended, 0)
+  })
+}

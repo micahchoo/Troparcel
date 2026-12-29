@@ -145,13 +145,15 @@ class Photos {
         return false
       }
     }
-    for (let [checksum, p] of queue) {
-      await this.copies.whenFree()
-      if (this.stopped || refused) break
-      if (Date.now() >= end) { this.toSend = true; break }
-      this.copies.start(() => send(checksum, p))
-    }
-    await this.copies.idle()
+    try {
+      for (let [checksum, p] of queue) {
+        await this.copies.whenFree()
+        this.adapter.mustStay()
+        if (this.stopped || refused) break
+        if (Date.now() >= end) { this.toSend = true; break }
+        this.copies.start(() => send(checksum, p))
+      }
+    } finally { await this.copies.idle() } // the project opened next may copy the same photo
     if (refused) this.toSend = false
   }
 
@@ -171,7 +173,15 @@ class Photos {
   }
 
   /** Import the items this project lacks and never had, for one turn. `urgent`: also what Tropy refused just before. Returns what arrived. */
-  async importMissing(files, { save = () => {}, urgent = false } = {}) {
+  async importMissing(files, options) {
+    let turn = { ahead: [], brought: new Map() } // photos to copy next; local file → does it come, and is it here?
+    try { return await this.importTurn(files, turn, options) } finally {
+      turn.ahead = []
+      await this.copies.idle() // the project opened next may copy the same photo
+    }
+  }
+
+  async importTurn(files, turn, { save = () => {}, urgent = false } = {}) {
     if (!this.adapter.isImporting()) this.landing.clear()
     let here = new Set(this.adapter.getPhotoNames())
     for (let name of here) this.had.add(name)
@@ -195,7 +205,7 @@ class Photos {
 
     let there = await this.names()
     let end = Date.now() + IMPORT_TURN
-    let turn = { there, end, brought: new Map() } // local file → does it come, and is it here?
+    Object.assign(turn, { there, end })
     let next = 0 // the first item goes at once
     let batch = []
     let done = []
@@ -211,6 +221,7 @@ class Photos {
     turn.ahead = missing.filter(item => !item.record.with).flatMap(item => [item, ...(later.get(item) || [])]).flatMap(item => item.record.photos)
     for (let item of missing) {
       let { photos } = item.record
+      this.adapter.mustStay()
       if (!isMissing(item.record)) continue // another member describes it too
       if (this.stopped) break
       if (item.record.with) {
@@ -244,8 +255,6 @@ class Photos {
       next = Date.now() + PAUSE
     }
     if (batch.length) await flush()
-    turn.ahead = []
-    await this.copies.idle()
     return done
   }
 
@@ -277,6 +286,7 @@ class Photos {
       try {
         await this.adapter.mergeItems(to, [...new Set(parts.map(p => p.from))])
       } catch (err) {
+        if (err.left) throw err
         left.push(...parts.map(p => p.j))
         this.warn(`join ${to}`, `could not add ${parts.length} photo(s) to their item: ${err.message}`)
       }
@@ -287,7 +297,7 @@ class Photos {
   async import(items) {
     let batch = []
     for (let item of items) {
-      try { await this.addTemplate(item.record); batch.push(item) } catch (err) { this.refuse(item.key); this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
+      try { await this.addTemplate(item.record); batch.push(item) } catch (err) { if (err.left) throw err; this.refuse(item.key); this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
     }
     if (!batch.length) return []
     try {
@@ -295,6 +305,7 @@ class Photos {
       return batch.flatMap(item => [item, ...(item.more || [])])
         .map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by }))
     } catch (err) {
+      if (err.left) throw err
       this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)
       for (let { key, record } of batch) {
         this.failed.add(key)
