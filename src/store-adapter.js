@@ -526,25 +526,31 @@ class StoreAdapter {
   }
 
   /**
-   * Delete a note. Tropy takes it from the window first, and leaves it so when
-   * the database then fails: it is back when the project is opened again. So
+   * Delete notes. Tropy takes them from the window first, and leaves it so when
+   * the database then fails: they are back when the project is opened again. So
    * ask the database (note.load brings what it has), and show what is still
-   * there. The error's `hidden`: it could not be shown, or we could not ask.
+   * there. The error's `kept`: those not deleted, as far as we know. One that
+   * is not in the window either could not be shown, or we could not ask.
    */
-  async deleteNote(id) {
-    if (!this._getState().notes[id]) return // went with its selection, before Tropy last opened
+  async deleteNotes(ids) {
+    let kept = ids.map(Number).filter(id => this._getState().notes[id]) // others went with their selection, before Tropy last opened
+    if (!kept.length) return
+    let areLive = s => kept.filter(id => liveNote(s, id))
     try {
-      await this._command(this._cmd(NOTE.DELETE, [id]), (s, ended) => ended && !liveNote(s, id))
+      await this._command(this._cmd(NOTE.DELETE, kept), (s, ended) => ended && !areLive(s).length)
       let { notes } = this._getState()
-      await this._command(this._cmd(NOTE.LOAD, [id]), (s, ended) => ended && s.notes !== notes, { more: true })
-      if (this._getState().notes[id] === notes[id]) return
-      await this._command(this._cmd(NOTE.RESTORE, [id]), (s, ended) => ended && liveNote(s, id), { more: true })
+      await this._command(this._cmd(NOTE.LOAD, kept), (s, ended) => ended && s.notes !== notes, { more: true })
+      kept = kept.filter(id => this._getState().notes[id] !== notes[id])
+      if (!kept.length) return
+      await this._command(this._cmd(NOTE.RESTORE, kept), (s, ended) => ended && areLive(s).length === kept.length, { more: true })
     } catch (err) {
       if (err.left) throw err
-      throw Object.assign(err, { hidden: !this.getNote(id) })
+      throw Object.assign(err, { kept })
     }
-    throw new Error('Tropy could not save that it is deleted')
+    throw Object.assign(new Error('Tropy could not save that it is deleted'), { kept })
   }
+
+  isSelectedNote(id) { return selectedNote(this._getState().nav) === Number(id) }
 
   async createSelection({ photo, x, y, width, height, angle }) {
     let id = await this._command(
