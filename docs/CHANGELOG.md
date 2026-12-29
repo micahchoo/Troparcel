@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed: a tag or list you took an item off, while a colleague had just put it
+  on again, stayed off for you alone until something else changed. This was a
+  known limit of 7.0.0.
+
+## v7.0.0 (2026-12-29) — No server: a folder you share is the room
+
 - **No more server.** A room is always a folder the group already syncs. Each
   member writes one file and reads the others'. Rooms written by 6.1
   or older are not read: start a new one, everyone on the same version. Nothing
@@ -28,8 +34,6 @@
   yours in the shared folder.
 - Fixed: a title you wrote on a new region within seconds of drawing it reached
   nobody until you changed something else.
-- Fixed: a tag or list you took an item off, while a colleague had just put it
-  on again, stayed off for you alone until something else changed.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
@@ -59,6 +63,8 @@
   moment, or when two changes came within two seconds on a drive that keeps times
   in whole seconds.
 - When the shared folder has not answered for half a minute, the setup page says so.
+- Fixed: `troparcel.zip` had no folder in it, so Tropy did not find the plugin when
+  you extracted it in the plugins folder.
 - Fixed: the installer replaced Tropy's plugin settings when it could not read
   them. It now stops and changes nothing.
 - Fixed: in a PDF, notes, selections and fields on any page arrived on the last
@@ -112,7 +118,26 @@
   minutes; "Share now" tries at once.
 - In a large project, an edit no longer makes Troparcel write its whole record of
   the project to your disk, several times: only the edit is added.
-- The plugin is 80 KB instead of 317 KB.
+- The plugin is about 120 KB instead of 317 KB.
+
+### Known limits
+
+- If Tropy is killed right after you delete a note of your own, the note can come
+  back, for everyone.
+- When you take a tag off just as a colleague takes it off and puts it back,
+  they keep the tag. You get it back only when something else changes.
+- In Tropy 1.17, a photo added to an item that has no field at all, not even a
+  title, arrives as an item of its own.
+- A photo added later goes to the end of the item, wherever its author put it.
+- A photo that is damaged in the shared folder is not repaired. Nobody imports
+  it, and its item waits.
+- While you compose a word with an input method (Chinese or Japanese, say), that
+  word can be lost if a new version of the same note arrives.
+- A note that you begin on a region while Tropy deletes that region goes with it.
+- If you press "Share now" several times within seconds, on a drive that keeps
+  times in whole seconds, the last change can stay unseen until your next one.
+- In a project of about 10,000 items, Tropy can stop for a second or more while
+  Troparcel works, and for 5 to 7 seconds when a tag arrives on all of them.
 
 ## v6.1.0 (2026-10-05) — Set up from a page, rooms for every group
 
