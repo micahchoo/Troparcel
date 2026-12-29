@@ -20,7 +20,7 @@ If Tropy surprises you, encode the surprise in `fake-tropy.js` and add the e2e c
 
 ## Planning only what changed
 
-A round plans only what changed (`src/folder-room/changed.js`). `harness/both-ways.js` plans everything as well, each round, with a Troparcel that kept nothing, and fails if the two differ in anything. `scenarios/only-changes.test.js` does that to random groups. After a change to `plan.js`, `changed.js`, `sync.js` or `store-adapter.js`, run more of them, and load it into the other scenarios:
+A round plans only what changed (`src/folder-room/changed.js`). `harness/both-ways.js` plans everything as well, each round, with a Troparcel that kept nothing, and fails if the two differ in anything. `scenarios/only-changes.test.js` does that to random groups. `scenarios/links.test.js` takes each rule of `changed.js` out (`harness/without.js`), and fails if nothing then notices. After a change to `plan.js`, `changed.js`, `sync.js` or `store-adapter.js`, run more of them, and load it into the other scenarios:
 
 ```
 SEEDS=2500 FROM=1001 node --test --import ./test/setup.js test/scenarios/only-changes.test.js

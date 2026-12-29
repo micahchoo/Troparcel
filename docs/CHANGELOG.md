@@ -11,8 +11,8 @@
   landed on the wrong part, for everyone. This was a known limit of 7.0.0.
 - In a large project, an edit, or a colleague's change that arrives, stops Tropy
   for less long: Troparcel looks only at what changed, not at the whole project.
-  It checks the whole project at every start, when you click "Share now" or
-  "Receive now", and at times when you are away.
+  It looks at the whole project at every start, when you click "Share now" or
+  "Receive now", and, in small steps, at moments when nothing happens in Tropy.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

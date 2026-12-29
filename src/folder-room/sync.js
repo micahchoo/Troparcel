@@ -1,6 +1,6 @@
 'use strict'
 
-const { plan, recognise, findSelections, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { planSteps, finish, recognise, findSelections, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { isDue } = require('./due')
 const { Record } = require('./record')
@@ -15,7 +15,7 @@ const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
 const LONGEST = 5 * 60000 // between two tries at what Tropy cannot save
 const GIVE_UP = 3 // items refused one after another: each costs a wait, and an error message in Tropy
-const CHECK = 30 * 60000 // plan everything again, if nobody works in Tropy
+const WORK = 8, REST = 16 // ms: how check() shares the window with the person who uses it
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -46,8 +46,8 @@ class Sync {
     this.warned = new Set()
     this.mine = new Mine(me)
     this.changed = new Changed(me)
-    this.wholeAt = now() // when everything was last planned
-    this.parts = 0 // rounds since then that planned only what changed
+    this.parts = 0 // rounds that planned only what changed, since everything was planned
+    this.distrust = false // was a change overlooked? Then every round plans everything
     this.now = now
     this.failed = new Map() // what Tropy could not save or make: key → for a field, the digest already copied
     this.failures = 0 // rounds in a row
@@ -139,24 +139,26 @@ class Sync {
    * Returns what to do, and what Tropy holds there.
    */
   plan(files, { restore = false, old = false, whole = false } = {}) {
-    let { known, changed } = this
+    let { known, changed, former } = this
+    if (this.distrust) {
+      whole = true
+      this.tropy.adapter.forgetItems()
+    }
     let items = this.tropy.adapter.getAllItemsFull()
-    let { former } = this
     let part = restore || old ? null : changed.part({ known, items, files, former })
-    let result = this.decide(whole ? null : part, files, { restore, old })
+    let result = finish(this.decideSteps(whole ? null : part, files, { restore, old, items }))
     let { local, ops, skipped } = result
     if (part && !whole) {
       this.merge(part, result)
       this.parts++
     } else {
-      if (part) this.reportOverlooked(part, result)
+      if (part && !this.distrust) this.compare(part, result)
       this.known = new Known(result.known)
       this.known.touched = result.touched
       this.local = { items: local.items, ids: local.ids, groups: byName(Object.entries(local.groups)) }
       this.differences = result.differences
       this.waiting = result.waiting
       this.apart = result.apart
-      this.wholeAt = this.now()
       this.parts = 0
     }
     // With `restore` or `old`, plan() asks something else than the next round will
@@ -166,49 +168,85 @@ class Sync {
     return { ops, local, skipped }
   }
 
-  /** Everything was planned, and `part` is all that should have had something to do. Say so once if it is not. */
-  reportOverlooked({ keys, photos }, { known, local, ops, touched }) {
-    let isIn = key => {
-      if (keys.has(key)) return true
-      let k = known.get(key) || this.known.get(key) || {}
-      let on = OWNED.includes(kindOf(key)) ? k.on || '' : placeOf(key) // new, or under a new name: its place is in the part
-      let selection = on.startsWith('s:') && local.owned.find(e => e.kind === 'selection' && e.uuid === on.slice(2))
-      return photos.has((selection ? selection.v.on : on).slice(2)) || keys.has(`selection ${on.slice(2)}`)
-    }
-    let overlooked = [...touched, ...ops.map(op => op.key)].filter(key => !isIn(key))
-    if (!overlooked.length || this.warned.has('overlooked')) return
-    this.warned.add('overlooked')
-    this.logger.warn(`Troparcel: found what earlier rounds overlooked (${overlooked.length}): ${overlooked.slice(0, 3).join(', ')}`)
+  /**
+   * Did the rounds since everything was planned overlook a change? For a moment
+   * when nothing happens: plans everything as well, from what Tropy holds and
+   * not from what earlier rounds kept of it, a few ms at a time. It changes
+   * nothing. Gives up, and returns false, when `goOn` says so. `distrust` tells
+   * what it found.
+   */
+  async check(goOn, { work = WORK, rest = REST } = {}) {
+    let { known, files, former } = this
+    let { adapter } = this.tropy
+    let part = this.changed.part({ known, items: adapter.getAllItemsFull(), files, former })
+    if (!part) return false // the next round plans everything
+    let touched = known.touched.size
+    let self = this
+    let steps = (function* () { return yield* self.decideSteps(null, files, { items: yield* adapter.freshItems() }) })()
+    let result = await inSlices(steps, () => goOn() && known.touched.size === touched, { work, rest })
+    if (!result) return false
+    this.compare(part, result)
+    this.parts = 0
+    return true
   }
 
-  /** plan() over a part, or (null) everything. Changes nothing but the uuids of strangers. `known`: what is known of it, if not as the last round left it. */
-  decide(part, files, { restore, old }, known = null) {
+  /** Everything was planned, and `part` is all that should come out other than it was. If more did, say so once, and never plan a part again. */
+  compare({ keys, photos }, { known, local, ops, touched, ...told }) {
+    let isAt = place => {
+      let selection = place.startsWith('s:') && local.owned.find(e => e.kind === 'selection' && e.uuid === place.slice(2))
+      return photos.has((selection ? selection.v.on : place).slice(2)) || keys.has(`selection ${place.slice(2)}`)
+    }
+    let isIn = key => keys.has(key) || isAt(OWNED.includes(kindOf(key)) ? (known.get(key) || this.known.get(key) || {}).on || '' : placeOf(key)) // new, or under a new name: its place is in the part
+    let toldOf = ({ waiting, apart, differences }) => new Set([
+      ...[...waiting].filter(place => !isAt(place)), ...apart.filter(d => !isAt(d.place)).map(d => `${d.place} (${d.by})`), ...differences.map(d => d.key).filter(key => !isIn(key))
+    ])
+    let overlooked = [...touched, ...ops.map(op => op.key)].filter(key => !isIn(key))
+    overlooked.push(...toldOf(told).symmetricDifference(toldOf(this)))
+    if (!overlooked.length) return
+    this.distrust = true
+    this.logger.warn(`Troparcel: found what earlier rounds overlooked (${overlooked.length}): ${overlooked.slice(0, 3).join(', ')}. Until Tropy is closed, each round looks at the whole project.`)
+  }
+
+  /**
+   * plan() over a part, or (null) all `items`. Changes nothing but the uuids of
+   * strangers. May pause at each `yield`. `known`: what is known of it, if not
+   * as the last round left it.
+   */
+  * decideSteps(part, files, { restore = false, old = false, items }, known = null) {
     let before = this.known
     if (part) {
       before = new Map() // in the same order: of two entries that become one, plan() keeps the first
       for (let [key, k] of this.known) if (part.keys.has(key)) before.set(key, k)
     }
     known = known || new Map(before)
-    let read = () => this.tropy.read(known, part && part.items)
-    let local = read()
+    let read = () => this.tropy.readSteps(known, part ? this.tropy.adapter.getItemsFull(part.items) : items)
+    let local = yield* read()
     let strangers = recognise(known, local)
     if (strangers.length) {
       this.tropy.rename(strangers)
-      local = read()
+      local = yield* read()
     }
     if (part) files = files.map(f => ({ ...f, entries: pick(f.entries, part.keys) }))
     let said = files.map(f => ({ ...f, me: f.name === this.me })).filter(f => !f.me || restore)
-    if (this.shares('selection ') && findSelections(known, local, said)) local = read()
+    if (this.shares('selection ') && findSelections(known, local, said)) local = yield* read()
     // What the settings keep apart is not read, and what is known of it is
     // kept: a setting turned off must not look like everything deleted.
     let shared = entries => [...entries].filter(([key]) => this.shares(key))
     let apart = [...known].filter(([key]) => !this.shares(key))
     let resumed = [...known.values()].some(k => k.coming)
-    let result = plan({
+    yield
+    let shown = { ...local, shared: new Map(shared(local.shared)), owned: local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) }
+    let theirs = []
+    for (let f of files) {
+      yield
+      theirs.push({ ...f, entries: Object.fromEntries(shared(Object.entries(f.entries))) })
+    }
+    yield
+    let result = yield* planSteps({
       me: this.me,
-      local: { ...local, shared: new Map(shared(local.shared)), owned: local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) },
+      local: shown,
       known: new Map(shared(known)),
-      files: files.map(f => ({ ...f, entries: Object.fromEntries(shared(Object.entries(f.entries))) })),
+      files: theirs,
       former: this.former,
       restore,
       old,
@@ -218,10 +256,11 @@ class Sync {
     let found = resumed && [...result.known].some(([key, k]) => kindOf(key) === 'selection' && !local.ids.has(`s:${key.slice(10)}`) &&
       local.owned.some(e => e.kind === 'selection' && e.id === k.id))
     // Made just before the last round was cut short, and known only now: read again what sits on it
-    if (found) return this.decide(part, files, { restore, old }, result.known)
+    if (found) return yield* this.decideSteps(part, files, { restore, old, items }, result.known)
 
     let touched = new Set([...before.keys()].filter(key => !result.known.has(key)))
     for (let [key, k] of result.known) {
+      yield
       let was = before.get(key)
       if (was === k) continue
       if (was && isSame(was, k)) result.known.set(key, was); else touched.add(key)
@@ -463,9 +502,6 @@ class Sync {
    */
   get unfinished() { return this.old || [...this.known].some(([key, k]) => k.coming && !this.failed.has(key)) }
 
-  /** Was everything planned long ago, and something since? changed.js could have missed a change. */
-  get stale() { return this.parts > 0 && isDue(this.wholeAt + CHECK, this.now(), CHECK) }
-
   /** What failed can be tried again, though nothing changed. */
   get due() {
     let now = this.now()
@@ -530,6 +566,19 @@ class Sync {
     this.record.save(this.known, {
       ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
+  }
+}
+
+/** What a generator returns, without holding up the window; null once `goOn` says no. */
+async function inSlices(steps, goOn, { work, rest }) {
+  for (;;) {
+    let end = performance.now() + work
+    do {
+      let { done, value } = steps.next()
+      if (done) return value
+    } while (performance.now() < end)
+    await new Promise(resolve => setTimeout(resolve, rest))
+    if (!goOn()) return null
   }
 }
 

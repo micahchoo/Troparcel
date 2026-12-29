@@ -125,6 +125,11 @@ async function group(t, seed) {
       p.restart(); open(p)
     }
     await round
+    if (!rand(3)) { // in a quiet moment
+      let steps = rand(3) ? Infinity : rand(40) // or someone clicks after so many
+      if (await p.sync.check(() => steps-- > 0, steps < 40 ? { work: 0, rest: 0 } : {})) count.checks++; else count.stopped++
+      assert.equal(p.sync.distrust, false, `seed ${seed}: a check found what was not overlooked`)
+    }
     if (half !== 1) carry(p.me, pick(names), rand(9))
   }
   // In the end nothing changes, and nothing must be left to plan
@@ -142,6 +147,17 @@ test('planning only what changed decides what planning everything does', async t
   assert.ok(count.parts > count.rounds / 2 && count.partsWithWork > seeds && count.partsApart > seeds, JSON.stringify(count))
 })
 
+test('a received note that was copied to another item is found there when the first one is deleted', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
+  await ada.note('<p>Seen</p>', 0); await r.settle()
+  let s = ben.tropy.state(), [note] = ben.tropy.notes(), photo = Object.values(s.photos).find(p => p.checksum === 'c1')
+  ben.tropy.replace({ ...s, notes: { ...s.notes, 900: { ...note, id: 900, photo: photo.id } }, photos: { ...s.photos, [photo.id]: { ...photo, notes: [900] } } })
+  await ben.round()
+  await ben.cmd('note.delete', [note.id]); await ben.round() // both-ways.js compares
+  let notesOn = c => Object.values(ben.tropy.state().photos).find(p => p.checksum === c).notes.length
+  assert.deepEqual([notesOn('c0'), notesOn('c1')], [1, 0], 'the copy is Ada’s note, and goes back to her photo')
+})
+
 test('what Tropy refused, or was not asked because it had refused others, is planned again though nothing there changed', async t => {
   let clock = { ms: Date.now() }
   let r = room(t, { now: () => clock.ms })
@@ -150,7 +166,7 @@ test('what Tropy refused, or was not asked because it had refused others, is pla
   await ada.note('<p>Deleted</p>', 22)
   await ada.note('<p>Old</p>', 23)
   await r.settle()
-  let { wholeAt } = ben.sync
+  let { parts } = ben.sync
 
   let titles = [...Array(10).keys()] // more than a round tries: it gives up after three
   for (let i of titles) await ada.field(`new ${i}`, i)
@@ -184,5 +200,5 @@ test('what Tropy refused, or was not asked because it had refused others, is pla
   ben.tropy.reopen() // what was only hidden would come back
   assert.deepEqual(here(), [10, 1, ['From ada— ada', 'New— ada']])
   assert.equal(ben.title(30), 'later 5')
-  assert.equal(ben.sync.wholeAt, wholeAt, 'no round planned everything: it was the rule that found them')
+  assert.ok(ben.sync.parts >= parts + 8, 'no round planned everything: it was the rule that found them')
 })

@@ -7,6 +7,7 @@ const { StoreAdapter, LEFT } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
+const { isDue } = require('./due')
 const { Signer, RoomKey, checkName } = require('./keys')
 const { kindOf, placeOf, nameOf } = require('./plan')
 
@@ -18,7 +19,8 @@ const SETTING = {
 const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
-const AWAY = 2 * 60 * 1000 // ms: nothing at all happened in Tropy, so a pause of its window disturbs nobody
+const SPARE = 20 // checking what earlier rounds did takes at most one part in so many of the time
+const LONGEST_REST = 10 * 60 * 1000 // ms: between two such checks
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
 
 /**
@@ -42,6 +44,8 @@ class FolderRoom {
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
+    this.asked = 0 // rounds, ever
+    this.checkAt = 0 // from when overlooked() may work again
     this.arrived = [] // while photos are still coming: what to say at the end
   }
 
@@ -164,6 +168,7 @@ class FolderRoom {
   }
 
   run(what, when = {}) {
+    this.asked++ // a check gives way
     let round = this.queue.then(() => this.stopping ? [] : this.round(what, when))
     this.queue = round.catch(() => {})
     return round
@@ -183,9 +188,8 @@ class FolderRoom {
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || news
-      let check = polled && this.sync.stale && this.isAway(now)
       let retry = this.again || (what.receive && (this.sync.due || (!!this.photos && this.photos.due))) || this.sync.unfinished
-      if (ifChanged && !changed && !retry && !check) {
+      if (ifChanged && !changed && !retry && !(polled && !typing && await this.overlooked(now))) {
         if (what.send && this.photos) await this.photos.copy()
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
@@ -195,7 +199,7 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
-      let done = await this.sync.round(check ? { ...what, whole: true } : what)
+      let done = await this.sync.round(what)
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
@@ -228,10 +232,19 @@ class FolderRoom {
     }
   }
 
-  /** Has Tropy's state, of which each click and key changes something, been the same for long? */
-  isAway(now) {
-    if (this.still !== now) Object.assign(this, { still: now, stillSince: Date.now() })
-    return Date.now() - this.stillSince >= AWAY
+  /**
+   * Nothing to do. If nothing at all happened in Tropy since the last look,
+   * check what the rounds that planned only a part did (sync.js). A click, a key
+   * or another round ends the check, and a later look begins it again.
+   */
+  async overlooked(now) {
+    let quiet = this.still === now
+    this.still = now
+    if (!quiet || !this.sync.parts || !isDue(this.checkAt, Date.now(), LONGEST_REST)) return false
+    let { asked } = this, from = performance.now()
+    let ended = await this.sync.check(() => !this.stopping && this.asked === asked && this.store.getState() === now)
+    this.checkAt = Date.now() + Math.min(SPARE * (performance.now() - from), LONGEST_REST)
+    return ended && this.sync.distrust
   }
 
   /** Did the last round leave photos that can travel at once? */
@@ -300,6 +313,7 @@ class FolderRoom {
 
   /** `identity` and `field` as dashboardStatus() gave them. */
   async resolveConflict(identity, field, choice) {
+    this.asked++
     let turn = this.queue.then(async () => {
       let d = this.sync && this.sync.differences.find(d => d.key === `field ${identity} ${field}`)
       if (!d) throw new Error('That is already settled.')

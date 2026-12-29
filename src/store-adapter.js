@@ -123,6 +123,21 @@ class StoreAdapter {
     return ids.map(id => (this._itemCache.get(id) || {}).value).filter(Boolean)
   }
 
+  /** Every item, made from the state and not from what was kept of it. May pause after each. */
+  * freshItems() {
+    let state = this._getState()
+    let items = []
+    for (let key of Object.keys(state.items)) {
+      yield
+      let item = this._buildItemFull(state, Number(key))
+      if (item) items.push(item)
+    }
+    return items
+  }
+
+  /** Keep nothing of the items: the next look makes them all again. */
+  forgetItems() { this._itemCache = this._looked = null }
+
   /** { items, latest } of a state: every item, nested, and when anything in the project last changed. */
   _look(state) {
     let last = this._looked

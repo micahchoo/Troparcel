@@ -306,7 +306,18 @@ function regroup({ me, known, local, former, canon }) {
  *                apart: [{ place, by }], the items that a member groups otherwise
  *                skipped: { key: { at, v } } of my own file, on such an item
  */
-function plan({ me, local, known: before, files, former, restore = false, old = false, shareDeletions = true }) {
+const plan = what => finish(planSteps(what))
+
+/** Do all of what a generator does in steps, and return what it returns. */
+function finish(steps) {
+  for (;;) {
+    let { done, value } = steps.next()
+    if (done) return value
+  }
+}
+
+/** plan(), which may pause at each `yield`: in a large project it takes long enough to be felt. */
+function* planSteps({ me, local, known: before, files, former, restore = false, old = false, shareDeletions = true }) {
   let known = new Map()
   let ops = []
   let differences = []
@@ -322,6 +333,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   }
   let parked = {}
   for (let [key, k] of arrived(before, local)) {
+    yield
     if (k.parked) parked[key] = { at: k.at, v: k.v }
     else known.set(key, k)
   }
@@ -352,6 +364,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     if (joined.size) groupsOf.set(name, groups)
     if (name !== me) for (let rep of others) apart.push({ place: `i:${rep}`, by: name })
     for (let [raw, e] of Object.entries(entries)) {
+      yield
       let key = canon(raw, items)
       if (others.size && others.has(itemPhoto(key))) {
         if (name === me) skipped[raw] = e
@@ -404,6 +417,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   // --- What anyone may change: the latest change wins; a tie is shown, not settled
   let shared = new Set([...known.keys(), ...local.shared.keys(), ...theirs.keys()].filter(k => !OWNED.includes(kindOf(k)) && kindOf(k) !== 'item'))
   for (let key of shared) {
+    yield
     if (placeState(placeOf(key)) !== 'here') {
       if (theirs.has(key)) { waiting.add(placeOf(key)); park(key, theirs.get(key)) }
       continue
@@ -473,6 +487,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   }
   for (let kind of OWNED) {
     for (let [key, r] of theirs) {
+      yield
       if (kindOf(key) !== kind || r.v == null) continue
       let k = known.get(key)
       if (k && k.by !== me && !here.has(`${kind} ${k.id}`)) {
@@ -511,6 +526,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     }
 
     for (let [key, k] of [...known]) {
+      yield
       if (kindOf(key) !== kind) continue
       let e = here.get(`${kind} ${k.id}`)
       if (k.parked) continue
@@ -553,4 +569,4 @@ function itemsOf(me, { groups, items }, files) {
   return { ...groups, ...Object.fromEntries([...alone].sort().map(p => [p, [p]])) }
 }
 
-module.exports = { plan, recognise, findSelections, MAX_AT, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf }
+module.exports = { plan, planSteps, finish, recognise, findSelections, MAX_AT, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf }

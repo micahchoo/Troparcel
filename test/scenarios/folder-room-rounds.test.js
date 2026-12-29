@@ -7,6 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
+const { room } = require('../harness/room')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
 const { unpack } = require('../../src/folder-room/member-file')
@@ -173,6 +174,21 @@ test('a change that failed is tried once more though nothing changes, and not fo
   fs.rmSync(backups)
   await ben.sync()
   assert.equal(ben.titled(), 'Telegram')
+})
+
+test('a check finds what Tropy changed without a new object, and the next round shares it', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
+  await r.settle()
+  await ada.field('Letter', 1); await ada.round(); await ada.round()
+  let title = ada.tropy.state().metadata[1][TITLE]
+  title.text = 'In place'
+  assert.equal(await ada.sync.check(() => false, { work: 0 }), false, 'someone clicked: it looks later')
+  assert.equal(ada.sync.distrust, false)
+  assert.equal(await ada.sync.check(() => true), true)
+  assert.equal(ada.sync.distrust, true)
+  await ada.round(); await ben.round()
+  assert.equal(ben.title(), 'In place')
+  assert.equal(r.warnings.length, 1)
 })
 
 /** What can fail in ben's Tropy, how ada causes it, and whether it is done. */
@@ -1104,16 +1120,14 @@ const overlooked = [
     await m.sync()
   }],
   ['a new start', async m => { await m.room.stop(); await m.again() }],
-  ['a look, when nobody has touched Tropy for a while', async m => {
+  ['a look, when nothing happens in Tropy', async m => {
     let look = async () => { await m.room.background({ polled: true }); return m.rounds() }
     m.rounds()
-    m.clock.tick(29 * 60000); assert.equal(await look(), 0, 'too soon')
-    m.clock.tick(2 * 60000)
+    assert.equal(await look(), 0, 'someone may be busy')
     m.tropy.replace({ ...m.tropy.state(), nav: { ...m.tropy.state().nav, items: [1] } }) // a click
-    assert.equal(await look(), 0, 'someone is there')
-    m.clock.tick(60000); assert.equal(await look(), 0, 'or was, just now')
-    m.clock.tick(60000); assert.equal(await look(), 1)
-    m.clock.tick(3 * 3600000); assert.equal(await look(), 0, 'once: nothing changed since')
+    assert.equal(await look(), 0, 'someone is')
+    assert.equal(await look(), 1)
+    assert.equal(await look(), 0)
   }]
 ]
 for (let [what, act] of overlooked) {
@@ -1127,7 +1141,7 @@ for (let [what, act] of overlooked) {
     let warnings = []
     ada.room.sync.logger = { ...ada.room.sync.logger, warn: text => warnings.push(text) }
     await ada.cmd('metadata.save', { ids: [2], data: { [TITLE]: { text: 'Overlooked', type } } })
-    let { changed, tropy } = ada.room.sync
+    let { sync } = ada.room, { changed, tropy } = sync
     changed.all = tropy.adapter.getAllItemsFull() // as if a round had planned it
     changed.items = new Map(changed.all.map(i => [i['@id'], i]))
     await ada.sync(); await ben.sync()
@@ -1135,6 +1149,9 @@ for (let [what, act] of overlooked) {
     await act(ada)
     await ben.sync()
     assert.equal(ben.tropy.state().metadata[2]?.[TITLE]?.text, 'Overlooked')
-    if (!/fails|start/.test(what)) assert.match(warnings.join('\n'), /^Troparcel: found what earlier rounds overlooked \(1\): field i:c2/)
+    if (/fails|start/.test(what)) return
+    assert.match(warnings.join('\n'), /^Troparcel: found what earlier rounds overlooked \(1\): field i:c2/)
+    await ada.title('And from now on'); await ada.sync()
+    assert.deepEqual([sync.distrust, sync.parts, warnings.length], [true, 0, 1], 'everything is planned')
   })
 }

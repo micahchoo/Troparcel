@@ -13,7 +13,7 @@ const { Changed, Known } = require('../../src/folder-room/changed')
 const { StoreAdapter } = require('../../src/store-adapter')
 
 Changed.MOST = Infinity // the projects of tests are small
-const count = { rounds: 0, parts: 0, partsWithWork: 0, partsApart: 0 }
+const count = { rounds: 0, parts: 0, partsWithWork: 0, partsApart: 0, checks: 0, stopped: 0 }
 
 /** Uuids made since Tropy started are random. Call them by the thing they were made for. */
 const namer = tropy => {
@@ -47,7 +47,7 @@ Sync.prototype.plan = function (files, how = {}) {
   }
   try {
     assert.deepEqual(decided(this, result.ops), decided(everything, plan.call(everything, files, how).ops))
-    assert.ok(!this.warned.has('overlooked'), 'a round overlooked a change')
+    assert.ok(!this.distrust, 'a round overlooked a change')
   } catch (err) {
     process.exitCode = 1 // whoever catches it
     console.error(`${process.env.SEED ? `seed ${process.env.SEED}: ` : ''}${err.stack}`)
