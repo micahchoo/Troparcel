@@ -110,6 +110,18 @@ test('what someone types while fields are being saved stays, saved or not', asyn
   }
 })
 
+test('what someone types before its turn comes is not replaced', async t => {
+  let { ben, titles, want } = await letters(t, 250)
+  let typed = false
+  let last = want.map((_, i) => i).sort((a, b) => `c${a}` < `c${b}` ? -1 : 1).at(-1)
+  ben.tropy.fails = a => {
+    if (!typed && isSave(a)) { typed = true; ben.field('typed', last) } // while the first hundred are saved
+    return null
+  }
+  await ben.round()
+  assert.deepEqual(titles(ben), want.map((v, i) => i === last ? 'typed' : v))
+})
+
 test('an item destroyed while the round runs does not stop the others', async t => {
   let { r, ben } = await letters(t, 5)
   let gone = false
@@ -125,14 +137,37 @@ test('an item destroyed while the round runs does not stop the others', async t 
   assert.deepEqual(r.warnings, [])
 })
 
-test('a database that takes nothing is asked once an item at most', async t => {
+test('a database that takes nothing is asked four times a round, not once an item: Tropy shows an error message each time', async t => {
   let { r, ada, ben, titles, want } = await letters(t, 250)
   ben.tropy.fails = a => isSave(a) ? 'SQLITE_FULL' : null
   await ben.round()
-  assert.equal(saves(ben).length, 101)
+  assert.equal(saves(ben).length, 4)
   ben.tropy.fails = () => null
   await inStep(r)
   assert.deepEqual([titles(ada), titles(ben)], [want, want])
+})
+
+test('items that Tropy never takes, one after another, do not hold up the rest for long', async t => {
+  let { r, clock, ada, ben, titles, want } = await letters(t, 120)
+  let first = want.map((_, i) => i).sort((a, b) => `c${a}` < `c${b}` ? -1 : 1).slice(0, 7) // as a round takes them
+  let never = id => first.includes(id - 1)
+  ben.tropy.fails = a => isSave(a) && idsOf(a).some(never) ? BUSY : null
+  for (let i = 0; i < 6; i++) { await ben.round(); clock.ms += 5 * 60 * 1000 }
+  assert.deepEqual(titles(ben), want.map((v, i) => never(i + 1) ? `old ${i}` : v))
+  ben.tropy.fails = () => null
+  await inStep(r)
+  assert.deepEqual([titles(ada), titles(ben)], [want, want])
+})
+
+test('a field that failed is tried again also when the clock was set back', async t => {
+  let { clock, ben, titles, want } = await letters(t, 2)
+  ben.tropy.fails = a => isSave(a) ? BUSY : null
+  for (let i = 0; i < 4; i++) { await ben.round(); clock.ms += 10000 }
+  ben.tropy.fails = () => null
+  clock.ms -= 24 * 3600 * 1000
+  assert.equal(ben.sync.due, true)
+  await ben.round()
+  assert.deepEqual(titles(ben), want)
 })
 
 test('a Tropy without metadata.restore gets the fields one item at a time', async t => {
