@@ -42,6 +42,11 @@
   its name was cut or misread, and so was one pasted with curly quotes.
 - Fixed: a new room could connect to a folder of the same name in another sync
   app.
+- Fixed: a colleague's change could stay unseen until their next one, when another
+  program held their file just as it was read, when the file was gone for a
+  moment, or when two changes came within two seconds on a drive that keeps times
+  in whole seconds.
+- When the shared folder has not answered for half a minute, the setup page says so.
 - Fixed: the installer replaced Tropy's plugin settings when it could not read
   them. It now stops and changes nothing.
 - Fixed: in a PDF, notes, selections and fields on any page arrived on the last

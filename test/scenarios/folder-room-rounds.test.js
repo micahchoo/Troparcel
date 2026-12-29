@@ -768,3 +768,109 @@ test('a folder that goes away during a look is a problem on the page, until it i
   await ada.sync()
   assert.equal(ada.room.getStatus().state, 'connected')
 })
+
+test('a member’s file that another program holds just as it is read is read once it is free, though it looks the same', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  let file = ada.file(), held = true, { readFileSync } = fs, { readFile } = fs.promises
+  let check = from => { if (held && from === file) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }) }
+  t.mock.method(fs, 'readFileSync', (from, ...rest) => { check(from); return readFileSync(from, ...rest) })
+  t.mock.method(fs.promises, 'readFile', async (from, ...rest) => { check(from); return readFile(from, ...rest) })
+  await ben.sync()
+  ben.rounds()
+  for (let i = 0; i < 24; i++) { t.mock.timers.tick(5000); await ben.sync() }
+  assert.equal(ben.rounds(), 0, 'no rounds while it is held')
+  held = false
+  t.mock.timers.tick(5000)
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+})
+
+test('a member’s file that is listed, gone, and there again is read', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  let file = ada.file(), { readFileSync } = fs, away = true
+  t.mock.method(fs, 'readFileSync', (from, ...rest) => {
+    if (away && from === file) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    return readFileSync(from, ...rest)
+  })
+  await ben.sync()
+  assert.deepEqual(ben.notes(), [])
+  away = false
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+})
+
+/** A drive with FAT's clock, that numbers no files. */
+function coarseDrive(t) {
+  let coarse = s => s && Object.assign(s, { mtimeMs: Math.floor(s.mtimeMs / 2000) * 2000, ino: 0 })
+  let { statSync } = fs, { stat } = fs.promises
+  t.mock.method(fs, 'statSync', (...args) => coarse(statSync(...args)))
+  t.mock.method(fs.promises, 'stat', async (...args) => coarse(await stat(...args)))
+}
+
+test('changes within one tick of a drive’s clock all arrive, also when the file has a size it had before', async t => {
+  let g = group(t)
+  coarseDrive(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  let n = 1000, sizeNow = () => fs.statSync(ada.file()).size
+  let save = async () => { await ada.title(`Letter ${++n}`); await ada.sync() }
+  for (let i = 0; i < 40; i++) { // ben looks after each
+    await save(); await ben.sync()
+    assert.equal(ben.titled(), `Letter ${n}`)
+  }
+  let again = 0
+  for (let known = sizeNow(), i = 0; i < 200; i++) { // ben looks only when the file has the size again that he knows
+    await save()
+    if (sizeNow() !== known && i % 40 < 39) continue
+    if (sizeNow() === known) again++
+    known = sizeNow()
+    await ben.sync()
+    assert.equal(ben.titled(), `Letter ${n}`)
+  }
+  assert.ok(again > 5, `${again} times`)
+})
+
+test('files saved quickly keep their true time, and one that needs another time is less than 4 s ahead', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let ahead = () => fs.statSync(ada.file()).mtimeMs - Date.now()
+  let sizes = new Set(), text = ''
+  for (let i = 0; i < 12; i++) {
+    await ada.title(text += require('node:crypto').randomBytes(60).toString('base64')); await ada.sync()
+    sizes.add(fs.statSync(ada.file()).size)
+    assert.ok(ahead() < 10, `${ahead()} ms ahead`)
+  }
+  assert.equal(sizes.size, 12)
+  let most = 0
+  for (let i = 0; i < 100; i++) {
+    await ada.title(`Letter ${1000 + i}`); await ada.sync()
+    most = Math.max(most, ahead())
+  }
+  assert.ok(most > 1000 && most < 4000, `${most} ms ahead`)
+})
+
+test('a drive that has not answered for half a minute is a problem on the page, until it answers', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  let drive = stuck(t, g.shared)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let look = ada.sync()
+  await drive.reached
+  t.mock.timers.tick(29 * 1000)
+  assert.equal(ada.room.getStatus().state, 'connected')
+  t.mock.timers.tick(1000)
+  let { state, problems } = ada.room.dashboardStatus()
+  assert.equal(state, 'offline')
+  assert.match(problems[0].text, /does not answer/)
+  drive.answer()
+  await look
+  assert.equal(ada.room.getStatus().state, 'connected')
+})
