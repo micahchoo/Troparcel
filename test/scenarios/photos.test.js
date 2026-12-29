@@ -152,7 +152,7 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
     let photos = ['a', 'b', 'c'].map(g.photo)
     let ada = g.join('ada', photos.map(p => [p]))
     ada.note('<p>Read the postmark</p>')
-    await new Promise(r => setTimeout(r, 5))
+    await isDone(() => ada.tropy.notes().length)
     let ben = g.join('ben')
     let atFirst, atLast
     g.beforeCopy(n => {

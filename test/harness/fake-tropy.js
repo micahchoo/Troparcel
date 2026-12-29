@@ -144,7 +144,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
 
     // Tropy's JSON-LD import, for the shape item-jsonld.js writes: full
     // IRIs, one tropy#photo list per item. Like Tropy, it needs each photo's
-    // file to exist, takes the checksum from the JSON, and resets the view.
+    // file to exist, takes the checksum from the JSON.
     'item.import'({ data }) {
       need(Array.isArray(data), 'item.import: payload.data must be JSON-LD nodes')
       need(Object.keys(state.ontology.template).length, 'item.import: templates not loaded yet')
@@ -174,7 +174,6 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         let itemTitle = node['http://purl.org/dc/elements/1.1/title']
         if (itemTitle) s.metadata = { ...s.metadata, [id]: { id, 'http://purl.org/dc/elements/1.1/title': { text: itemTitle[0]['@value'], type: 'http://www.w3.org/2001/XMLSchema#string' } } }
       }
-      if (!modern) s.nav = { ...s.nav, mode: 'project', query: '' }
       return s
     },
 
@@ -337,6 +336,9 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       let running = modern ? state.activities.busy : state.activities
       let withRunning = (s, r) => ({ ...s, activities: modern ? { ...s.activities, busy: r } : r })
       set(withRunning(state, { ...running, [meta.seq]: modern ? { id: meta.seq, type: action.type } : action.type }))
+
+      // Tropy 1.17 leaves item view and clears the search as an import starts
+      if (!modern && action.type === 'item.import') set({ ...state, nav: { ...state.nav, mode: 'project', query: '' } })
 
       let fields = fieldsOf(action)
       let original = {}

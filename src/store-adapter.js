@@ -296,18 +296,36 @@ class StoreAdapter {
 
   /**
    * Import items given as Tropy JSON-LD nodes. Done when a photo with each
-   * of `checksums` exists. Tropy's import also resets the view mode and
-   * search, so the owner's view is put back afterwards.
+   * of `checksums` exists.
    */
   async importItems(nodes, checksums) {
-    let nav = pickNav(this._getState().nav)
     let want = new Set(checksums)
+    let keepView = this._keepView()
     await this._command(this._cmd(ITEM.IMPORT, { data: nodes }), s => {
+      keepView(s)
       let found = 0
       for (let p of Object.values(s.photos)) if (want.has(p.checksum)) found++
       return found >= want.size
     }, Math.max(StoreAdapter.TIMEOUT, nodes.length * 2000))
-    this._restoreNav(nav)
+  }
+
+  /**
+   * As an import starts, Tropy 1.17 leaves item view and clears the search.
+   * Put those two back inside the notification that brings it, before React
+   * draws (as _newNote does). Tropy does it once, and first: the same change
+   * later is the owner's. Tropy 1.18 leaves the view alone.
+   */
+  _keepView() {
+    let last = this._getState().nav
+    let done = !!last.select
+    return ({ nav }) => {
+      if (done || nav === last) return
+      let { mode, query } = last
+      last = nav
+      if (nav.mode !== 'project' || nav.query !== '') return
+      done = true // before the dispatch, which notifies again
+      if (nav.mode !== mode || nav.query !== query) this.store.dispatch({ type: NAV.UPDATE, payload: { mode, query } })
+    }
   }
 
   /** An item as Tropy holds it: { id, photos, tags, lists, template }. */
@@ -439,12 +457,6 @@ class StoreAdapter {
     let { items, photo, selection, note } = nav
     this.store.dispatch(nav.select ? selectAction(nav.select)
       : { type: NAV.UPDATE, payload: { items, photo, selection, note } })
-  }
-
-  _restoreNav(nav) {
-    let now = pickNav(this._getState().nav)
-    if (JSON.stringify(now) === JSON.stringify(nav)) return
-    this.store.dispatch(nav.select ? selectAction(nav.select) : { type: NAV.UPDATE, payload: nav })
   }
 
   deleteNote(id) {
@@ -822,22 +834,6 @@ function runningCommands(state) {
 
 function isLoading(state) {
   return Object.values(runningCommands(state)).some(a => /load$/i.test(String((a && a.type) || a)))
-}
-
-/**
- * The parts of the view a Troparcel write may disturb; only those set.
- * Tropy 1.18 keeps what is selected in `nav.select`; before, flat in `nav`.
- */
-function pickNav(nav = {}) {
-  if (nav.select) {
-    let { item, photo, note } = nav.select
-    return { select: { item, photo, note } }
-  }
-  let out = {}
-  for (let k of ['mode', 'query', 'items', 'photo', 'selection', 'note']) {
-    if (nav[k] !== undefined) out[k] = nav[k]
-  }
-  return out
 }
 
 /**

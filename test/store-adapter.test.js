@@ -150,7 +150,7 @@ describe('store-adapter: whenLoaded', () => {
   })
 })
 
-for (let version of ['1.17', '1.18']) describe(`store-adapter ${version}: createNote and the owner's view`, () => {
+for (let version of ['1.17', '1.18']) describe(`store-adapter ${version}: the owner's view`, () => {
   const one = id => ({ selected: id == null ? {} : { [id]: true }, anchor: id ?? null, cursor: id ?? null, past: [] })
 
   /** Two items with a photo each, a window that draws as React does, and an owner. */
@@ -234,5 +234,58 @@ for (let version of ['1.17', '1.18']) describe(`store-adapter ${version}: create
     assert.equal(tropy.notes().length, 1)
     assert.deepEqual(view(), [1, 101, null])
     assert.deepEqual([...new Set(drawn)], ['1,101,'])
+  })
+
+  describe('while items are imported', () => {
+    let node = checksum => ({ 'https://tropy.org/v1/tropy#photo': [{ '@list': [{
+      'https://tropy.org/v1/tropy#checksum': [{ '@value': checksum }],
+      'https://tropy.org/v1/tropy#path': [{ '@value': __filename }]
+    }] }] })
+
+    /** An owner in item view, with a search. */
+    function reading() {
+      let p = project()
+      let { store, tropy } = p
+      let set = (mode, query) => {
+        let { nav } = store.getState()
+        if (version !== '1.18') return store.dispatch({ type: 'nav.update', payload: { mode, query } })
+        tropy.replace({ ...store.getState(), nav: { ...nav, mode, search: { ...nav.search, query } } })
+      }
+      let look = () => {
+        let { nav } = store.getState()
+        return [nav.mode, nav.search ? nav.search.query : nav.query, ...p.view()].join()
+      }
+      set('item', 'mayor')
+      let drawn = new Set()
+      store.subscribe(() => queueMicrotask(() => drawn.add(look())))
+      return { ...p, set, look, drawn, take: checksum => p.adapter.importItems([node(checksum)], [checksum]) }
+    }
+
+    it('never draws another view', async () => {
+      let { take, look, drawn, tropy } = reading()
+      await take('c3')
+      await take('c4')
+      assert.equal(Object.keys(tropy.state().items).length, 4)
+      assert.equal(look(), 'item,mayor,1,101,')
+      assert.deepEqual([...drawn], ['item,mayor,1,101,'])
+    })
+
+    it('keeps what the owner does meanwhile: a click, another search, leaving item view', async () => {
+      let { take, look, click, set } = reading()
+      let taken = take('c3')
+      click(2)
+      set('item', 'postmark')
+      await taken
+      assert.equal(look(), 'item,postmark,2,201,')
+      taken = take('c4')
+      set('project', '')
+      await taken
+      assert.equal(look(), 'project,,2,201,')
+      taken = take('c5')
+      set('item', '') // opened, and closed again
+      set('project', '')
+      await taken
+      assert.equal(look(), 'project,,2,201,')
+    })
   })
 })
