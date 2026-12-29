@@ -52,15 +52,18 @@ class Tropy {
       if (!photos.length) continue
       let rep = photos.map(p => p.checksum).sort()[0]
       let place = `i:${rep}`
-      if (photos.length > 1) groups[rep] = photos.map(p => p.checksum)
+      let checksums = [...new Set(photos.map(p => p.checksum))]
+      if (checksums.length > 1) groups[rep] = checksums
       let auto = new Set(photos.flatMap(p => { let f = (state.photos[p['@id']] || {}).filename; return [f, stem(f)] }))
       ids.set(place, item['@id'])
       fields(place, state.metadata[item['@id']], auto)
       for (let tag of item.tag) shared.set(`tag ${place} ${tag.name.toLowerCase()}`, { name: tag.name, color: tag.color })
       for (let l of item.lists) if (state.lists[l]) shared.set(`list ${place} ${state.lists[l].name}`, { name: state.lists[l].name })
       for (let p of photos) {
+        let name = p.page ? `${p.checksum}.${p.page}` : p.checksum // the pages of a PDF have one checksum
         items.set(p.checksum, rep)
-        let on = `p:${p.checksum}`
+        items.set(name, rep)
+        let on = `p:${name}`
         ids.set(on, p['@id'])
         fields(on, p.metadata, auto)
         written(on, p)

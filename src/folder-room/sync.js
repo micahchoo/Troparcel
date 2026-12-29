@@ -1,6 +1,6 @@
 'use strict'
 
-const { plan, recognise, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { plan, recognise, findSelections, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { Record } = require('./record')
 const { tagOf } = require('./member-file')
@@ -108,6 +108,8 @@ class Sync {
       this.tropy.rename(strangers)
       this.local = this.tropy.read(this.known)
     }
+    let said = files.map(f => ({ ...f, me: f.name === this.me })).filter(f => !f.me || restore)
+    if (this.shares('selection ') && findSelections(this.known, this.local, said)) this.local = this.tropy.read(this.known)
     // What the settings keep apart is not read, and what is known of it is
     // kept: a setting turned off must not look like everything deleted.
     let shared = entries => [...entries].filter(([key]) => this.shares(key))
@@ -286,16 +288,17 @@ class Sync {
   }
 
   /** Settle a field two people changed at once. */
-  async settle({ key, by, at }, whose) {
+  async settle({ key, v, by, at }, whose) {
     let k = this.known.get(key)
     if (whose === 'mine') {
       this.known.set(key, { ...k, at: after(at) })
     } else {
       this.tryAt = 0
       await this.tropy.adapter.whenSaved()
-      let theirs = this.folder.read().files.find(f => f.name === by).entries[key]
-      let done = await this.apply([{ do: 'set', key, v: theirs.v, by, at }], this.tropy.read(this.known))
+      let done = await this.apply([{ do: 'set', key, v, by, at }], this.tropy.read(this.known))
       if (!done.length) throw new Error('Tropy could not save it. Try again in a moment.')
+      // I say it now, and later than both: if they chose mine meanwhile, we see that we still differ.
+      this.known.set(key, { ...this.known.get(key), by: this.me, at: after(at), v })
     }
     this.differences = this.differences.filter(d => d.key !== key)
     this.save()

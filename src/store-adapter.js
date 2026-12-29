@@ -145,6 +145,7 @@ class StoreAdapter {
       let ep = {
         '@id': pid,
         checksum: photo.checksum,
+        page: photo.page || 0,
         note: [],
         selection: [],
         transcription: [],

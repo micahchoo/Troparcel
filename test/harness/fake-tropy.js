@@ -427,7 +427,9 @@ function seedItem(tropy, { id, photos = [], tags = [], lists = [] }) {
     photos: { ...s.photos }
   }
   photoIds.forEach((pid, i) => {
-    next.photos[pid] = { id: pid, item: id, checksum: photos[i], notes: [], selections: [], transcriptions: [] }
+    // The pages of a PDF are photos with one checksum
+    let page = photos.slice(0, i).filter(c => c === photos[i]).length
+    next.photos[pid] = { id: pid, item: id, checksum: photos[i], page, notes: [], selections: [], transcriptions: [] }
   })
   tropy.replace(next)
   return { item: id, photos: photoIds }

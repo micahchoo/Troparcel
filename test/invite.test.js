@@ -92,6 +92,25 @@ describe('reading a pasted invite', () => {
     assert.deepEqual(c, { syncDir: '/mnt/share/Letters 1890', roomKey: key })
   })
 
+  it('finds the folder again, whatever is in its name, in whatever the invite is wrapped', () => {
+    for (let name of ['letters (2)', "ada's letters", 'a?b', 'wow!', '50% *new*', 'Büro #3', 'a & b']) {
+      fs.mkdirSync(path.join(home, 'Nextcloud', name))
+      for (let where of [{ syncFolder: name }, { syncDir: path.join(home, 'Nextcloud', name) }]) {
+        let text = generateConnectionString({ ...where, sharePhotos: true })
+        for (let pasted of [text, `“${text}”`, `‘${text}’`, `(${text}).`, `«${text}»`]) {
+          assert.deepEqual(parseConnectionString(readInvite(pasted, roots)), { ...where, sharePhotos: true }, pasted)
+        }
+      }
+    }
+  })
+
+  it('keeps a Windows path', () => {
+    for (let syncDir of ['C:\\Users\\Ada L\\letters (2)', 'D:/letters', '\\\\nas\\share\\letters']) {
+      assert.deepEqual(parseConnectionString(readInvite(generateConnectionString({ syncDir }), roots)), { syncDir })
+      assert.deepEqual(parseConnectionString(syncDir), { syncDir })
+    }
+  })
+
   it('refuses a folder room this computer does not have yet', () => {
     assert.throws(() => readInvite('troparcel://folder/tropy-ledgers', roots), /no folder named “tropy-ledgers” in Nextcloud/)
   })
@@ -100,7 +119,7 @@ describe('reading a pasted invite', () => {
 describe('starting a room from the setup page', () => {
   const fs = require('fs'), os = require('os'), path = require('path')
   const { newRoom } = require('../src/control')
-  const { syncRoots } = require('../src/sync-folders')
+  const { syncRoots, findRoomFolder } = require('../src/sync-folders')
   let home = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'))
   fs.mkdirSync(path.join(home, 'Nextcloud'), { recursive: true })
   let roots = syncRoots(home)
@@ -110,6 +129,18 @@ describe('starting a room from the setup page', () => {
     let r = newRoom({ root: nextcloud, room: 'tropy-letters' }, roots)
     assert.ok(fs.statSync(path.join(nextcloud, 'tropy-letters')).isDirectory())
     assert.equal(r.connection, 'troparcel://folder/tropy-letters')
+  })
+
+  it('in a second sync app: the room is the new folder, not one of that name elsewhere', () => {
+    fs.mkdirSync(path.join(home, 'Dropbox'))
+    for (let [first, second] of [['Dropbox', 'Nextcloud'], ['Nextcloud', 'Dropbox']]) {
+      let room = `diaries of ${first}`
+      fs.mkdirSync(path.join(home, first, room))
+      let root = path.join(home, second)
+      let c = parseConnectionString(newRoom({ root, room, photos: true, encrypt: true }, syncRoots(home)).connection)
+      assert.equal(c.syncDir || findRoomFolder(c.syncFolder, syncRoots(home)), path.join(root, room))
+      assert.ok(c.sharePhotos && c.roomKey)
+    }
   })
 
   it('a project room carries photos=1', () => {
