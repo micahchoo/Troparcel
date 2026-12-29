@@ -1,6 +1,8 @@
 # Troparcel Changelog
 
-## Unreleased
+## v7.1.0 (2026-12-29) — Work arrives sooner
+
+Members with 7.0.1 and 7.1.0 can share one room.
 
 - Fixed: while Tropy's window was minimised, what a colleague shared took up to a
   minute to arrive. It now takes a few seconds at most, as with the window open.
@@ -29,6 +31,13 @@
   a known limit of 7.0.0; it remains for damage that keeps the size of the file.
 - Publishing as IIIF again, straight to a network drive, no longer stops Tropy
   while it looks for each image that is already there.
+
+### Known limits
+
+- A drive that stops answering in the middle of a round holds up closing Tropy
+  until it answers.
+- The limits of 7.0.1 and 7.0.0 below stay, except those on a minimised window and
+  on a photo that was cut short.
 
 ## v7.0.1 (2026-12-29) — Split and merged items
 
