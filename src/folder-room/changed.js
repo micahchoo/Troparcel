@@ -1,6 +1,7 @@
 'use strict'
 
-const { OWNED, finish, kindOf, placeOf } = require('./plan')
+const { OWNED, kindOf, placeOf } = require('./plan')
+const { finish, pauses } = require('./slices')
 const photoName = require('../photo-name')
 
 /**
@@ -114,21 +115,22 @@ class Changed {
 
   /**
    * All links there are. In a large project it takes long enough to be felt, and
-   * nobody needs them before the next change: it may pause at each `yield`, and
+   * nobody needs them before the next change: it may pause (slices.js), and
    * part() does the rest if it comes first.
    */
   * linkAll(known, items, others) {
+    let isPause = pauses()
     for (let [key, k] of known) {
-      yield
+      if (isPause()) yield
       this.linkEntry(key, k)
     }
     for (let item of items) {
-      yield
+      if (isPause()) yield
       this.linkItem(item, known)
     }
     for (let f of others) {
       for (let key in f.entries) {
-        yield
+        if (isPause()) yield
         let k = known.get(key)
         let { v } = f.entries[key]
         if (!k || (v && v.on !== k.on)) this.linkEntry(key, f.entries[key]) // most are known, and linked

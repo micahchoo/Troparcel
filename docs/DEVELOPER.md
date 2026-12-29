@@ -36,6 +36,7 @@ Tropy project window                    the shared folder
 | `folder-room/record.js` | What was last agreed, on disk: a whole record and a log of changes |
 | `folder-room/changed.js` | Which part of a project a round must plan again |
 | `folder-room/mine.js` | The entries of this member's file, kept from round to round |
+| `folder-room/slices.js` | Long work a few ms at a time, so that it does not hold up Tropy's window |
 | `folder-room/member-file.js` | The bytes of one file: pack, and unpack with every check |
 | `folder-room/keys.js` | A person's signing key, and a private room's keys |
 | `folder-room/photos.js`, `item-jsonld.js` | Project rooms: photos out, missing items in |

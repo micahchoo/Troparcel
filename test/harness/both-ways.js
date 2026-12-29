@@ -9,6 +9,7 @@
  */
 const assert = require('node:assert/strict')
 const { Sync } = require('../../src/folder-room/sync')
+const { pace } = require('../../src/folder-room/slices')
 const { Changed, Known } = require('../../src/folder-room/changed')
 const { StoreAdapter } = require('../../src/store-adapter')
 
@@ -32,6 +33,7 @@ function decided(sync, ops) {
 }
 
 let { plan } = Sync.prototype
+pace.every = 1 // stop anywhere
 Sync.prototype.plan = function (files, how = {}) {
   let everything = Object.assign(Object.create(this), {
     known: new Known(this.known), changed: new Changed(this.me),

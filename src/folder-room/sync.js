@@ -1,8 +1,9 @@
 'use strict'
 
-const { planSteps, finish, recognise, findSelections, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { planSteps, recognise, findSelections, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { isDue } = require('./due')
+const { finish, inSlices, pauses, wait } = require('./slices')
 const { Record } = require('./record')
 const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
@@ -15,7 +16,6 @@ const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
 const LONGEST = 5 * 60000 // between two tries at what Tropy cannot save
 const GIVE_UP = 3 // items refused one after another: each costs a wait, and an error message in Tropy
-const WORK = 8, REST = 16 // ms: how check() shares the window with the person who uses it
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -173,7 +173,7 @@ class Sync {
   /** After the round, and between what else happens in the window: make the links that the next change needs. */
   async link(linking) {
     try {
-      await pause(REST)
+      await wait()
       await inSlices(linking, () => this.changed.linking === linking)
     } catch (err) { // links are missing: plan everything
       this.changed.reset()
@@ -222,7 +222,7 @@ class Sync {
 
   /**
    * plan() over a part, or (null) all `items`. Changes nothing but the uuids of
-   * strangers. May pause at each `yield`. `known`: what is known of it, if not
+   * strangers. May pause (slices.js). `known`: what is known of it, if not
    * as the last round left it.
    */
   * decideSteps(part, files, { restore = false, old = false, items }, known = null) {
@@ -272,8 +272,9 @@ class Sync {
     if (found) return yield* this.decideSteps(part, files, { restore, old, items }, result.known)
 
     let touched = new Set([...before.keys()].filter(key => !result.known.has(key)))
+    let isPause = pauses()
     for (let [key, k] of result.known) {
-      yield
+      if (isPause()) yield
       let was = before.get(key)
       if (was === k) continue
       if (was && isSame(was, k)) result.known.set(key, was); else touched.add(key)
@@ -580,21 +581,6 @@ class Sync {
       ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
-}
-
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
-
-/** What a generator returns, without holding up the window; null once `goOn` says no. */
-async function inSlices(steps, goOn, { work = WORK, rest = REST } = {}) {
-  while (goOn()) {
-    let end = performance.now() + work
-    do {
-      let { done, value } = steps.next()
-      if (done) return value
-    } while (performance.now() < end)
-    await pause(rest)
-  }
-  return null
 }
 
 /** ms until the next try, after so many that failed. */

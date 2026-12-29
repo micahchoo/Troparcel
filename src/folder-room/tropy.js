@@ -3,7 +3,8 @@
 const { randomUUID } = require('crypto')
 const { sanitizeHtml, escapeHtml } = require('../sanitize')
 const { noteFooter } = require('../note-footer')
-const { finish, nameOf, digest } = require('./plan')
+const { nameOf, digest } = require('./plan')
+const { finish, pauses } = require('./slices')
 const photoName = require('../photo-name')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -52,8 +53,9 @@ class Tropy {
       for (let t of thing.transcription) owned.push({ kind: 'transcription', id: t.id, uuid: uuid('transcription', t.id), v: { on, text: t.text || '', data: t.data || null } })
     }
 
+    let isPause = pauses()
     for (let item of all) {
-      yield
+      if (isPause()) yield
       let photos = item.photo.filter(p => p.checksum && !items.has(photoName(p)))
       if (!photos.length) continue
       let names = [...new Set(photos.map(photoName))].sort()

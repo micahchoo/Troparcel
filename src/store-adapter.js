@@ -5,6 +5,7 @@ const {
 } = require('./tropy-action-types')
 const photoName = require('./photo-name')
 const { footerUuid } = require('./note-footer')
+const { pauses } = require('./folder-room/slices')
 
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
@@ -127,8 +128,9 @@ class StoreAdapter {
   * freshItems() {
     let state = this._getState()
     let items = []
+    let isPause = pauses()
     for (let key of Object.keys(state.items)) {
-      yield
+      if (isPause()) yield
       let item = this._buildItemFull(state, Number(key))
       if (item) items.push(item)
     }
