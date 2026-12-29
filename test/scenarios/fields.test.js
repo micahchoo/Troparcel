@@ -188,3 +188,27 @@ test('a round waits for a save that is still running, and believes nothing it ma
   await inStep(r)
   assert.deepEqual([titles(ada), titles(ben)], [want, want])
 })
+
+test('a save that takes longer than Troparcel waits, and then fails, does not replace the author’s values', async t => {
+  let { r, ada, ben, titles, want } = await letters(t, 2)
+  let { dispatch } = ben.tropy.store
+  let end
+  ben.tropy.store.dispatch = action => {
+    if (end || !isSave(action)) return dispatch(action)
+    let real = global.setImmediate
+    global.setImmediate = work => { end = work } // the database is not done until we say so
+    try { return dispatch(action) } finally { global.setImmediate = real }
+  }
+  ben.tropy.fails = a => { ben.tropy.fails = () => null; return BUSY }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let round = ben.round()
+  while (!end) await new Promise(setImmediate)
+  t.mock.timers.tick(15000)
+  await round
+  assert.deepEqual(titles(ben), want, 'Tropy shows them, though they are not saved')
+  end()
+  assert.deepEqual(titles(ben), ['old 0', 'old 1'])
+  t.mock.timers.reset()
+  await inStep(r)
+  assert.deepEqual([titles(ada), titles(ben)], [want, want])
+})
