@@ -10,6 +10,10 @@
   list and struck-through notes. A note its author deletes is removed.
 - **Private rooms in a shared folder**, encrypted on each computer, photos too.
   File names show nothing either.
+- On a slow network drive, Tropy no longer stands still when a project opens, or
+  when you or a colleague changed something, while Troparcel waits for the drive.
+  If the drive stops answering while it takes your file, closing waits a few
+  seconds, and the file goes out the next time. “Share now” still holds Tropy up.
 - **Every member's file is signed.** Nobody can write as someone else, a name
   belongs to its first user, and an old copy of a file coming back changes
   nothing.
