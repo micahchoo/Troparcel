@@ -254,8 +254,17 @@ class StoreAdapter {
   }
 
   whenLoaded({ fallback = 15000 } = {}) {
-    let loaded = () => this.isLoaded()
-    if (loaded()) return Promise.resolve()
+    return this._when(() => this.isLoaded(), fallback, () =>
+      this.logger.warn(`[troparcel] Tropy did not finish loading the project in ${fallback / 1000} s; starting anyway`))
+  }
+
+  /** Resolves once Tropy has its templates, or after `limit` ms: it loads them after the project, and cannot import before. */
+  whenTemplates(limit = 5000) {
+    return this._when(() => Object.keys(this.readTemplates()).length > 0, limit)
+  }
+
+  _when(ready, limit, late = () => {}) {
+    if (ready()) return Promise.resolve()
     return new Promise(resolve => {
       let unsub = () => {}
       let finish = () => {
@@ -263,11 +272,8 @@ class StoreAdapter {
         unsub()
         resolve()
       }
-      let timer = setTimeout(() => {
-        this.logger.warn(`[troparcel] Tropy did not finish loading the project in ${fallback / 1000} s; starting anyway`)
-        finish()
-      }, fallback)
-      unsub = this.store.subscribe(() => { if (loaded()) finish() })
+      let timer = setTimeout(() => { late(); finish() }, limit)
+      unsub = this.store.subscribe(() => { if (ready()) finish() })
     })
   }
 

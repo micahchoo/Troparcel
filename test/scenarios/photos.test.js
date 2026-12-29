@@ -261,6 +261,42 @@ test('a folder that drops out while photos are copied gets the rest when it is b
   assert.equal(ben.items(), 3)
 })
 
+test('a new member whose Tropy is still loading its templates gets the first item with the first round', async t => {
+  let g = group(t)
+  await g.join('ada', [[g.photo('a')]]).start()
+  let ben = g.join('ben')
+  let { ontology } = ben.tropy.state()
+  ben.tropy.replace({ ...ben.tropy.state(), ontology: { template: {} } })
+  let started = ben.start()
+  await new Promise(r => setTimeout(r, 20))
+  ben.tropy.replace({ ...ben.tropy.state(), ontology })
+  await started
+  assert.equal(ben.items(), 1)
+})
+
+test('a full folder is tried less and less often, and leaves no half file', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let photos = ['a', 'b'].map(g.photo)
+  let ada = g.join('ada', photos.map(p => [p]))
+  let full = true, tries = 0
+  let real = fs.promises.copyFile
+  t.mock.method(fs.promises, 'copyFile', async (from, to) => {
+    tries++
+    if (!full) return real(from, to)
+    fs.writeFileSync(to, 'half')
+    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+  })
+  await ada.start()
+  for (let s = 0; s < 3600; s += 5) { t.mock.timers.tick(5000); await ada.sync() }
+  assert.ok(tries > 10 && tries < 20, `${tries} tries in an hour`)
+  assert.deepEqual(fs.readdirSync(path.join(g.folder, 'photos')), [])
+  assert.equal(g.warnings.length, 1, g.warnings.join())
+  full = false
+  await ada.room.share() // someone made room, and asks
+  assert.deepEqual(photos.map(p => fs.readFileSync(p.shared)), photos.map(p => p.bytes))
+})
+
 test('a photo that cannot be shared or imported does not hold up the others', async t => {
   let g = group(t)
   let photos = ['a', 'b', 'c'].map(g.photo)

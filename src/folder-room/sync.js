@@ -76,7 +76,7 @@ class Sync {
     }
     let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
     // Photos last: a large one takes longer than everything above
-    if (send && this.photos) await this.photos.copy()
+    if (send && this.photos) await this.photos.copy({ urgent })
     if (receive && this.photos) done.push(...await this.photos.importMissing(files))
     this.save()
     return done

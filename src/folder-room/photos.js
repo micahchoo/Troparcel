@@ -12,6 +12,7 @@ const PAUSE = 500 // ms between two imports: an item is not kept waiting for a f
 // a round after one writes the notes of the new items, and that is slow in Tropy.
 const COPY_TURN = 2000
 const IMPORT_TURN = 10000
+const PATIENCE = 5 * 60 * 1000 // ms, at most, between two tries at a folder that takes no photo: it may be full
 const RECHECK = 60 * 1000 // ms: a drive with a coarse clock may not show that a file changed
 const RETRY = 4000 // ms, when a file could not be read at all: the next look, 5 s later, tries again
 
@@ -39,6 +40,7 @@ class Photos {
     this.queue = new Map() // checksum → the photo of mine that is not in the room yet
     this.toSend = this.toFetch = this.stopped = false
     this.failed = new Set()
+    this.pause = this.tryAt = 0 // ms, and when: after the folder would not take a photo
     this.lacking = [] // per item that cannot be imported yet: the photos it waits for
     this.incomplete = new Map() // name in the room → { stamp, until }: do not read it again before
   }
@@ -83,10 +85,10 @@ class Photos {
       .map(p => [p.checksum, p]))
   }
 
-  /** Copy photos of mine to the room, for one turn. */
-  async copy() {
+  /** Copy photos of mine to the room, for one turn. `urgent`: also when the folder took none just before. */
+  async copy({ urgent = false } = {}) {
     this.toSend = false
-    if (!this.queue.size || this.stopped) return
+    if (!this.queue.size || this.stopped || (Date.now() < this.tryAt && !urgent)) return
     let end = Date.now() + COPY_TURN
     let there = await this.names()
     for (let [checksum, p] of this.queue) {
@@ -97,12 +99,19 @@ class Photos {
         if (!there.has(path.basename(to)) && !await exists(to)) await this.put(p.path, to) // another member may have shared it since
         this.copied.add(checksum)
         this.queue.delete(checksum)
+        this.pause = 0
       } catch (err) {
-        this.warn(checksum, `could not share photo ${p.filename || checksum}: ${err.message}`)
         this.queue.delete(checksum)
-        if (!await exists(p.path)) continue // the next share() asks for it again
-        // The folder is gone, or full: go on with the next photo in the next round
+        if (!await exists(p.path)) { // the next share() asks for it again
+          this.warn(checksum, `could not share photo ${p.filename || checksum}: ${err.message}`)
+          continue
+        }
+        // The next try starts with another photo: this one may be the trouble
         this.queue.set(checksum, p)
+        if (!await exists(path.dirname(this.room))) return // rounds wait for the folder themselves
+        this.warn(`folder ${err.code}`, `could not copy photos to the shared folder, and tries again later: ${err.message}`)
+        this.pause = Math.min(Math.max(this.pause * 2, 10000), PATIENCE)
+        this.tryAt = Date.now() + this.pause
         return
       }
     }

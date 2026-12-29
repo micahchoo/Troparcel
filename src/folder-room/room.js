@@ -53,6 +53,7 @@ class FolderRoom {
     }
     this.state = 'connecting'
     await this.adapter.whenLoaded()
+    if (this.options.sharePhotos) await this.adapter.whenTemplates()
     if (skipInitialSync || this.stopping) return
     await this.background()
     if (!this.options.autoSync || this.stopping) return
