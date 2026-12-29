@@ -3,7 +3,7 @@
 const { randomUUID } = require('crypto')
 const { sanitizeHtml, escapeHtml } = require('../sanitize')
 const { noteFooter, footerUuid } = require('../note-footer')
-const { nameOf } = require('./plan')
+const { nameOf, digest } = require('./plan')
 const photoName = require('../photo-name')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -101,6 +101,33 @@ class Tropy {
     let { items, photos, selections, metadata } = this.adapter._getState()
     let now = (metadata[id] || {})[prop]
     return !!(items[id] || photos[id] || selections[id]) && String((now && now.text) || '') === (v ? v.text : '')
+  }
+
+  /**
+   * What a note, selection or transcription says at this moment (plan.js,
+   * digest), or null if it is not here any more. Tropy's editor puts every key
+   * in the store at once, except while an input method composes a word.
+   */
+  digestNow(kind, id) {
+    let { photos, selections, transcriptions } = this.adapter._getState()
+    let lists = (things, parent) => parent && (parent[things] || []).includes(Number(id))
+    if (kind === 'note') {
+      let note = this.adapter.getNote(id)
+      return note && digest(kind, { html: this.adapter.htmlOf(note) })
+    }
+    if (kind === 'transcription') {
+      let t = transcriptions[id]
+      return t && (lists('transcriptions', photos[t.parent]) || lists('transcriptions', selections[t.parent])) ? digest(kind, t) : null
+    }
+    let s = selections[id]
+    let photo = s && photos[s.photo]
+    return lists('selections', photo) ? digest(kind, { ...s, on: `p:${photoName(photo)}` }) : null
+  }
+
+  /** The notes and transcriptions on a selection now, as [kind, id]. */
+  whatIsOn(id) {
+    let { notes = [], transcriptions = [] } = this.adapter._getState().selections[id] || {}
+    return [...notes.map(n => ['note', n]), ...transcriptions.map(t => ['transcription', t])]
   }
 
   /** `fields`: [{ id, prop, v }], in one command. Rejects when not all of them are saved. */

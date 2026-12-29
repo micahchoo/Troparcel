@@ -126,6 +126,20 @@ test('what someone types while a round runs is shared by the next one', async t 
   assert.deepEqual(ben.notes(), ['One— ada', 'Two— ada'])
 })
 
+test('a colleague’s version that did not go over what was typed meanwhile costs one more round, not many', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await ben.note('<p>One</p>'); await g.settle(ada, ben)
+  await ben.type('Two'); await ben.sync()
+  await ada.title('A title')
+  let { folder } = ada.room.sync, { write } = folder
+  folder.write = async (...args) => { folder.write = write; let done = write.apply(folder, args); ada.type('Typed meanwhile'); await done }
+  ada.rounds()
+  for (let i = 0; i < 5; i++) await ada.sync()
+  assert.equal(ada.rounds(), 2)
+  assert.deepEqual([ada.notes(), ben.notes()], [['Typed meanwhile'], ['Two']])
+})
+
 test('a change that failed is tried once more though nothing changes, and not for ever', async t => {
   let g = group(t)
   let ada = await g.join('ada'), ben = await g.join('ben')
