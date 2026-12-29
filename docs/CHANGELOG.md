@@ -6,6 +6,9 @@
   when you or a colleague changed something, while Troparcel waits for the drive.
   If the drive stops answering, closing Tropy waits a few seconds, not for ever;
   what it did not take goes out the next time.
+- Fixed: a tag or list you took an item off, while a colleague had just put it
+  on again, stayed off for you alone until something else changed. This was a
+  known limit of 7.0.0.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 
