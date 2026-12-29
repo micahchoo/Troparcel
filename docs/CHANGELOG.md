@@ -12,6 +12,8 @@
 - Fixed: a photo that was cut short in the shared folder stayed so, and whoever
   waited for it never got the item. Its owner's Tropy now puts it right. This was
   a known limit of 7.0.0; it remains for damage that keeps the size of the file.
+- While an item of hundreds of photos arrives in a project room, your notes are
+  still shared, and Tropy closes at once. Before, both waited for its last photo.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

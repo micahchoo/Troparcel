@@ -220,7 +220,8 @@ class Photos {
 
   /** Import the items this project lacks and never had, for one turn. `urgent`: also what Tropy refused just before. Returns what arrived. */
   async importMissing(files, options) {
-    let turn = { ahead: [], brought: new Map() } // photos to copy next; local file → does it come, and is it here?
+    // Photos to copy next; local file → does it come, and is it here?; did a copy end well?
+    let turn = { ahead: [], brought: new Map(), copied: false }
     try { return await this.importTurn(files, turn, options) } finally {
       turn.ahead = []
       await this.copies.idle() // the project opened next may copy the same photo
@@ -285,13 +286,16 @@ class Photos {
         this.warn(`fetch ${err.code}`, `could not keep a photo from the shared folder on this computer: ${err.message}`)
         continue
       }
+      if (!lacks) { this.toFetch = !this.stopped; continue } // the next turn, or start, copies the rest
       if (lacks.length) { this.lacking.push(lacks); continue }
       for (let p of photos) here.add(photoName(p))
       // What was added to it later comes with it, if it is here in full: then nothing needs joining
       for (let more of later.get(item) || []) {
         if (this.stopped || Date.now() >= end) break
         let { photos } = more.record
-        if (!isMissing(more.record) || (await this.fetch(photos, turn).catch(() => photos)).length) continue // the loop comes to it
+        if (!isMissing(more.record)) continue
+        let lacks = await this.fetch(photos, turn).catch(() => photos)
+        if (!lacks || lacks.length) continue // the loop comes to it
         for (let p of photos) here.add(photoName(p))
         item = { ...item, record: { ...item.record, photos: [...item.record.photos, ...photos] }, files: [...item.files, ...more.files], more: [...(item.more || []), more] }
       }
@@ -399,19 +403,31 @@ class Photos {
     return !seen || isDue(seen.until, Date.now(), RECHECK) || await stampOf(file) !== seen.stamp
   }
 
-  /** Make local copies of the photos. Returns those the sync app still has to bring. */
+  /**
+   * Make local copies of the photos. Returns those the sync app still has to
+   * bring, or null if the turn ended first: a volume of 1,000 pages is one item,
+   * and neither notes nor closing Tropy may wait for all of it.
+   */
   async fetch(photos, turn) {
     if (!photos.every(isNamed)) return photos
     let lacks = []
-    for (let p of photos) if (!await this.bring(p, turn)) lacks.push(p)
+    for (let p of photos) {
+      let came = await this.bring(p, turn)
+      if (came === null) return null
+      if (!came) lacks.push(p)
+    }
     return lacks
   }
 
-  /** Make a local copy of one photo, and meanwhile of those that come after it. False: the sync app still has to bring it. */
+  /** Is it time to end? At least one photo comes in each turn, or an item might never be here in full. */
+  isOver({ end, copied }) { return this.stopped || (copied && Date.now() >= end) }
+
+  /** Make a local copy of one photo, and meanwhile of those that come after it. False: the sync app still has to bring it. Null: the turn is over. */
   async bring(photo, turn) {
     let to = this.local(photo)
     if (!turn.brought.has(to)) {
       await this.copies.whenFree()
+      if (!turn.brought.has(to) && this.isOver(turn) && !fs.existsSync(to)) return null
       this.start(photo, turn)
       this.goAhead(turn)
     }
@@ -440,6 +456,7 @@ class Photos {
         await fs.promises.mkdir(this.dir, { recursive: true })
         await fs.promises.writeFile(`${to}.part`, bytes)
         await fs.promises.rename(`${to}.part`, to)
+        turn.copied = true
       } catch (error) {
         result = { error }
         return false
