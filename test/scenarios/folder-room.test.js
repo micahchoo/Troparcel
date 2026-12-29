@@ -215,3 +215,101 @@ test('a tag that one adds while two others remove it ends the same for everyone'
   for (let i = 0; i < 4; i++) { await r.settle(1); carry() }
   assert.deepEqual([ada.tags(), ben.tags(), cyn.tags()], [['letter'], ['letter'], ['letter']])
 })
+
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
+
+const onRegion = async (p, text) => {
+  await p.cmd('selection.create', { photo: p.photo(), x: 1, y: 2, width: 3, height: 4, angle: 0 })
+  let selection = p.tropy.state().photos[p.photo()].selections.at(-1)
+  await p.cmd('note.create', { text: `<p>${text}</p>`, photo: p.photo(), selection })
+}
+const regions = p => p.tropy.state().photos[p.photo()].selections.length
+
+test('after a lost record, what is on a region is not doubled', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await onRegion(ada, 'The seal'); await r.settle()
+  let selection = ben.tropy.state().photos[ben.photo()].selections[0]
+  await ben.cmd('note.create', { text: '<p>Not his</p>', photo: ben.photo(), selection })
+  await ada.cmd('metadata.save', { ids: [ada.tropy.state().photos[ada.photo()].selections[0]], data: { [TITLE]: { text: 'Seal', type: 'http://www.w3.org/2001/XMLSchema#string' } } })
+  await r.settle()
+  for (let p of [ada, ben]) {
+    for (let end of ['', '.log']) fs.rmSync(path.join(r.dir, `${p.me}.state${end}`), { force: true })
+    p.restart(); await r.settle(4)
+    assert.deepEqual([ada.notes(), ben.notes()], [['Not his— ben', 'The seal'], ['Not his', 'The seal— ada']], `${p.me} lost it`)
+    assert.deepEqual([regions(ada), regions(ben)], [1, 1])
+    let said = [ada, ben].flatMap(q => Object.keys(q.sync.folder.best.get(q.me).data.entries))
+    assert.equal(said.length, 4, said.join('\n'))
+  }
+  await ada.rewrite('Her seal', 'The seal'); await r.settle()
+  assert.deepEqual(ben.notes(), ['Her seal— ada', 'Not his'])
+})
+
+test('a second computer without the photo syncs the rest, and keeps my note on a region of that photo', async t => {
+  let r = room(t)
+  let ada = r.join('ada', ['c1', 'c2']), ben = r.join('ben', ['c1', 'c2'])
+  await onRegion(ada, 'The seal'); await r.settle()
+  let laptop = r.join('ada', ['c2'], { home: 'laptop' })
+  await r.settle()
+  await laptop.note('<p>From the laptop</p>'); await r.settle()
+  assert.deepEqual(ben.notes(), ['From the laptop— ada', 'The seal— ada'])
+  assert.deepEqual(ada.notes(), ['From the laptop', 'The seal'])
+  assert.equal(regions(ben), 1)
+})
+
+test('what is on a page of a PDF arrives on that page', async t => {
+  let r = room(t)
+  let ada = r.join('ada', [['pdf', 'pdf', 'pdf']]), ben = r.join('ben', [['pdf', 'pdf', 'pdf']])
+  let pages = p => p.tropy.state().items[1].photos
+  for (let [i, photo] of pages(ada).entries()) {
+    await ada.cmd('note.create', { text: `<p>page ${i + 1}</p>`, photo })
+    await ada.cmd('selection.create', { photo, x: i, y: 0, width: 5, height: 5 })
+    await ada.cmd('metadata.save', { ids: [photo], data: { [TITLE]: { text: `folio ${i + 1}`, type: 'http://www.w3.org/2001/XMLSchema#string' } } })
+  }
+  await r.settle()
+  let { photos, notes, selections, metadata } = ben.tropy.state()
+  assert.deepEqual(pages(ben).map(id => [photos[id].notes.map(n => notes[n].text), photos[id].selections.map(s => selections[s].x), metadata[id][TITLE].text]),
+    [0, 1, 2].map(i => [[`page ${i + 1}— ada`], [i], `folio ${i + 1}`]))
+  // Deleted on one page only
+  await ben.round(); await ada.cmd('note.delete', [ada.tropy.notes().find(n => n.text === 'page 2').id]); await r.settle()
+  assert.deepEqual(ben.notes(), ['page 1— ada', 'page 3— ada'])
+})
+
+test('“use theirs” keeps what I wrote on my other computer, whoever saw the difference first', async t => {
+  for (let laptopSawIt of [false, true]) for (let deskRound of [false, true]) {
+    let r = room(t)
+    let desk = r.join('ada'), ben = r.join('ben'), laptop = r.join('ada', ['c1'], { home: 'laptop' })
+    await desk.field('First'); await r.settle()
+    await desk.field('ADA'); await ben.field('BEN')
+    await desk.round(); await ben.round(); await desk.round()
+    if (laptopSawIt) await laptop.round()
+    await laptop.note('<p>From the laptop</p>'); await laptop.round()
+    if (deskRound) await desk.round()
+    await desk.sync.settle(desk.sync.differences[0], 'theirs'); await r.settle(4)
+    let at = `laptop saw it: ${laptopSawIt}, desk round: ${deskRound}`
+    assert.deepEqual([desk.notes(), laptop.notes(), ben.notes()], [['From the laptop'], ['From the laptop'], ['From the laptop— ada']], at)
+    assert.deepEqual([desk.title(), laptop.title(), ben.title()], ['BEN', 'BEN', 'BEN'], at)
+  }
+})
+
+test('“use theirs” works when the item has other photos there', async t => {
+  let r = room(t)
+  let ada = r.join('ada', [['m1', 'm5']]), ben = r.join('ben', [['m5']])
+  await ada.field('First'); await r.settle()
+  await ada.field('ADA'); await ben.field('BEN'); await r.settle()
+  await ada.sync.settle(ada.sync.differences[0], 'theirs'); await r.settle()
+  assert.deepEqual([ada.title(), ben.title(), ada.sync.differences.length, ben.sync.differences.length], ['BEN', 'BEN', 0, 0])
+})
+
+test('when both choose the other’s value at the same time, the difference stays to be settled', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.field('First'); await r.settle()
+  await ada.field('ADA'); await ben.field('BEN'); await r.settle()
+  let [a, b] = [ada, ben].map(p => p.sync.differences[0])
+  await ada.sync.settle(a, 'theirs'); await ben.sync.settle(b, 'theirs'); await r.settle(4)
+  assert.deepEqual([ada.sync.differences.length, ben.sync.differences.length], [1, 1])
+  await ada.sync.settle(ada.sync.differences[0], 'mine'); await r.settle(4)
+  assert.equal(ada.title(), ben.title())
+  assert.deepEqual([ada.sync.differences.length, ben.sync.differences.length], [0, 0])
+})

@@ -16,7 +16,8 @@
  *
  * A PLACE is what an entry is about, named by a photo's checksum because
  * Tropy's ids differ on every computer: `i:<md5>` the item holding that
- * photo, `p:<md5>` the photo, `s:<uuid>` a selection.
+ * photo, `p:<md5>` the photo (`p:<md5>.<page>`: a PDF's later pages),
+ * `s:<uuid>` a selection.
  *
  * Each member writes one file: the entries they were the last to change.
  * plan() compares three things: `local` (Tropy now), `known` (what this
@@ -105,6 +106,31 @@ function recognise(known, local) {
 }
 
 /**
+ * After a lost record, a selection here has a new uuid, and what sits on it
+ * would look like something else than what the files say. So selections are
+ * found again before anything is read on them.
+ * @returns whether `known` has more of them now
+ */
+function findSelections(known, local, files) {
+  let ids = new Set([...known].map(([key, k]) => `${kindOf(key)} ${k.id}`))
+  let free = new Set(local.owned.filter(e => e.kind === 'selection' && !ids.has(`selection ${e.id}`)))
+  if (!free.size) return false
+  let same = finder(free, free, e => digest('selection', e.v))
+  let before = free.size
+  for (let { name, me, entries } of files) {
+    for (let [key, { at, v }] of Object.entries(entries)) {
+      if (kindOf(key) !== 'selection' || !v || known.has(key)) continue
+      let src = digest('selection', v)
+      let e = same(src)
+      if (!e) continue
+      free.delete(e)
+      known.set(key, { by: name, at, id: e.id, on: v.on, seen: src, src, ...(me ? { v } : {}) })
+    }
+  }
+  return free.size < before
+}
+
+/**
  * Tropy may close while something is being made in it, before its id is written
  * down. Taken for new, it would get no later change of its author's, or go out
  * as this person's own work. So: look what became of it.
@@ -174,7 +200,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     if (!known.has(c) || known.get(c).at < k.at) known.set(c, k)
   }
   /** Mine, and not in this Tropy: it must stay in my file, or others would delete it. */
-  let park = (key, r) => { if (r && r.by === me && !known.has(key)) known.set(key, { by: me, at: r.at, v: r.v, parked: true }) }
+  let park = (key, r) => { if (r && r.by === me && !known.has(key)) known.set(key, { by: me, at: r.at, v: r.v, on: r.v ? r.v.on : undefined, parked: true }) }
 
   let mine = (key, at, v, more) => {
     let d = digest(kindOf(key), v)
@@ -240,7 +266,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
 
     let kept = known.get(key)
     if (kind === 'field' && r && r.by !== me && kept && kept.by === me && r.at === kept.at && digest(kind, r.v) !== kept.src) {
-      differences.push({ key, mine: v && v.text, theirs: r.v && r.v.text, by: r.by, at: r.at })
+      differences.push({ key, mine: v && v.text, theirs: r.v && r.v.text, v: r.v, by: r.by, at: r.at })
     }
   }
 
@@ -334,4 +360,4 @@ function fileOf(me, known) {
   return entries
 }
 
-module.exports = { plan, recognise, MAX_AT, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf }
+module.exports = { plan, recognise, findSelections, MAX_AT, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf }
