@@ -9,6 +9,8 @@
   known limit of 7.0.0.
 - Fixed: after one of you split or merged a shared item, titles, tags and lists
   landed on the wrong part, for everyone. This was a known limit of 7.0.0.
+- Publishing as IIIF again, straight to a network drive, no longer stops Tropy
+  while it looks for each image that is already there.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 
