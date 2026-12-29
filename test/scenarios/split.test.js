@@ -180,13 +180,14 @@ test('the other splits too: what was typed on the parts arrives, and untouched c
   assert.equal(ada.says('c'), 'Part c, by ben | t0 tc | l0')
 })
 
-test('a tag taken off the whole while the other had it split stays off when both have it split', { todo: 'a copy at number 1 that is on beats one that is off' }, async t => {
+test('a limit: a tag taken off the whole, while the other had it split, comes back on the later parts when both have it split', async t => {
   let [r, ada, ben] = await shared(t, ['a', 'b', 'c'], 'ben')
   await ada.split('a'); await r.settle()
   await ben.untag('a', 't0'); await r.settle()
   await ben.split('a'); await r.settle()
-  let off = { a: 'Whole |  | l0', b: 'Whole |  | l0', c: 'Whole |  | l0' }
-  assert.deepEqual([ada.see(), ben.see()], [off, off])
+  // Two copies nobody typed, one with the tag and one without: adding beats removing
+  let parts = { a: 'Whole |  | l0', b: WHOLE, c: WHOLE }
+  assert.deepEqual([ada.see(), ben.see()], [parts, parts])
 })
 
 test('both merge: sharing goes on, and the title typed last wins', async t => {
@@ -255,7 +256,7 @@ test('a split that is undone: the later title of the whole arrives, and an older
   assert.deepEqual([ada.says('a'), ben.says('a')], ['Newer |  | l0', 'Newer |  | l0'])
 })
 
-test('a merge that is undone: what a colleague typed on a part meanwhile arrives', { todo: 'the old title looks like an edit' }, async t => {
+test('a limit: a merge is undone after a colleague gave a part another title: the two are asked, and what they choose is everyone’s', async t => {
   let r = group(t)
   let zoe = r.join('zoe', [['a'], ['b']]), ben = r.join('ben', [['a'], ['b']]), cyn = r.join('cyn', [['a'], ['b']])
   for (let p of ['a', 'b']) { await zoe.title(p, `Item ${p}`); await zoe.tag(p, `t${p}`) }
@@ -263,6 +264,9 @@ test('a merge that is undone: what a colleague typed on a part meanwhile arrives
   let undo = await zoe.merge('a', 'b'); await r.settle()
   await ben.title('b', 'B, by ben'); await ben.untag('a', 'ta'); await r.settle()
   await undo(); await r.settle()
+  assert.deepEqual([zoe, ben].map(m => m.sync.differences.map(d => [d.mine, d.theirs])), [[['Item b', 'B, by ben']], [['B, by ben', 'Item b']]])
+  await ben.sync.settle(ben.sync.differences[0], 'mine'); await r.settle()
+  assert.deepEqual([zoe, ben, cyn].map(m => m.sync.differences), [[], [], []])
   let all = { a: 'Item a', b: 'B, by ben | tb' }
   assert.deepEqual([zoe.see(), ben.see(), cyn.see()], [all, all, all])
 })

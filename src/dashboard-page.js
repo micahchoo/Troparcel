@@ -194,9 +194,9 @@ function attention(e) {
   if (e.regrouped && e.regrouped.count) {
     const n = e.regrouped.count
     parts.push($('div', { class: 'conflict' },
-      $('p', {}, $('b', {}, n + (n === 1 ? ' item' : ' items')), ' of yours ' + (n === 1 ? 'has' : 'have') + ' other photos together than a collaborator’s: one of you split or merged them.'),
-      $('p', { class: 'muted' }, 'Fields, tags and lists of these items are not shared between you until you both group the photos the same way. Notes still are.'),
-      $('ul', {}, e.regrouped.examples.map(x => $('li', {}, x.title + ' (grouped otherwise by ' + x.people.join(', ') + ')'))),
+      $('p', {}, $('b', {}, n + (n === 1 ? ' item' : ' items')), (n === 1 ? ' is' : ' are') + ' split or merged differently in a collaborator’s project.'),
+      $('p', { class: 'muted' }, 'Fields, tags and lists of these items wait until you both group the photos the same way. Notes still travel.'),
+      $('ul', {}, e.regrouped.examples.map(x => $('li', {}, x.title + ' (grouped differently by ' + x.people.join(', ') + ')'))),
       n > e.regrouped.examples.length ? $('p', { class: 'muted' }, 'And ' + (n - e.regrouped.examples.length) + ' more.') : null))
   }
   for (const p of (e.problems || []).slice(0, 3)) {
