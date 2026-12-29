@@ -32,7 +32,7 @@ Before a value in Tropy is replaced or deleted, it is copied to `~/.troparcel/ba
 
 - After a split or a merge, some cases stay:
   - A tag you take off the whole item, while a colleague has it split, comes back on the later parts when you split it too: their copies have it, and adding wins.
-  - Your colleague splits an item, you give the whole another title, and then you split it too. On the first part your title wins. On the others there are two copies that nobody typed, of the old title and of yours: both pages ask.
+  - Your colleague splits an item, you give the whole another title, and then you split it too. On the first part your title wins. On the others there are two copies that nobody typed, of the old title and of yours: both pages ask. Troparcel asks because the number 1 can mean an untouched copy, or a title typed first on a photo that was always separate: the file does not show which.
   - You merge two items, a colleague gives one of them another title, and you undo the merge. Your old title counts as an edit: both pages ask, and until you choose, the others can see the old one.
   - You gave an item a title, and merge it into one that has only its file name, while a colleague merges the two the other way round. The colleague keeps your title, you see the file name, and no page says so, until one of you edits it.
   - Someone who joins with the whole item, after the author of its title has split it, gets that title only when somebody edits the whole again.

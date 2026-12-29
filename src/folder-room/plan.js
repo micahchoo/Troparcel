@@ -36,7 +36,12 @@ const OWNED = ['selection', 'note', 'transcription'] // selections first: the ot
 const kindOf = key => key.slice(0, key.indexOf(' '))
 const placeOf = key => key.split(' ', 2)[1]
 /** The photo that names the item a field, tag or list is on, or null. */
-const itemPhoto = key => { let place = placeOf(key); return place.startsWith('i:') ? place.slice(2) : null }
+function itemPhoto(key) {
+  let at = key.indexOf(' ') + 1
+  return key.startsWith('i:', at) ? key.slice(at + 2, key.indexOf(' ', at)) : null
+}
+/** The same field, tag or list, on another item. */
+const onItem = (key, photo) => key.replace(placeOf(key), `i:${photo}`)
 
 function digest(kind, v) {
   if (v == null) return ''
@@ -197,11 +202,27 @@ function apartFrom(groups, items) {
   return apart
 }
 
+/** In most rounds no item was regrouped, and a large project has tens of thousands of keys to look at. */
+function isRegrouped(known, local, former = {}) {
+  for (let [rep, photos] of Object.entries(former)) {
+    if (photos.some(p => (local.items.get(p) || rep) !== rep)) return true
+  }
+  for (let key of known.keys()) {
+    let photo = itemPhoto(key)
+    if (!photo) continue
+    let rep = local.items.get(photo)
+    if (rep ? rep !== photo : former[photo]) return true
+    if ((local.shared.get(key) || {}).auto) return true // it may have come with a photo
+  }
+  return false
+}
+
 /**
  * What is known, under the items as they are now. `former`: how my photos were
  * grouped in the file I wrote last.
  */
 function regroup({ me, known, local, former, canon }) {
+  if (!isRegrouped(known, local, former)) return known
   let found = new Map() // key → [{ k, moved }]
   let add = (key, k, moved) => {
     let list = found.get(key)
@@ -229,7 +250,7 @@ function regroup({ me, known, local, former, canon }) {
       for (let part of parts.get(itemPhoto(key)) || []) {
         if (placed.has(part)) continue
         // Nobody typed the copy: it gets the lowest number, so that it replaces nothing
-        add(key.replace(placeOf(key), `i:${part}`), { ...k, at: 1 }, true)
+        add(onItem(key, part), { ...k, at: 1 }, true)
       }
     }
   }
@@ -288,11 +309,10 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   // An item is found by any of its photos, so adding or removing
   // photos never loses it. Rename every i: place to the item's current one.
   let canon = (key, items = {}) => {
-    let place = placeOf(key)
-    if (!place.startsWith('i:')) return key
-    let photo = place.slice(2)
-    let rep = [photo, ...(items[photo] || [])].map(p => local.items.get(p)).find(Boolean)
-    return rep ? key.replace(place, `i:${rep}`) : key
+    let photo = itemPhoto(key)
+    if (!photo) return key
+    let rep = local.items.get(photo) || (items[photo] || []).map(p => local.items.get(p)).find(Boolean)
+    return rep && rep !== photo ? onItem(key, rep) : key
   }
   let parked = {}
   for (let [key, k] of arrived(before, local)) {
@@ -321,11 +341,11 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     if (name !== me) for (let rep of others) apart.push({ place: `i:${rep}`, by: name })
     for (let [raw, e] of Object.entries(entries)) {
       let key = canon(raw, items)
-      if (others.has(itemPhoto(key))) {
+      if (others.size && others.has(itemPhoto(key))) {
         if (name === me) skipped[raw] = e
         let photo = itemPhoto(raw)
         for (let rep of new Set([photo, ...(items[photo] || [])].map(p => local.items.get(p)))) {
-          let at = rep && raw.replace(placeOf(raw), `i:${rep}`)
+          let at = rep && onItem(raw, rep)
           if (rep && e.at > (highest.get(at) || 0)) highest.set(at, e.at)
         }
         continue
