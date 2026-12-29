@@ -27,8 +27,8 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
-  constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
+  constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, hear = work => work, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
+    Object.assign(this, { logger, me, hear, shares, shareDeletions, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
     adapter.stay() // this record is of the project open now
     this.tropy = new Tropy(adapter, tagOf(me))
     this.record = new Record(stateFile)
@@ -83,7 +83,15 @@ class Sync {
       if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.keep({ do: 'set', key, by: this.me, at }, v, local)
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
-      await this.folder.write({ entries: fileOf(this.me, known), items: itemsOf(this.me, local, files) }, { urgent, save: () => this.save() })
+      let before = this.tropy.items()
+      await this.hear(this.folder.write({ entries: fileOf(this.me, known), items: itemsOf(this.me, local, files) }, { urgent, save: () => this.save() }))
+      // A slow drive leaves time to merge items meanwhile: decide again what to receive.
+      // What is typed meanwhile is looked at before each change.
+      if (this.tropy.items() !== before && receive) {
+        ;({ ops, differences, waiting, apart } = this.plan(files, restore, old))
+        ;({ known, local } = this)
+        Object.assign(this, { differences, waiting, apart })
+      }
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })

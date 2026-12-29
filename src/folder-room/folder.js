@@ -49,6 +49,7 @@ class Folder {
     this.kept = [] // what of mine cannot be shared
     this.accepts = entryCheck(me)
     this.waiting = false // a change waits for nextWrite
+    this.looked = null // file name → { stamp, bytes or err }, from a look that no read() or write() followed yet
   }
 
   state() { return { pins: [...this.pins], revs: [...this.revs] } }
@@ -64,22 +65,30 @@ class Folder {
    * Did a file come, go or change since read() saw it? What write() wrote did
    * not. On a network drive each answer may take long, or never come: this
    * waits without stopping Tropy, and asks one thing at a time, because Node
-   * has only four threads for all the files Tropy opens.
+   * has only four threads for all the files Tropy opens. It also reads what is
+   * new, for the read() after it.
    */
   async changed() {
     let { seen } = this
+    let looked = new Map()
     let names = await fs.promises.readdir(this.dir).catch(() => { throw this.missing() })
     names = names.filter(isMemberFile)
-    if (names.length !== seen.size) return true
+    let news = names.length !== seen.size
     for (let n of names) {
-      let stamp = await fs.promises.stat(path.join(this.dir, n)).then(stampFrom, () => '')
-      if (stamp !== seen.get(n)) return true
+      let found = { stamp: await fs.promises.stat(path.join(this.dir, n)).then(stampFrom, () => '') } // before the file is read, as in read()
+      if (found.stamp !== seen.get(n)) {
+        news = true
+        await this.fetch(n, found)
+      }
+      looked.set(n, found)
     }
-    return this.completed()
+    news = news || await this.completed(looked)
+    if (this.seen === seen) this.looked = looked // else a round that ran meanwhile saw or wrote something newer
+    return news
   }
 
   /** Does a file that could not be taken hold something else by now, though its stamp is the same? */
-  async completed() {
+  async completed(looked) {
     let now = this.now()
     let due = isDue(this.recheckAt, now, RECHECK)
     if (due) this.recheckAt = now + RECHECK
@@ -88,10 +97,24 @@ class Folder {
       let bytes = await fs.promises.readFile(path.join(this.dir, name)).catch(() => null)
       if (!bytes || hash16(bytes) === was) continue
       this.parsed.delete(name)
+      if (looked.has(name)) looked.get(name).bytes = bytes
       return true
     }
     return false
   }
+
+  async fetch(name, found) {
+    await fs.promises.readFile(path.join(this.dir, name)).then(bytes => { found.bytes = bytes }, err => { found.err = err })
+  }
+
+  /** Have what read() needs, so that it does not stop Tropy to ask the drive. `looked`: changed() has just ended. */
+  async ready(looked) {
+    if (!looked || !this.looked) await this.changed()
+    if (!this.looked) return // read() asks itself
+    for (let [name, found] of this.looked) if (!found.bytes && !found.err && !this.isParsed(name, found.stamp)) await this.fetch(name, found)
+  }
+
+  isParsed(name, stamp) { return !!stamp && this.parsed.has(name) && this.parsed.get(name).stamp === stamp }
 
   /** '' for a file that is gone, or cannot be looked at. */
   stamp(name) {
@@ -112,11 +135,16 @@ class Folder {
    *          or the record came from a backup
    *   hold   joining, and a file is still being copied: do nothing yet
    *
+   * It takes what ready() brought, if that was called just before. What changed
+   * since has another stamp, and the next look finds it.
+   *
    * Throws when this invite does not fit the room that it joins. Later, a
    * file of the wrong kind is one more file to ignore: anyone could add it.
    */
   read({ joining = false } = {}) {
-    let names = this.names()
+    let look = this.looked
+    this.looked = null
+    let names = look ? [...look.keys()] : this.names()
     let sealed = names.filter(n => n.endsWith(SEALED))
     if (joining && !this.roomKey && sealed.length) throw new Error('This is a private room. Ask for the full invite, with key= in it. Nothing was shared.')
     if (joining && this.roomKey && names.length && !sealed.length) throw new Error('This room is not private, but your invite says it is. Ask for the right invite. Nothing was shared.')
@@ -126,11 +154,11 @@ class Folder {
     let found = []
     this.seen = new Map()
     for (let name of names) {
-      let stamp = this.stamp(name) // before the file is read: what changes after this is seen next time
+      let { stamp, ...got } = look ? look.get(name) : { stamp: this.stamp(name) } // before the file is read: what changes after this is seen next time
       this.seen.set(name, stamp)
       if (name.endsWith(SEALED) !== !!this.roomKey) { this.refuse(name, this.roomKey ? 'is not encrypted' : 'is encrypted, and this room is not'); continue }
       try {
-        found.push({ file: name, ...this.parse(name, stamp) })
+        found.push({ file: name, ...this.parse(name, stamp, got) })
         this.broken.delete(name)
       } catch (err) {
         if (err.code === 'ENOENT') {
@@ -179,12 +207,13 @@ class Folder {
     return { files, newer, hold: false }
   }
 
-  parse(name, stamp) {
+  parse(name, stamp, { bytes, err: failed } = {}) {
     let hit = this.parsed.get(name)
-    if (!hit || !stamp || hit.stamp !== stamp) {
+    if (!this.isParsed(name, stamp)) {
       hit = { stamp }
       this.unread.delete(name)
-      let bytes = fs.readFileSync(path.join(this.dir, name))
+      if (failed) throw failed
+      bytes = bytes || fs.readFileSync(path.join(this.dir, name))
       try { hit.file = unpack(bytes, this.roomKey) } catch (err) {
         if (![...this.unread.values()].some(Boolean)) this.recheckAt = this.now() + RECHECK
         this.unread.set(name, hash16(bytes))
@@ -261,6 +290,10 @@ class Folder {
    * again at once, unless `urgent`: every write is a whole upload.
    * `save` must keep state() on disk: a file newer than the record would
    * look like another computer's.
+   *
+   * A slow drive holds up only this round, not Tropy. Until it is done, `last`
+   * is null and `revs` is ahead of the file: as after a crash there, the next
+   * round writes again.
    */
   async write(content, { urgent = false, save }) {
     content = { ...content, entries: this.acceptable(content.entries) }
@@ -274,15 +307,9 @@ class Folder {
     this.last = null
     this.revs.set(this.me, { rev: data.rev, sig })
     save()
-    let to = path.join(this.dir, this.own)
-    fs.writeFileSync(`${to}.tmp`, bytes)
-    this.setApart(`${to}.tmp`, to)
-    // A rename keeps the stamp. Taken after it, it could be of a file that
-    // this person's other computer put there in between.
-    let stamp = stampOf(`${to}.tmp`)
-    fs.renameSync(`${to}.tmp`, to)
+    let stamp = await this.put(bytes)
     let file = { data, key: this.signer.key, sig }
-    this.seen.set(this.own, stamp)
+    this.seen = new Map(this.seen).set(this.own, stamp)
     this.parsed.set(this.own, { stamp, file })
     this.best.set(this.me, file)
     this.last = body
@@ -292,19 +319,32 @@ class Folder {
     this.nextWrite = bytes.length / PACE > 2000 ? now + bytes.length / PACE : 0
   }
 
+  /** Make `bytes` my file, whole or not at all. Returns its stamp. */
+  async put(bytes) {
+    let to = path.join(this.dir, this.own)
+    let part = `${to}.tmp`
+    await fs.promises.writeFile(part, bytes).catch(err => { throw err.code === 'ENOENT' ? this.missing() : err })
+    await this.setApart(part, to)
+    // A rename keeps the stamp. Taken after it, it could be of a file that
+    // this person's other computer put there in between.
+    let stamp = stampFrom(await fs.promises.stat(part))
+    await fs.promises.rename(part, to)
+    return stamp
+  }
+
   /**
    * The others know a new version by its size and time, and a drive or a sync
    * app may keep times in whole seconds. So one that has the size of an earlier
    * one, of about the same time, gets a time of its own. No other: a sync
    * app may hold back a file from the future. This one is less than 4 s ahead.
    */
-  setApart(file, last) {
+  async setApart(file, last) {
     try {
-      let there = fs.statSync(last, { throwIfNoEntry: false })
+      let there = await fs.promises.stat(last).catch(() => null)
       if (there) this.times.set(there.size, there.mtimeMs)
-      let { size, mtimeMs } = fs.statSync(file)
+      let { size, mtimeMs } = await fs.promises.stat(file)
       let before = this.times.get(size)
-      if (Math.abs(mtimeMs - before) < TICK) fs.utimesSync(file, new Date(), (before + TICK) / 1000)
+      if (Math.abs(mtimeMs - before) < TICK) await fs.promises.utimes(file, new Date(), (before + TICK) / 1000)
     } catch { /* a drive that lets nobody set a time */ }
   }
 }

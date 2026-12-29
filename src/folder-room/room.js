@@ -141,13 +141,19 @@ class FolderRoom {
   async look() {
     if (this.stopping || !this.sync) return true
     let { folder, photos } = this.sync
-    this.silence = setTimeout(() => {
+    let changed = await this.hear(folder.changed())
+    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+  }
+
+  /** The answer to `work`, which asks the shared folder. If it takes very long, the page tells. */
+  hear(work) {
+    let { dir } = this.sync.folder
+    let silence = this.silence = setTimeout(() => {
       this.state = 'offline'
       this.seen = null // in step again only after a whole round
-      this.journal.problem(`The shared folder “${folder.dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
+      this.journal.problem(`The shared folder “${dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
     }, SILENCE)
-    let changed = await folder.changed().finally(() => clearTimeout(this.silence))
-    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+    return work.finally(() => clearTimeout(silence))
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
@@ -193,6 +199,7 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
+      await this.hear(this.sync.folder.ready(ifChanged))
       let done = await this.sync.round(what)
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
@@ -248,6 +255,7 @@ class FolderRoom {
     this.sync = new Sync({
       adapter: this.adapter,
       logger: this.logger,
+      hear: work => this.hear(work),
       dir,
       me,
       signer: Signer.load(path.join(this.dataDir, 'keys'), me),

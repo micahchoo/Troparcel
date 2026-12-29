@@ -82,6 +82,9 @@ class Tropy {
   /** These ids now name something new, which needs a name of its own. */
   rename(things) { for (let at of things) this.uuids.delete(at) }
 
+  /** The state's own object: another one means that something about the items changed. */
+  items() { return this.adapter._getState().items }
+
   /**
    * How many items assign() should take. Tropy shows a tag it already has on one
    * item after another, and does nothing else until all have it: 10,000 items
