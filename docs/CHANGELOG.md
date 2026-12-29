@@ -1,5 +1,12 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- On a slow network drive, Tropy no longer stands still when a project opens, or
+  when you or a colleague changed something, while Troparcel waits for the drive.
+  If the drive stops answering, closing Tropy waits a few seconds, not for ever;
+  what it did not take goes out the next time.
+
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 
 - **No more server.** A room is always a folder the group already syncs. Each
@@ -10,10 +17,6 @@
   list and struck-through notes. A note its author deletes is removed.
 - **Private rooms in a shared folder**, encrypted on each computer, photos too.
   File names show nothing either.
-- On a slow network drive, Tropy no longer stands still when a project opens, or
-  when you or a colleague changed something, while Troparcel waits for the drive.
-  If the drive stops answering, closing Tropy waits a few seconds, not for ever;
-  what it did not take goes out the next time.
 - **Every member's file is signed.** Nobody can write as someone else, a name
   belongs to its first user, and an old copy of a file coming back changes
   nothing.

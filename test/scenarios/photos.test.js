@@ -326,7 +326,7 @@ test('a private room: a copy that was given up and the one after it do not write
   await ada.restart()
   answer(); await round
   assert.equal(parts.length, 2)
-  assert.notEqual(parts[0], parts[1]) // each is sealed anew: mixed, nobody could open it
+  assert.notEqual(parts[0], parts[1]) // begun late, the first would empty the file that the second has filled
   let ben = g.join('ben')
   await ben.start()
   assert.equal(ben.items(), 1)
