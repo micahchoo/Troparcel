@@ -166,6 +166,8 @@ function fakeTropy(initial = {}, { version = '1.17' } = {}) {
         }
         let template = node[`${TROPY}template`] && node[`${TROPY}template`][0]['@id']
         s.items[id] = { id, photos: photoIds, tags: [], lists: [], template: template || GENERIC }
+        let itemTitle = node['http://purl.org/dc/elements/1.1/title']
+        if (itemTitle) s.metadata = { ...s.metadata, [id]: { id, 'http://purl.org/dc/elements/1.1/title': { text: itemTitle[0]['@value'], type: 'http://www.w3.org/2001/XMLSchema#string' } } }
       }
       if (!modern) s.nav = { ...s.nav, mode: 'project', query: '' }
       return s

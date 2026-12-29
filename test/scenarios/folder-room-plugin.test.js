@@ -146,6 +146,32 @@ for (let version of ['1.17', '1.18']) {
   })
 }
 
+test('an item that travels keeps the title Tropy made from its file name', async t => {
+  let g = group(t)
+  let bytes = Buffer.from('a photo')
+  let md5 = crypto.createHash('md5').update(bytes).digest('hex')
+  fs.writeFileSync(path.join(g.dir, 'letter-07.jpg'), bytes)
+  let connection = `troparcel://file${g.room}?photos=1`
+  let title = m => (Object.values(m.tropy.state().items).map(i => (m.tropy.state().metadata[i.id] || {})[TITLE])[0] || {}).text
+  let ada = await g.join('ada', {
+    photos: [md5], connection, prepare: tropy => {
+      let s = tropy.state()
+      tropy.replace({
+        ...s,
+        photos: { 101: { ...s.photos[101], path: path.join(g.dir, 'letter-07.jpg'), filename: 'letter-07.jpg', protocol: 'file' } },
+        metadata: { ...s.metadata, 1: { id: 1, [TITLE]: { text: 'letter-07', type } } }
+      })
+    }
+  })
+  let ben = await g.join('ben', { photos: [], connection })
+  await g.settle(ada, ben)
+  assert.equal(title(ben), 'letter-07')
+  await ada.title('Letter to the mayor')
+  await g.settle(ada, ben)
+  assert.equal(title(ben), 'Letter to the mayor')
+  assert.deepEqual([ada.status().conflicts, ben.status().conflicts, g.warnings], [[], [], []])
+})
+
 test('modes: push never receives, pull never sends, and asking does either', async t => {
   let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-modes-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))

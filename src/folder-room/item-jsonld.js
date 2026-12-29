@@ -44,6 +44,7 @@ function toJsonLd({ record, files }) {
       })
     }]
   }
+  if (record.title) node[DC_TITLE] = lit(record.title)
   if (record.template) node[`${TROPY}template`] = [{ '@id': record.template }]
   return node
 }
