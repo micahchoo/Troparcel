@@ -143,6 +143,22 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       return { ...state, notes, photos, selections }
     },
 
+    // As commands/item/merge.js: moves the photos, selects the item, and only
+    // then puts the photos in its list. 1.17 leaves the others as they were.
+    'item.merge'([id, ...others]) {
+      need(state.items[id] && others.length && others.every(i => state.items[i]), 'item.merge: unknown item')
+      let moved = others.flatMap(i => state.items[i].photos)
+      set({ ...state,
+        photos: { ...state.photos, ...Object.fromEntries(moved.map(p => [p, { ...state.photos[p], item: id }])) },
+        metadata: { ...state.metadata, [id]: Object.assign({}, ...[...others].reverse().map(i => state.metadata[i]), state.metadata[id], { id }) } })
+      if (modern) set({ ...state, items: { ...state.items, ...Object.fromEntries(others.map(i => [i, { ...state.items[i], deleted: true, photos: [] }])) } })
+      set({ ...state, nav: modern
+        ? { ...state.nav, select: { ...state.nav.select, item: focused(id) } }
+        : { ...state.nav, items: [id], photo: undefined, selection: undefined, note: undefined } })
+      let union = k => [...new Set([id, ...others].flatMap(i => state.items[i][k] || []))]
+      return { ...state, items: { ...state.items, [id]: { ...state.items[id], photos: [...state.items[id].photos, ...moved], tags: union('tags') } } }
+    },
+
     'selection.create'({ photo, x, y, width, height, angle }) {
       need(state.photos[photo], `selection.create: photo ${photo} not found`)
       need([x, y, width, height].every(Number.isFinite), 'selection.create: bad region')

@@ -279,6 +279,21 @@ for (let version of ['1.17', '1.18']) describe(`store-adapter ${version}: the ow
       assert.deepEqual([...drawn], ['item,mayor,1,101,'])
     })
 
+    it('joins an item to another without drawing another view', async () => {
+      for (let clicked of [false, true]) {
+        let { adapter, take, look, click, drawn, tropy } = reading()
+        await take('c3')
+        let { photos } = tropy.state()
+        let taken = Object.values(photos).find(p => p.checksum === 'c3')
+        let joined = adapter.mergeItems(2, [taken.item])
+        if (clicked) click(2)
+        await joined
+        assert.deepEqual(tropy.state().items[2].photos, [201, taken.id])
+        assert.equal(look(), clicked ? 'item,mayor,2,201,' : 'item,mayor,1,101,')
+        if (!clicked) assert.deepEqual([...drawn], ['item,mayor,1,101,'])
+      }
+    })
+
     it('keeps what the owner does meanwhile: a click, another search, leaving item view', async () => {
       let { take, look, click, set } = reading()
       let taken = take('c3')

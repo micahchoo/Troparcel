@@ -36,4 +36,6 @@ Before a value in Tropy is replaced or deleted, it is copied to `~/.troparcel/ba
 
 Tropy's ids differ on every computer, so an item is known by its photos: the MD5 that Tropy computes over each file. The pages of a PDF share that MD5, so a later page's name also has its number: `<md5>.<page>`. Two items are the same one when they share any photo, so adding, merging or splitting photos does not lose them. An item without photos is not shared: there is nothing to know it by.
 
+In a project room, a photo added to an item later travels by itself, with the names of the photos it belongs with. Everyone else's Troparcel imports it and merges it into the item that has one of those. If they take it out again, it stays out.
+
 Notes, selections and transcriptions get a UUID when they are first shared. Each computer keeps the pairs of UUID and Tropy id in `~/.troparcel/rooms/`. If that record is lost, a received note is still known by the UUID in its last line ("— alice" is a link), and the rest by their content.

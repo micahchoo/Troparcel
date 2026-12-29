@@ -83,7 +83,7 @@ const VALUE = {
   selection: v => isObject(v) && isPlace(v.on) && [v.x, v.y, v.width, v.height, v.angle || 0].every(Number.isFinite),
   transcription: v => isObject(v) && isPlace(v.on) && isText(v.text),
   item: v => isObject(v) && Array.isArray(v.photos) && v.photos.length > 0 && v.photos.every(isPhoto) &&
-    maybe(isText)(v.title) && maybe(isText)(v.template) && maybe(d => isObject(d) && Array.isArray(d.fields))(v.definition)
+    maybe(w => Array.isArray(w) && w.every(isText))(v.with) && maybe(isText)(v.title) && maybe(isText)(v.template) && maybe(d => isObject(d) && Array.isArray(d.fields))(v.definition)
 }
 // A field is named by its property's address; "lists" or "id" is Tropy's own
 const SHARED_KEY = /^(field [ips]:\S+ [a-z][a-z0-9+.-]*:\S+|(tag|list) [ips]:\S+ [^]+)$/i

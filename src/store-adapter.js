@@ -141,7 +141,8 @@ class StoreAdapter {
     enriched.photo = []
     for (let pid of (item.photos || [])) {
       let photo = state.photos[pid]
-      if (!photo) continue
+      // Tropy 1.17 leaves an item merged into another as it was, with its photos
+      if (!photo || (photo.item != null && photo.item !== itemId)) continue
 
       let ep = {
         '@id': pid,
@@ -313,6 +314,25 @@ class StoreAdapter {
   }
 
   /**
+   * Put the photos of `others` at the end of `item`; the others go. Tropy
+   * also selects `item`, between moving the photos and ending the command, in
+   * one turn. The view goes back there, before React draws (as in _newNote).
+   */
+  mergeItems(item, others) {
+    let moved = others.flatMap(i => this._getState().items[i].photos)
+    let view = this._getState().nav
+    let done = false
+    return this._command(this._cmd(ITEM.MERGE, [item, ...others]), (s, ended) => {
+      let selects = s.nav !== view && moved.every(p => s.photos[p].item === item)
+      if (selects && !done) {
+        done = true // before the dispatch, which notifies again
+        if (!others.includes(selectedItem(view))) this._select(view)
+      } else if (!done) view = s.nav
+      return ended && moved.every(p => s.items[item].photos.includes(p))
+    })
+  }
+
+  /**
    * As an import starts, Tropy 1.17 leaves item view and clears the search.
    * Put those two back inside the notification that brings it, before React
    * draws (as _newNote does). Tropy does it once, and first: the same change
@@ -329,11 +349,6 @@ class StoreAdapter {
       done = true // before the dispatch, which notifies again
       if (nav.mode !== mode || nav.query !== query) this.store.dispatch({ type: NAV.UPDATE, payload: { mode, query } })
     }
-  }
-
-  /** An item as Tropy holds it: { id, photos, tags, lists, template }. */
-  getItem(id) {
-    return this._getState().items[id] || null
   }
 
   // ----------------------------------------------------------------- Writes
@@ -818,6 +833,10 @@ function liveNote(state, id) {
 }
 
 /** The selected note's id, in Tropy 1.18 (`nav.select`) and before. */
+function selectedItem({ select, items }) {
+  return select ? select.item.cursor : (items || [])[0]
+}
+
 function selectedNote({ select, note }) {
   return select ? select.note.cursor : note
 }

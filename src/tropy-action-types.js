@@ -21,6 +21,7 @@ module.exports = {
   // src/constants/item.js
   ITEM: {
     IMPORT: 'item.import',
+    MERGE: 'item.merge',
     TAG: {
       CREATE: 'item.tag.create',
       DELETE: 'item.tag.delete'

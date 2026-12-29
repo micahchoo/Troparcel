@@ -29,14 +29,18 @@ const isShipped = uri => !uri || SHIPPED.has(uri)
  * under a name that says nothing in a private room. The item's
  * notes, tags and fields follow by the ordinary rounds.
  *
+ * Photos added to an item later have an entry of their own, which says what
+ * photos they are `with`. They are imported as an item, then joined to that one.
+ *
  * Copying takes minutes where notes take a moment. So copy() and
  * importMissing() stop after a turn, and `toSend` and `toFetch` say that
  * there is more to do at once.
  */
 class Photos {
-  constructor({ adapter, logger, room, dir, roomKey = null, had }) {
+  constructor({ adapter, logger, room, dir, roomKey = null, had, joining }) {
     Object.assign(this, { adapter, logger, roomKey, room: path.join(room, 'photos'), dir })
     this.had = new Set(had || []) // every photo this project ever held: never import one again
+    this.joining = joining || [] // imported, or about to be, and not yet in their item: { photos, with }
     this.copied = new Set()
     this.queue = new Map() // checksum → the photo of mine that is not in the room yet
     this.toSend = this.toFetch = this.stopped = false
@@ -66,18 +70,26 @@ class Photos {
     for (let [key, k] of known) if (key.startsWith('item ')) for (let p of k.v.photos) described.add(photoName(p))
 
     let templates = this.adapter.readTemplates()
-    for (let { '@id': id } of this.adapter.getAllItemsFull()) {
-      let { photos: ids, template } = this.adapter.getItem(id)
-      let photos = ids.map(p => this.adapter.getPhoto(p)).filter(p => p && p.checksum)
-      for (let p of photos) this.had.add(photoName(p))
-      if (!photos.length || photos.some(p => described.has(photoName(p)))) continue
-      let v = { template, photos: photos.map(p => ({ ...pickPhotoFields(p), title: this.adapter.getPhotoTitle(p.id) })) }
+    let claimed = new Set() // a photo in two items belongs to the first (tropy.js)
+    for (let { '@id': id, template, photo: entries } of this.adapter.getAllItemsFull()) {
+      let all = entries.map(p => this.adapter.getPhoto(p['@id'])).filter(p => p && p.checksum && !claimed.has(photoName(p)))
+      for (let p of all) { this.had.add(photoName(p)); claimed.add(photoName(p)) }
+      let photos = all.filter(p => !described.has(photoName(p)))
+      if (!photos.length) continue
+      let key = `item ${photos.map(photoName).sort()[0]}`
+      let v = { photos: photos.map(p => ({ ...pickPhotoFields(p), title: this.adapter.getPhotoTitle(p.id) })) }
+      if (photos.length < all.length) {
+        v.with = all.map(photoName).filter(name => described.has(name))
+        known.set(key, { by: me, at: 1, v })
+        continue
+      }
+      v.template = template
       // The title Tropy made from a file name is no field anyone wrote, so
       // no field entry carries it. A title someone wrote has one.
       let title = this.adapter.getPhotoTitle(id)
       if (photos.some(p => p.filename && [p.filename, path.parse(p.filename).name].includes(title))) v.title = title
       if (!isShipped(template) && templates[template]) v.definition = templates[template]
-      known.set(`item ${photos.map(photoName).sort()[0]}`, { by: me, at: 1, v })
+      known.set(key, { by: me, at: 1, v })
     }
 
     let mine = new Set()
@@ -136,30 +148,44 @@ class Photos {
   }
 
   /** Import the items this project lacks and never had, for one turn. Returns what arrived. */
-  async importMissing(files) {
+  async importMissing(files, save = () => {}) {
     let here = new Set(this.adapter.getPhotoNames())
     for (let name of here) this.had.add(name)
     this.lacking = []
     this.toFetch = false
     // A new Tropy loads its templates after the project; an import before fails
     if (!Object.keys(this.adapter.readTemplates()).length) return []
+    await this.join() // what a Tropy that was killed left
     let isMissing = ({ photos }) => !photos.some(p => here.has(photoName(p)) || this.had.has(photoName(p)))
     let missing = files.flatMap(f => Object.entries(f.entries)
       .filter(([key, { v }]) => key.startsWith('item ') && isMissing(v))
       .map(([key, { v }]) => ({ key, by: f.name, record: v, files: v.photos.map(p => this.local(p)) })))
     if (!missing.length) return []
-    // One that Tropy would not import must not hold up the rest
-    missing.sort((a, b) => this.failed.has(a.key) - this.failed.has(b.key))
+    // Whole items first: what was added later needs them. And one that Tropy
+    // would not import must not hold up the rest.
+    missing.sort((a, b) => !!a.record.with - !!b.record.with || this.failed.has(a.key) - this.failed.has(b.key))
 
     let there = await this.names()
     let end = Date.now() + IMPORT_TURN
     let next = 0 // the first item goes at once
     let batch = []
     let done = []
+    let flush = async () => {
+      let added = batch.filter(b => b.record.with).map(b => ({ photos: b.record.photos.map(photoName), with: b.record.with }))
+      this.joining = [...this.joining.filter(j => !added.some(a => a.photos.includes(j.photos[0]))), ...added]
+      if (added.length) save() // before they are here: killed after that, the next start joins them
+      done.push(...await this.import(batch))
+      if (added.length) await this.join()
+      batch = []
+    }
     for (let item of missing) {
       let { photos } = item.record
       if (!isMissing(item.record)) continue // another member describes it too
       if (this.stopped) break
+      if (item.record.with) {
+        if (batch.some(b => !b.record.with)) await flush()
+        if (!this.find(item.record.with)) continue // I deleted that item, or it is still to come
+      }
       if (Date.now() >= end) {
         if (!await this.isReady(photos, there)) this.lacking.push(photos)
         else if (!this.failed.has(item.key)) this.toFetch = true
@@ -170,12 +196,38 @@ class Photos {
       for (let p of photos) here.add(photoName(p))
       batch.push(item)
       if (batch.length < BATCH && Date.now() < next) continue
-      done.push(...await this.import(batch))
-      batch = []
+      await flush()
       next = Date.now() + PAUSE
     }
-    if (batch.length) done.push(...await this.import(batch))
+    if (batch.length) await flush()
     return done
+  }
+
+  /** The first item here with one of these photos. */
+  find(names) {
+    return this.adapter.getAllItemsFull().find(i => i.photo.some(p => names.includes(photoName(p))))
+  }
+
+  /** Put imported photos in the item they were added to. Photos this person moved since stay where they are. */
+  async join() {
+    let groups = new Map() // item → what goes into it
+    let left = []
+    for (let j of this.joining) {
+      let from = this.find(j.photos)
+      let to = this.find(j.with)
+      if (!from && to) left.push(j) // a slow import may still bring them
+      if (!from || !to || from === to || !from.photo.every(p => j.photos.includes(photoName(p)))) continue
+      groups.set(to['@id'], [...(groups.get(to['@id']) || []), { from: from['@id'], j }])
+    }
+    for (let [to, parts] of groups) {
+      try {
+        await this.adapter.mergeItems(to, [...new Set(parts.map(p => p.from))])
+      } catch (err) {
+        left.push(...parts.map(p => p.j))
+        this.warn(`join ${to}`, `could not add ${parts.length} photo(s) to their item: ${err.message}`)
+      }
+    }
+    this.joining = left // only now: Tropy may close, and save this, meanwhile
   }
 
   async import(items) {
@@ -186,7 +238,7 @@ class Photos {
     if (!batch.length) return []
     try {
       await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(photoName)))
-      return batch.map(({ key, by }) => ({ do: 'create', key, by }))
+      return batch.map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by }))
     } catch (err) {
       this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)
       for (let { key } of batch) this.failed.add(key)

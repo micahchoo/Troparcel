@@ -568,3 +568,156 @@ test('a photo that cannot be shared or imported does not hold up the others', as
   await ben.room.receive()
   assert.equal(ben.items(), 2)
 })
+
+/** Ada shared items; then she adds these photos to her first one, and writes on each. */
+async function add(m, photos) {
+  for (let [i, p] of photos.entries()) {
+    let id = 150 + m.tropy.state().items[1].photos.length + i
+    let s = m.tropy.state()
+    m.tropy.replace({ ...s,
+      items: { ...s.items, 1: { ...s.items[1], photos: [...s.items[1].photos, id] } },
+      photos: { ...s.photos, [id]: { id, item: 1, checksum: p.md5, page: p.page || 0, path: p.file, filename: `${p.name}.jpg`, protocol: 'file', notes: [], selections: [], transcriptions: [] } } })
+    let had = m.tropy.notes().length
+    m.tropy.store.dispatch({ type: 'note.create', payload: { text: `<p>on ${p.name}</p>`, photo: id }, meta: { cmd: 'project' } })
+    await isDone(() => m.tropy.notes().length === had + 1)
+  }
+}
+/** Each item a member sees: its photos, each with what is written on it. */
+function itemsOf(m) {
+  let { items, photos, notes } = m.tropy.state()
+  return Object.entries(items).map(([id, i]) => i.photos.filter(p => photos[p].item === Number(id)).map(p => [photos[p].checksum.slice(0, 4) + (photos[p].page || ''), ...photos[p].notes.map(n => notes[n].text)].join(' '))).filter(i => i.length)
+}
+const rounds = async (...members) => { for (let i = 0; i < 3; i++) for (let m of members) await m.sync() }
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
+  test(`${kind} room: a photo added to an item that is shared already goes into everyone's copy of it`, async t => {
+    let g = group(t, { roomKey })
+    let [a, b, c, d] = ['a', 'b', 'c', 'd'].map(g.photo)
+    let ada = g.join('ada', [[a], [b]]), ben = g.join('ben')
+    await ada.start(); await ben.start(); await rounds(ada, ben)
+    assert.equal(ben.items(), 2)
+    await add(ada, [c, d]); await rounds(ada, ben)
+    let n = p => p.md5.slice(0, 4)
+    let all = [[n(a), `${n(c)} on c— ada`, `${n(d)} on d— ada`], [n(b)]]
+    assert.deepEqual(itemsOf(ben), all)
+    // A new member gets the same; and nothing comes twice, or goes back out
+    let cyn = g.join('cyn')
+    await cyn.start(); await rounds(cyn, ada, ben)
+    assert.deepEqual(itemsOf(cyn), all)
+    await ben.restart(); await rounds(ben, cyn, ada)
+    assert.deepEqual([itemsOf(ben), itemsOf(cyn)], [all, all])
+    assert.deepEqual(itemsOf(ada), all.map(i => i.map(p => p.replace('— ada', ''))))
+    assert.deepEqual(g.warnings, [])
+  })
+}
+
+test('a photo that ben adds to an item of ada reaches her, and pages of a PDF stay apart', async t => {
+  let g = group(t)
+  let [a, pdf] = ['a', 'pdf'].map(g.photo)
+  let ada = g.join('ada', [[a]]), ben = g.join('ben', [[a]])
+  await ada.start(); await ben.start()
+  await add(ben, [{ ...pdf, page: 2 }]); await rounds(ben, ada)
+  assert.deepEqual(itemsOf(ada), [[a.md5.slice(0, 4), `${pdf.md5.slice(0, 4)}2 on pdf— ben`]])
+})
+
+test('a photo added to an item I deleted does not come', async t => {
+  let g = group(t)
+  let [a, b, c] = ['a', 'b', 'c'].map(g.photo)
+  let ada = g.join('ada', [[a], [b]]), ben = g.join('ben')
+  await ada.start(); await ben.start(); await rounds(ada, ben)
+  let s = ben.tropy.state()
+  let [first, second] = Object.keys(s.items)
+  let gone = s.items[first].photos
+  ben.tropy.replace({ ...s, items: { [second]: s.items[second] }, photos: Object.fromEntries(Object.entries(s.photos).filter(([id]) => !gone.includes(Number(id)))) })
+  await ben.sync()
+  await add(ada, [c]); await rounds(ada, ben)
+  assert.deepEqual(itemsOf(ben), [[b.md5.slice(0, 4)]])
+})
+
+test('Tropy killed while an added photo arrives: the next start puts it in its item', async t => {
+  let g = group(t)
+  let [a, b] = ['a', 'b'].map(g.photo)
+  let ada = g.join('ada', [[a]]), ben = g.join('ben')
+  await ada.start(); await ben.start(); await rounds(ada, ben)
+  await add(ada, [b]); await ada.sync()
+  ben.tropy.fails = action => action.type === 'item.merge' ? 'killed' : null
+  await ben.sync()
+  assert.equal(itemsOf(ben).length, 2) // imported, not joined
+  ben.tropy.fails = () => null
+  await ben.restart(); await rounds(ben, ada)
+  assert.deepEqual(itemsOf(ben), [[a.md5.slice(0, 4), `${b.md5.slice(0, 4)} on b— ada`]])
+  // And one that ben then takes out of the item himself stays out
+  let s = ben.tropy.state(), id = Number(Object.keys(s.photos).find(p => s.photos[p].checksum === b.md5))
+  let item = s.photos[id].item
+  ben.tropy.replace({ ...s, items: { ...s.items, [item]: { ...s.items[item], photos: s.items[item].photos.filter(p => p !== id) }, 9000: { id: 9000, photos: [id], tags: [], lists: [] } }, photos: { ...s.photos, [id]: { ...s.photos[id], item: 9000 } } })
+  await rounds(ben, ada); await ben.restart(); await rounds(ben, ada)
+  assert.equal(itemsOf(ben).length, 2)
+  assert.equal(itemsOf(ada).length, 1)
+})
+
+for (let who of ['has the item', 'is put back from a backup', 'is new']) {
+  test(`Tropy killed at any moment while added photos arrive at a member who ${who}: each is in its item, once`, async t => {
+    let moments = 0
+    for (let n = 1, more = true; more; n++) {
+      let g = group(t)
+      let [a, b, c, d] = ['a', 'b', 'c', 'd'].map(g.photo)
+      let ada = g.join('ada', [[a], [b]]), ben = g.join('ben')
+      Signer.load(path.join(g.dir, 'home-ben', 'keys'), 'ben')
+      await ada.start()
+      if (who !== 'is new') { await ben.start(); await rounds(ada, ben) }
+      let backup = { ...structuredClone(ben.tropy.state()), qr: ben.tropy.state().qr }
+      await add(ada, [c, d]); await ada.sync()
+      if (who.startsWith('is put back')) { await rounds(ben, ada); await ben.room.stop(); ben.tropy.replace(backup); ben.reopen() }
+      more = await killed(ben, n)
+      if (more) { moments++; await ben.restart() }
+      await rounds(ada, ben)
+      let m = p => p.md5.slice(0, 4)
+      let all = [[m(a), `${m(c)} on c`, `${m(d)} on d`], [m(b)]]
+      assert.deepEqual(itemsOf(ben).map(i => i.sort()).sort(), all.map(i => i.map(p => / on /.test(p) ? `${p}— ada` : p).sort()).sort(), `killed at ${n}; ${g.warnings.join('; ')}`)
+      assert.deepEqual(itemsOf(ada), all, `ada, killed at ${n}`)
+    }
+    assert.ok(moments > 10, `${moments} moments`)
+  })
+}
+
+test('a new member gets an item and what others added to it in one go, whoever’s file is read first', async t => {
+  let g = group(t)
+  let [a, b] = ['a', 'b'].map(g.photo)
+  let zoe = g.join('zoe', [[a]]), ada = g.join('ada')
+  await zoe.start(); await ada.start(); await rounds(zoe, ada)
+  let s = ada.tropy.state(), [item] = Object.keys(s.items)
+  ada.tropy.replace({ ...s,
+    items: { [item]: { ...s.items[item], photos: [...s.items[item].photos, 5000] } },
+    photos: { ...s.photos, 5000: { id: 5000, item: Number(item), checksum: b.md5, page: 0, path: b.file, filename: 'b.jpg', protocol: 'file', notes: [], selections: [], transcriptions: [] } } })
+  await ada.sync()
+  let ben = g.join('ben')
+  await ben.start()
+  assert.deepEqual(itemsOf(ben), [[a, b].map(p => p.md5.slice(0, 4))])
+})
+
+test('a photo that is in two items does not bring the second one’s photos into the first', async t => {
+  let g = group(t)
+  let [a, b] = ['a', 'b'].map(g.photo)
+  let ada = g.join('ada', [[a], [a, b]]), ben = g.join('ben')
+  await ada.start(); await ben.start(); await rounds(ada, ben)
+  assert.deepEqual(itemsOf(ben), [a, b].map(p => [p.md5.slice(0, 4)]))
+})
+
+test('an added photo joins its item also when Tropy imports it late, and not when ben has put it elsewhere', async t => {
+  for (let late of [true, false]) {
+    let g = group(t)
+    let [a, b, c] = ['a', 'b', 'c'].map(g.photo)
+    let ada = g.join('ada', [[a]]), ben = g.join('ben')
+    await ada.start(); await ben.start(); await rounds(ada, ben)
+    await add(ada, [b]); await ada.sync()
+    ben.tropy.fails = action => /^item\.(import|merge)$/.test(action.type) ? 'not now' : null
+    await ben.sync()
+    ben.tropy.fails = () => null
+    let s = ben.tropy.state()
+    let photo = (id, p) => ({ id, item: 9000, checksum: p.md5, page: 0, path: p.file, filename: `${p.name}.jpg`, protocol: 'file', notes: [], selections: [], transcriptions: [] })
+    ben.tropy.replace({ ...s, items: { ...s.items, 9000: { id: 9000, photos: late ? [9001] : [9001, 9002], tags: [], lists: [] } }, photos: { ...s.photos, 9001: photo(9001, b), ...(late ? {} : { 9002: photo(9002, c) }) } })
+    await rounds(ben)
+    let [m, n, o] = [a, b, c].map(p => p.md5.slice(0, 4))
+    assert.deepEqual(itemsOf(ben), late ? [[m, `${n} on b— ada`]] : [[m], [`${n} on b— ada`, o]])
+  }
+})
