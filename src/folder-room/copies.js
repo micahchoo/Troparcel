@@ -14,12 +14,12 @@ class Copies {
   constructor(file) { this.file = file }
 
   /** Throws when it cannot write: then the change must not happen either. */
-  keep(copy) {
+  keep(...copies) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     let size = 0
     try { size = fs.statSync(this.file).size } catch { /* the first copy */ }
     if (size > FULL) fs.renameSync(this.file, `${this.file}.old`)
-    fs.appendFileSync(this.file, JSON.stringify({ at: new Date().toISOString(), ...copy }) + '\n')
+    fs.appendFileSync(this.file, copies.map(copy => JSON.stringify({ at: new Date().toISOString(), ...copy }) + '\n').join(''))
   }
 }
 
