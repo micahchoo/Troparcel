@@ -14,7 +14,9 @@
  *     command would, and the effect never appears.
  *   - A command with `meta.history` adds an undo entry (`undo`).
  *   - A note is kept as the editor's document, not as the HTML it came from.
- *   - note.create selects the new note (moves `nav`), as Tropy does.
+ *   - note.create tells the store three times, in one turn: the parent lists
+ *     the new note, the note is selected (moves `nav`), then the note itself
+ *     arrives as the command ends.
  *
  * Commands finish asynchronously, like sagas: the effect lands on a later
  * tick, while `activities[seq]` is set. metadata.save and metadata.restore
@@ -92,24 +94,19 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         ({ photo, selection } = modern ? {} : state.nav)
       }
       need(photo != null || selection != null, 'note.create: no parent')
+      let owner = selection ? 'selections' : 'photos'
+      let on = selection || photo
+      need(state[owner][on], `note.create: no ${owner} ${on}`)
       let id = nextId++
-      let s = { ...state, notes: { ...state.notes, [id]: {
+      set({ ...state, [owner]: { ...state[owner], [on]: { ...state[owner][on], notes: [...(state[owner][on].notes || []), id] } } })
+      // Tropy's command selects the new note.
+      let item = (state.photos[photo] || {}).item
+      set({ ...state, nav: modern
+        ? { ...state.nav, select: { ...state.nav.select, item: focused(item), photo: focused(selection || photo), note: focused(id) } }
+        : { ...state.nav, items: [item], photo, selection, note: id } })
+      return { ...state, notes: { ...state.notes, [id]: {
         id, created: new Date(), ...written(text), photo: selection ? null : photo, selection: selection || null
       } } }
-      if (selection) {
-        let sel = s.selections[selection]
-        need(sel, `note.create: selection ${selection} not found`)
-        s.selections = { ...s.selections, [selection]: { ...sel, notes: [...(sel.notes || []), id] } }
-      } else {
-        let p = s.photos[photo]
-        need(p, `note.create: photo ${photo} not found`)
-        s.photos = { ...s.photos, [photo]: { ...p, notes: [...(p.notes || []), id] } }
-      }
-      // Tropy's command selects the new note.
-      s.nav = modern
-        ? { ...s.nav, select: { ...s.nav.select, item: focused((s.photos[photo] || {}).item), photo: focused(selection || photo), note: focused(id) } }
-        : { ...s.nav, items: [undefined], photo, selection, note: id }
-      return s
     },
 
     // Typing: `state` is the editor's document. Tropy saves the note 5 s

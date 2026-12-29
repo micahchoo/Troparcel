@@ -149,3 +149,90 @@ describe('store-adapter: whenLoaded', () => {
     await wait
   })
 })
+
+for (let version of ['1.17', '1.18']) describe(`store-adapter ${version}: createNote and the owner's view`, () => {
+  const one = id => ({ selected: id == null ? {} : { [id]: true }, anchor: id ?? null, cursor: id ?? null, past: [] })
+
+  /** Two items with a photo each, a window that draws as React does, and an owner. */
+  function project() {
+    let tropy = fakeTropy({}, { version })
+    seedItem(tropy, { id: 1, photos: ['c1'] })
+    seedItem(tropy, { id: 2, photos: ['c2'] })
+    let { store } = tropy
+    let click = item => store.dispatch(version === '1.18'
+      ? { type: 'nav/select/itemSelected', payload: { item: one(item), photo: item * 100 + 1, note: null } }
+      // As Tropy's item.select: no note is `undefined`, not null
+      : { type: 'nav.update', payload: { items: [item], photo: item * 100 + 1, selection: undefined, note: undefined } })
+    let view = () => {
+      let { nav } = store.getState()
+      return nav.select
+        ? [nav.select.item.cursor, nav.select.photo.cursor, nav.select.note.cursor]
+        : [nav.items[0], nav.photo, nav.note ?? null]
+    }
+    click(1)
+    let drawn = []
+    let due = false
+    store.subscribe(() => {
+      if (due) return
+      due = true
+      queueMicrotask(() => { due = false; drawn.push(view().join()) })
+    })
+    return { tropy, store, click, view, drawn, adapter: new StoreAdapter(store, { warn() {} }) }
+  }
+  const turn = () => new Promise(resolve => setImmediate(resolve))
+
+  it('never draws the new note', async () => {
+    let { adapter, tropy, view, drawn } = project()
+    let { id } = await adapter.createNote({ photo: 201, html: '<p>From ada</p>' })
+    assert.deepEqual(tropy.state().photos[201].notes, [id])
+    assert.deepEqual(view(), [1, 101, null])
+    assert.deepEqual([...new Set(drawn)], ['1,101,'])
+  })
+
+  it('keeps what the owner selects while it runs, also from inside a notification', async () => {
+    let { adapter, store, click, view, drawn } = project()
+    let note = adapter.createNote({ photo: 101, html: '<p>From ada</p>' })
+    click(2)
+    await note
+    assert.deepEqual(view(), [2, 201, null])
+    let unsub = store.subscribe(() => {
+      if (store.getState().photos[201].notes.length) { unsub(); click(1) }
+    })
+    await adapter.createNote({ photo: 201, html: '<p>From ada</p>' })
+    assert.deepEqual(view(), [1, 101, null])
+    assert.ok(drawn.every(v => v.endsWith(',')), `drew a note: ${drawn.join('; ')}`)
+  })
+
+  it('tells its note from one the owner makes on the same photo, and leaves theirs open', async () => {
+    for (let first of ['owner', 'troparcel']) {
+      let { adapter, store, tropy, view } = project()
+      let own = () => store.dispatch({ type: 'note.create', payload: { text: '<p>Mine</p>', photo: 101 }, meta: { cmd: 'project' } })
+      if (first === 'owner') own()
+      let note = adapter.createNote({ photo: 101, html: '<p>From ada</p>' })
+      if (first !== 'owner') own()
+      let { id } = await note
+      await turn()
+      assert.equal(tropy.state().notes[id].text, 'From ada')
+      let mine = tropy.notes().find(n => n.text === 'Mine')
+      assert.deepEqual(view(), [1, 101, mine.id], `${first} first`)
+    }
+  })
+
+  it('says a command failed, and moves nothing', async () => {
+    let { adapter, view } = project()
+    await assert.rejects(adapter.createNote({ photo: 999, html: '<p>x</p>' }), /finished without effect/)
+    assert.deepEqual(view(), [1, 101, null])
+  })
+
+  it('puts the view back when the note arrives after the timeout', async t => {
+    let { adapter, tropy, view, drawn } = project()
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let note = adapter.createNote({ photo: 201, html: '<p>From ada</p>' })
+    t.mock.timers.tick(StoreAdapter.TIMEOUT)
+    await assert.rejects(note, /timed out/)
+    await turn()
+    assert.equal(tropy.notes().length, 1)
+    assert.deepEqual(view(), [1, 101, null])
+    assert.deepEqual([...new Set(drawn)], ['1,101,'])
+  })
+})
