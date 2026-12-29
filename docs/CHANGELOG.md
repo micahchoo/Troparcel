@@ -11,6 +11,8 @@
   landed on the wrong part, for everyone. This was a known limit of 7.0.0.
 - Fixed: while Tropy's window was minimised, what a colleague shared took up to a
   minute to arrive. It now takes a few seconds, as with the window open.
+- Fixed: when your file was too large to be written again at once, your next edit
+  went out up to 5 seconds later than it could.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

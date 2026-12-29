@@ -72,6 +72,16 @@ class FolderRoom {
     this.poll = timers.setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
   }
 
+  /** What had to wait for its turn (Folder.write) is sent when that comes, not at the next poll after it. */
+  sendWaiting() {
+    timers.clearTimeout(this.turn)
+    let { wait } = this.sync.folder
+    if (this.stopping || wait === null) return
+    this.turn = timers.setTimeout(() => {
+      if (!this.debounce) this.background({ polled: true }) // else the pause that is waited for sends it
+    }, wait + 1) // a timer may be 1 ms early
+  }
+
   /**
    * Sends what waited for its turn. Tropy does not close before this ends, and
    * a first join takes minutes: the round in progress stops after the command
@@ -83,6 +93,7 @@ class FolderRoom {
     if (this.sync && this.sync.folder.waiting && await this.answers()) await this.share().catch(() => {})
     this.stopping = true
     timers.clearTimeout(this.next)
+    timers.clearTimeout(this.turn)
     this.forgetTimers()
     timers.clearInterval(this.poll)
     timers.clearTimeout(this.silence)
@@ -195,6 +206,7 @@ class FolderRoom {
         return []
       }
       let done = await this.sync.round(what)
+      this.sendWaiting()
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
