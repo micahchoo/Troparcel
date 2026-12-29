@@ -1,6 +1,6 @@
 'use strict'
 
-const { OWNED, kindOf, placeOf } = require('./plan')
+const { OWNED, finish, kindOf, placeOf } = require('./plan')
 const photoName = require('../photo-name')
 
 /**
@@ -52,6 +52,7 @@ class Changed {
   /** Next time, plan everything. */
   reset() {
     this.links = null
+    this.linking = null // what still makes the links: linkAll()
     this.ids = new Map() // `<kind> <local id>` → the key of the entry that it is
     this.all = null // the adapter's items, when they were last planned…
     this.items = new Map() // …and each by its id
@@ -70,6 +71,7 @@ class Changed {
     let others = files.filter(f => f.name !== this.me)
     if (!this.links || others.length !== this.files.size || !others.every(f => this.files.has(f.name))) return null
     if (!this.isWritten || !isSame(former, this.former) || others.some(f => !isSame(f.items, this.files.get(f.name).items))) return null
+    if (this.linking) finish(this.linking) // no time for it since
     let from = new Set([...this.todo, ...known.touched])
     for (let key of from) this.linkEntry(key, known.get(key))
     if (items !== this.all) {
@@ -98,9 +100,7 @@ class Changed {
     if (!part) {
       this.reset()
       this.links = new Map()
-      for (let [key, k] of known) this.linkEntry(key, k)
-      for (let item of items) this.linkItem(item, known)
-      for (let f of others) this.linkFile(f, known)
+      this.linking = this.linkAll(new Map(known), items, others) // `known` as it is now: what is done next, part() links
     }
     // A selection that the settings keep apart is in no record, but what sits on it may be
     for (let e of local.owned) if (e.kind === 'selection') this.link(`selection ${e.uuid}`, nodeOf(e.v.on))
@@ -110,6 +110,32 @@ class Changed {
     this.former = former
     this.isWritten = !former || isSame(former, toWrite)
     this.todo = new Set(ops.map(op => op.key))
+  }
+
+  /**
+   * All links there are. In a large project it takes long enough to be felt, and
+   * nobody needs them before the next change: it may pause at each `yield`, and
+   * part() does the rest if it comes first.
+   */
+  * linkAll(known, items, others) {
+    for (let [key, k] of known) {
+      yield
+      this.linkEntry(key, k)
+    }
+    for (let item of items) {
+      yield
+      this.linkItem(item, known)
+    }
+    for (let f of others) {
+      for (let key in f.entries) {
+        yield
+        let k = known.get(key)
+        let { v } = f.entries[key]
+        if (!k || (v && v.on !== k.on)) this.linkEntry(key, f.entries[key]) // most are known, and linked
+      }
+      for (let photo in f.items) this.linkGroup(photo, f.items[photo])
+    }
+    this.linking = null
   }
 
   /** What is not the same in `file` as in the version `before` it. */
@@ -122,15 +148,6 @@ class Changed {
       yield key
     }
     for (let key in before.entries) if (!(key in file.entries)) yield key
-  }
-
-  linkFile(file, known) {
-    for (let key in file.entries) {
-      let k = known.get(key)
-      let { v } = file.entries[key]
-      if (!k || (v && v.on !== k.on)) this.linkEntry(key, file.entries[key]) // most are known, and linked
-    }
-    for (let photo in file.items) this.linkGroup(photo, file.items[photo])
   }
 
   /** The photos of one item, at another member. */

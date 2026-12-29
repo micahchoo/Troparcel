@@ -158,6 +158,24 @@ test('a received note that was copied to another item is found there when the fi
   assert.deepEqual([notesOn('c0'), notesOn('c1')], [1, 0], 'the copy is Ada’s note, and goes back to her photo')
 })
 
+test('links that a round began to make are left when a later round makes them anew', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2'])
+  await r.settle()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await ada.sync.round({ whole: true })
+  t.mock.timers.tick(10)
+  await ada.note('<p>Letter</p>')
+  for (let name of ['ben', 'cyn']) { // who joins makes ada plan everything
+    await r.join(name, ['c0', 'c1', 'c2']).round()
+    await ada.round()
+  }
+  t.mock.timers.tick(10) // only the first goes on
+  await new Promise(resolve => setImmediate(resolve))
+  await ada.rewrite('Postcard') // both-ways.js compares
+  await ada.round()
+  assert.equal(ada.sync.parts, 1)
+})
+
 test('what Tropy refused, or was not asked because it had refused others, is planned again though nothing there changed', async t => {
   let clock = { ms: Date.now() }
   let r = room(t, { now: () => clock.ms })

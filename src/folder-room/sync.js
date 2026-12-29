@@ -145,7 +145,8 @@ class Sync {
       this.tropy.adapter.forgetItems()
     }
     let items = this.tropy.adapter.getAllItemsFull()
-    let part = restore || old ? null : changed.part({ known, items, files, former })
+    let isNew = whole && !this.parts // nothing to compare it with
+    let part = restore || old || isNew ? null : changed.part({ known, items, files, former })
     let result = finish(this.decideSteps(whole ? null : part, files, { restore, old, items }))
     let { local, ops, skipped } = result
     if (part && !whole) {
@@ -165,7 +166,19 @@ class Sync {
     if (restore || old) changed.reset(); else changed.planned(whole ? null : part, {
       known: this.known, items, files, former, ops, local, toWrite: itemsOf(this.me, this.local, files)
     })
+    if (changed.linking) this.link(changed.linking)
     return { ops, local, skipped }
+  }
+
+  /** After the round, and between what else happens in the window: make the links that the next change needs. */
+  async link(linking) {
+    try {
+      await pause(REST)
+      await inSlices(linking, () => this.changed.linking === linking)
+    } catch (err) { // links are missing: plan everything
+      this.changed.reset()
+      this.warn('links', `links: ${err.message}`)
+    }
   }
 
   /**
@@ -175,7 +188,7 @@ class Sync {
    * nothing. Gives up, and returns false, when `goOn` says so. `distrust` tells
    * what it found.
    */
-  async check(goOn, { work = WORK, rest = REST } = {}) {
+  async check(goOn, slices) {
     let { known, files, former } = this
     let { adapter } = this.tropy
     let part = this.changed.part({ known, items: adapter.getAllItemsFull(), files, former })
@@ -183,7 +196,7 @@ class Sync {
     let touched = known.touched.size
     let self = this
     let steps = (function* () { return yield* self.decideSteps(null, files, { items: yield* adapter.freshItems() }) })()
-    let result = await inSlices(steps, () => goOn() && known.touched.size === touched, { work, rest })
+    let result = await inSlices(steps, () => goOn() && known.touched.size === touched, slices)
     if (!result) return false
     this.compare(part, result)
     this.parts = 0
@@ -569,17 +582,19 @@ class Sync {
   }
 }
 
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 /** What a generator returns, without holding up the window; null once `goOn` says no. */
-async function inSlices(steps, goOn, { work, rest }) {
-  for (;;) {
+async function inSlices(steps, goOn, { work = WORK, rest = REST } = {}) {
+  while (goOn()) {
     let end = performance.now() + work
     do {
       let { done, value } = steps.next()
       if (done) return value
     } while (performance.now() < end)
-    await new Promise(resolve => setTimeout(resolve, rest))
-    if (!goOn()) return null
+    await pause(rest)
   }
+  return null
 }
 
 /** ms until the next try, after so many that failed. */
