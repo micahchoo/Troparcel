@@ -93,7 +93,7 @@ test('Tropy still runs a command only without meta.done, and lists it while it r
   if (MODERN) assert.match(read('slices', 'activities.js'), /busy\[meta\.rel\] = \{/)
 })
 
-test('Tropy still puts a selection back as _restoreNav asks', () => {
+test('Tropy still puts a selection back as selectAction asks', () => {
   if (!MODERN) return // nav.update, checked above
   assert.ok(read('slices', 'nav', 'actions.js').includes(`createAction('${MIRROR.NAV.SELECT_ITEM}'`))
   let select = read('slices', 'nav', 'select.js')
