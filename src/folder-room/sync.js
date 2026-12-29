@@ -81,7 +81,7 @@ class Sync {
     Object.assign(this, { differences, waiting, apart })
     if (send) {
       // My file says it no more after this: keep it for me
-      if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.keep({ do: 'set', key, by: this.me, at }, v, local)
+      if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.copies.keep(this.describe({ do: 'set', key, by: this.me, at }, v, local))
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
       let before = this.tropy.items()
