@@ -5,6 +5,7 @@
 | `npm test` | `*.test.js` (one module each), `scenarios/` (whole groups over fake Tropys and a real folder) | Node 24 |
 | `TROPY_SRC=<tropy checkout> npm test` | also `scenarios/tropy-drift.test.js` | a Tropy source checkout |
 | `npm run e2e` | `e2e/` (real Tropy instances, files side by side) | Flatpak `org.tropy.Tropy`, `xvfb-run`, `dbus-run-session` |
+| `npm run soak` | a group at random work, with restarts and a sync app that misbehaves | the same |
 
 ## The fakes, and why they are trustworthy
 
@@ -26,15 +27,11 @@ If Tropy surprises you, encode the surprise in `fake-tropy.js` and add the e2e c
 
 To test another Tropy, such as a beta, unpack its Linux archive and name its program: `TROPY_BIN=/path/to/tropy-beta npm run e2e`. It gets a home folder of its own.
 
-Nothing touches your own Tropy: everything lives in `.e2e/<run>/`, which keeps the logs (`<name>/logs/`) and projects for inspection. Each run takes about a minute.
+Nothing touches your own Tropy: everything lives in `.e2e/<run>/`, which keeps the logs (`<name>/logs/`) and projects for inspection. Each run takes about a minute. A command sent before the project has loaded is lost, so `start()` waits until the driver plugin says it has.
 
 ### The timeline: what happened inside Tropy
 
-The HTTP API shows Tropy's state, not how it got there. So every e2e Tropy also loads `e2e/observer/`, a test-only plugin (entry #2; the driver is #1, extra entries start at #3). In the project window it writes `.e2e/<run>/<name>/timeline.jsonl` (`tropy.timelineFile`), one JSON object per line, each with `t` (ms since the plugin started) and `at` (epoch ms):
-
-- `action`: every action that reached the store — `type`, `seq`, and `cmd`, `rel`, `done`, `history`, `plugin` when set; the payload only as its JSON `size`; `error` and `message` for a failed action.
-- `activity`: a command (`state.activities`) starting, and ending with its `ms`.
-- `counts`: items, photos, selections, notes, transcriptions, tags, lists, whether `project.path` is set, `nav.mode`, `nav.query`, and the undo history (`history.past` / `future` lengths). At most one line per 100 ms, written only when something changed; when Tropy is killed inside that period the last change is missing.
+The HTTP API shows Tropy's state, not how it got there. So every e2e Tropy also loads `e2e/observer/`, a test-only plugin that writes `.e2e/<run>/<name>/timeline.jsonl` (`tropy.timelineFile`), one JSON object per line. The header of `e2e/observer/index.js` lists the kinds of line.
 
 Read it with:
 
@@ -42,7 +39,7 @@ Read it with:
 node test/e2e/timeline.js .e2e/<run>/alice/timeline.jsonl
 ```
 
-which prints when the project opened, when loads ran, each command type with count, total and max duration, errored actions, and undo and nav changes. The observer reads actions with a saga that takes `'*'`, because sagas `put` past `store.dispatch`; it attaches when the window assigns its store, so the first few actions (`intl.load`, `keymap.load`) come before it.
+which prints when the project opened, when loads ran, each command type with count, total and max duration, errored actions, and undo and nav changes.
 
 ## Footage for the explainer
 

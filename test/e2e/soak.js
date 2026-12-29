@@ -124,17 +124,16 @@ async function main() {
     for (let t of tropys) await lookup(t)
     let photoSeed = 2000
 
-    let down = new Set()
     let mine = new Map() // member → [{ text, noteId?, uuid?, checksum }]
     let opFor = async (member) => {
       let c = pick(checksums)
       let kind = pick(['note', 'note', 'note', 'field', 'field', 'tag', 'transcription', 'delete'])
-      let tropyOf = tropys.find(t => t.name === member)
-      if (PROJECT && tropyOf && rand(25) === 0) {
+      let tropy = tropys.find(t => t.name === member)
+      if (PROJECT && tropy && rand(25) === 0) {
         // A new photo, brought into the room by this member
         let file = run.photo(photoSeed++)
         let sum = crypto.createHash('md5').update(fs.readFileSync(file)).digest('hex')
-        await importOne(tropyOf, file, sum)
+        await importOne(tropy, file, sum)
         checksums.push(sum)
         log(`${member} brings a new photo into the project room (${checksums.length} now)`)
         return
@@ -143,7 +142,6 @@ async function main() {
       mine.set(member, own)
       let text = `${member}-${word()}`
       let key = `${c}|${text}`
-      let tropy = tropys.find(t => t.name === member)
       let peer = peers.find(p => p.name === member)
 
       if (kind === 'delete' && own.length === 0) kind = 'note'
@@ -202,10 +200,8 @@ async function main() {
       if (Date.now() > nextRestart) {
         let t = pick(tropys)
         log(`restarting ${t.name}'s Tropy`)
-        down.add(t.name)
         await t.stop()
         await t.start()
-        down.delete(t.name)
         counts.restarts++
         nextRestart = Date.now() + 90000 + rand(90000)
       }
@@ -220,7 +216,7 @@ async function main() {
         }
         let back = Date.now() + 20000
         while (Date.now() < back) {
-          let member = pick(['alice', 'bob', 'carol'].filter(m => !down.has(m)))
+          let member = pick(tropys).name
           try { await opFor(member); counts.ops++ } catch (err) { counts.failed++; log(`op failed (${member}): ${err.message}`) }
           await sleep(1000 + rand(2000))
         }
@@ -228,7 +224,7 @@ async function main() {
         counts.outages++
         nextOutage = Date.now() + 120000 + rand(120000)
       }
-      let member = pick(['alice', 'bob', 'carol', 'dave', 'erin'].filter(m => !down.has(m)))
+      let member = pick(MEMBERS)
       try { await opFor(member); counts.ops++ } catch (err) { counts.failed++; log(`op failed (${member}): ${err.message}`) }
       await sleep(1000 + rand(2000))
     }

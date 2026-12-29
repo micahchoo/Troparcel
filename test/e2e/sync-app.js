@@ -1,7 +1,7 @@
 'use strict'
 
 /**
- * A sync app, as the soak's folder mode needs one: Nextcloud or Dropbox
+ * A sync app, as the soak needs one: Nextcloud or Dropbox
  * between computers, simulated in one process. Each member has a folder of
  * their own (their computer's copy of the shared folder). What a member's
  * Troparcel writes there reaches every other member's folder, late, in no
@@ -16,7 +16,7 @@
  *   let app = new SyncApp(new Map([['alice', dirA], ['bob', dirB]]))
  *   app.start()
  *   app.pause('bob')   // bob's laptop is offline: nothing in or out
- *   app.resume('bob')
+ *   app.resumeAll()
  *   app.stop()
  *
  * Only files a member wrote themselves travel: what the app delivered into
@@ -30,15 +30,16 @@ const path = require('node:path')
 const rand = n => Math.floor(Math.random() * n)
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
+const MIN_DELAY = 500
+const MAX_DELAY = 10000
+const CHUNKED = 0.2     // how many deliveries come in pieces
+const CONFLICTED = 0.01 // how many leave a conflicted copy
+
 class SyncApp {
-  constructor(folders, { minDelay = 500, maxDelay = 10000, chunked = 0.2, conflicted = 0.01 } = {}) {
+  constructor(folders) {
     this.folders = folders            // member → folder
-    this.minDelay = minDelay
-    this.maxDelay = maxDelay
-    this.chunked = chunked
-    this.conflicted = conflicted
     this.paused = new Set()
-    this.delivered = new Map()        // absolute path → true, for files this app wrote
+    this.delivered = new Set()        // absolute paths of the files this app wrote
     this.seen = new Map()             // absolute source path → "mtime:size"
     this.pending = new Map()          // `${src}→${member}` → timer
     this.stale = new Map()            // absolute source path → an earlier version
@@ -53,7 +54,6 @@ class SyncApp {
   }
 
   pause(member) { this.paused.add(member) }
-  resume(member) { this.paused.delete(member) }
   pauseAll() { for (let m of this.folders.keys()) this.paused.add(m) }
   resumeAll() { this.paused.clear() }
 
@@ -109,7 +109,7 @@ class SyncApp {
   _schedule(src, rel, member) {
     let key = `${src}→${member}`
     if (this.pending.has(key)) return
-    let delay = this.minDelay + rand(this.maxDelay - this.minDelay)
+    let delay = MIN_DELAY + rand(MAX_DELAY - MIN_DELAY)
     this.pending.set(key, setTimeout(() => {
       this.pending.delete(key)
       if (this.paused.has(member)) {
@@ -135,16 +135,16 @@ class SyncApp {
     this.counts.deliveries++
 
     let stale = this.stale.get(src)
-    if (stale && Math.random() < this.conflicted) {
+    if (stale && Math.random() < CONFLICTED) {
       let ext = path.extname(dest)
       let copy = `${dest.slice(0, -ext.length)} (conflicted copy ${Date.now()})${ext}`
-      this.delivered.set(copy, true)
+      this.delivered.add(copy)
       fs.writeFileSync(copy, stale)
       this.counts.conflicted++
     }
 
-    this.delivered.set(dest, true)
-    if (Math.random() < this.chunked) {
+    this.delivered.add(dest)
+    if (Math.random() < CHUNKED) {
       this.counts.chunked++
       let fd = fs.openSync(dest, 'w')
       try {

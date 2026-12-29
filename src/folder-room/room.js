@@ -2,21 +2,15 @@
 
 const os = require('os')
 const path = require('path')
-const crypto = require('crypto')
 const timers = require('timers') // Node's: Chromium runs a hidden window's own as rarely as once a minute
-const { StoreAdapter, LEFT } = require('../store-adapter')
+const { StoreAdapter, LEFT, TITLE } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
-const { Signer, RoomKey, checkName } = require('./keys')
+const { Signer, RoomKey, checkName, hash16 } = require('./keys')
 const { kindOf, placeOf, nameOf } = require('./plan')
 
-const TITLE = 'http://purl.org/dc/elements/1.1/title'
-const SETTING = {
-  field: 'syncMetadata', tag: 'syncTags', list: 'syncLists', note: 'syncNotes',
-  selection: 'syncSelections', transcription: 'syncTranscriptions'
-}
-const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
+const SLICES = ['project', 'ontology', ...StoreAdapter.SHARED_SLICES]
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const LAST_WAIT = 10 * 1000 // ms: how long closing waits for a round that such a folder holds up
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
@@ -41,7 +35,6 @@ class FolderRoom {
     Object.assign(this, { options, logger, store })
     this.journal = options.journal || new Journal()
     this.adapter = new StoreAdapter(store, logger)
-    this.dataDir = options.dataDir || path.join(os.homedir(), '.troparcel')
     this.user = String(options.userId || os.userInfo().username).normalize('NFC').trim()
     this.state = 'idle'
     this.lastSync = null
@@ -51,7 +44,6 @@ class FolderRoom {
 
   get name() { return this.options.syncFolder || path.basename(this.options.syncDir || '') }
   get photos() { return this.sync && this.sync.photos }
-  get ready() { return this.state !== 'idle' }
 
   async start({ skipInitialSync = false } = {}) {
     let probe = this.adapter.probe()
@@ -317,13 +309,13 @@ class FolderRoom {
   }
 
   open(project) {
-    let { syncFolder, sharePhotos, syncDeletions, roomKey } = this.options
+    let { syncFolder, sharePhotos, syncDeletions, roomKey, dataDir } = this.options
     let dir = syncFolder ? findRoomFolder(syncFolder) : this.options.syncDir
     if (!dir) throw new Error(`There is no folder named “${syncFolder}” in a sync folder on this computer.`)
     checkName(this.user)
     // One person may share several projects in one room: a file for each.
     let me = `${this.user}~${String(project.id).slice(0, 8)}`
-    let place = crypto.createHash('sha256').update([dir, me, project.id].join('\n')).digest('hex').slice(0, 16)
+    let place = hash16([dir, me, project.id].join('\n'))
     if (this.sync) { // another project's, or an earlier opening of this one
       this.say(this.arrived.splice(0))
       this.sync.close()
@@ -336,22 +328,22 @@ class FolderRoom {
       hear: work => this.hear(work),
       dir,
       me,
-      signer: Signer.load(path.join(this.dataDir, 'keys'), me),
+      signer: Signer.load(path.join(dataDir, 'keys'), me),
       roomKey: roomKey ? new RoomKey(roomKey) : null,
-      stateFile: path.join(this.dataDir, 'rooms', `${place}.json`),
+      stateFile: path.join(dataDir, 'rooms', `${place}.json`),
       shares: key => this.shares(key),
       shareDeletions: syncDeletions,
-      copiesFile: path.join(this.dataDir, 'backups', `${path.basename(dir)}-${place}.jsonl`),
-      photosDir: sharePhotos ? path.join(this.dataDir, 'photos', path.basename(dir)) : null
+      copiesFile: path.join(dataDir, 'backups', `${path.basename(dir)}-${place}.jsonl`),
+      photosDir: sharePhotos ? path.join(dataDir, 'photos', path.basename(dir)) : null
     })
     this.seen = null
   }
 
+  /** Do the settings let this entry travel? */
   shares(key) {
     let kind = kindOf(key)
-    if (kind === 'item') return true
-    if (kind === 'field' && !placeOf(key).startsWith('i:') && !this.options.syncPhotoAdjustments) return false
-    return this.options[SETTING[kind]]
+    if (kind === 'list') return this.options.syncLists
+    return kind !== 'field' || placeOf(key).startsWith('i:') || this.options.syncPhotoAdjustments
   }
 
   /** Tell the setup page what arrived: "ben added 2 notes and changed a field". */
@@ -372,14 +364,14 @@ class FolderRoom {
         return `${verb} ${n === 1 ? (kind === 'item' ? 'an' : 'a') : n} ${kind}${n === 1 ? '' : 's'}`
       })
       let last = parts.pop()
-      this.journal.event(`${nameOf(by)} ${parts.length ? `${parts.join(', ')} and ` : ''}${last}`, { kind: 'received' })
+      this.journal.event(`${nameOf(by)} ${parts.length ? `${parts.join(', ')} and ` : ''}${last}`)
     }
   }
 
-  /** `identity` and `field` as dashboardStatus() gave them. */
-  async resolveConflict(identity, field, choice) {
+  /** `key` as dashboardStatus() gave it. */
+  async resolveConflict(key, choice) {
     let turn = this.queue.then(async () => {
-      let d = this.sync && this.sync.differences.find(d => d.key === `field ${identity} ${field}`)
+      let d = this.sync && this.sync.differences.find(d => d.key === key)
       if (!d) throw new Error('That is already settled.')
       this.seen = null // the choice is mine to publish, and “mine” changes nothing in Tropy: no round may be skipped before it is out
       await this.sync.settle(d, choice)
@@ -399,7 +391,7 @@ class FolderRoom {
     return this.sync.differences.map(({ key, mine, theirs, by }) => {
       let place = placeOf(key)
       return {
-        identity: place,
+        key,
         field: key.slice('field '.length + place.length + 1),
         title: this.titleOf(place),
         localValue: mine,
@@ -463,9 +455,7 @@ class FolderRoom {
       state: this.state,
       lastSync: this.lastSync,
       room: this.name,
-      address: this.sync ? this.sync.folder.dir : this.options.syncDir,
-      syncMode: this.options.syncMode,
-      localItems: this.sync && this.sync.local ? new Set(this.sync.local.items.values()).size : 0
+      syncMode: this.options.syncMode
     }
   }
 
@@ -474,15 +464,13 @@ class FolderRoom {
     let files = this.sync ? this.sync.folder.problems().map(text => ({ at: Date.now(), count: 1, text })) : []
     return {
       ...this.getStatus(),
-      user: this.user,
       members: open ? this.members() : [],
       recent: this.journal.recent(),
       problems: [...files, ...this.journal.problems()],
       conflicts: open ? this.conflicts() : [],
       unmatched: open ? this.unmatched() : { count: 0, examples: [] },
       regrouped: open ? this.regrouped() : { count: 0, examples: [] },
-      photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0,
-      projectRoom: !!this.options.sharePhotos
+      photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0
     }
   }
 }

@@ -6,6 +6,21 @@
   Troparcel read or wrote there. After 10 s it closes, and the next start shares
   the rest.
 
+## v7.1.1 (2026-12-29) — Regrouped twice in a row
+
+Members with 7.0.1, 7.1.0 and 7.1.1 can share one room.
+
+- Fixed: when you merged or split an item, and did so again before your file was
+  written, a tag you took off could come back for everyone, and a title could go to
+  the wrong part. 7.0.1 did this only while a large file waited for its turn.
+
+### Known limits
+
+- What 7.0.1 or 7.1.0 already put on the wrong part stays there.
+- A project put back from a backup, or without its record, that is regrouped during
+  its very first write can still end with a title Tropy shows instead of the group's.
+- The limits of 7.1.0 below stay.
+
 ## v7.1.0 (2026-12-29) — Work arrives sooner
 
 Members with 7.0.1 and 7.1.0 can share one room.
@@ -439,23 +454,3 @@ cannot read the new layout.
 - Photo checksum-based item matching.
 - Export/import hooks for manual sync.
 - Auto-sync with configurable debouncing.
-
----
-
-## Migration Guide
-
-### Upgrading from v4.x to v5.0
-
-1. **Stop all Tropy instances** with Troparcel enabled.
-2. **Stop the server** (`Ctrl+C`).
-3. **Delete the server's `data/` directory** (LevelDB CRDT state).
-4. **Delete vault files** at `~/.troparcel/vault/` on each machine.
-5. **Update the plugin** — replace `index.js` with the new build.
-6. **Restart the server** and all Tropy instances.
-7. On first sync, each instance will re-push its local annotations with the new v4 schema.
-
-Local Tropy project data is **never affected** by this process — only the shared CRDT state and sync metadata are cleared.
-
-### Upgrading from v3.x to v4.x
-
-Same process as above. The CRDT schema changed from Y.Array-based to Y.Map-based collections.

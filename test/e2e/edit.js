@@ -122,13 +122,12 @@ function join(parts, out) {
   let len = parts.map(p => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p]).toString()))
   let chain = ''
   let prev = '[0:v]'
-  let offset = 0
+  let offset = 0 // the joined stream's length so far, minus fades
   for (let i = 1; i < parts.length; i++) {
     offset += len[i - 1] - FADE
     let label = i === parts.length - 1 ? '[v]' : `[x${i}]`
     chain += `${prev}[${i}:v]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(3)}${label};`
     prev = label
-    offset = offset // running total of the joined stream's length minus fades
   }
   run([...inputs, '-filter_complex', chain.replace(/;$/, ''), '-map', '[v]', '-r', String(FPS),
     '-c:v', 'libx264', '-crf', '20', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out])

@@ -12,10 +12,8 @@ const path = require('path')
  * on another, so one invite works for the whole group.
  */
 
-const HOME = () => os.homedir()
-
 /** [label, path] for each sync root that exists on this computer. */
-function syncRoots(home = HOME()) {
+function syncRoots(home = os.homedir()) {
   let candidates = [
     ['Nextcloud', 'Nextcloud'], ['ownCloud', 'ownCloud'], ['Dropbox', 'Dropbox'],
     ['Google Drive', 'Google Drive'], ['Google Drive', 'GoogleDrive'], ['Google Drive', 'My Drive'],
@@ -29,12 +27,7 @@ function syncRoots(home = HOME()) {
       candidates.push([name.split('-')[0].replace(/([a-z])([A-Z])/g, '$1 $2'), path.join(cloud, name)])
     }
   } catch { /* not macOS */ }
-  let seen = new Set()
-  return candidates.filter(([, p]) => {
-    if (seen.has(p)) return false
-    seen.add(p)
-    try { return fs.statSync(p).isDirectory() } catch { return false }
-  })
+  return candidates.filter(([, p]) => isDir(p))
 }
 
 /** The folder `name` in a sync root (or one level down), or null. */

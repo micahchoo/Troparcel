@@ -7,6 +7,7 @@ const crypto = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const zlib = require('node:zlib')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
@@ -58,6 +59,29 @@ function group(t, version = '1.17') {
   return { dir, room, join, settle, warnings }
 }
 
+/** A node as Tropy's editor holds it: of its own class, with the children in a Fragment that is no array. */
+class LiveNode {
+  constructor(name, content, more) { Object.assign(this, { type: { name }, content: { content }, ...more }) }
+  toJSON() {
+    let { type, content, text, marks } = this
+    return { type: type.name, ...(text ? { text } : { content: content.content.map(n => n.toJSON()) }), ...(marks && { marks: marks.map(m => ({ type: m.type.name })) }) }
+  }
+}
+
+test('a note typed in Tropy’s editor is shared before the project is opened again', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let ben = await g.join('ben')
+  await ada.note('<p>Read</p>')
+  let text = 'Read the postmark'
+  let doc = new LiveNode('doc', [new LiveNode('paragraph', [new LiveNode('text', [], { text, marks: [{ type: { name: 'bold' } }] })])])
+  await ada.cmd('note.update', { id: ada.tropy.notes()[0].id, state: { doc }, text })
+  await g.settle(ada, ben)
+  assert.deepEqual(ben.notes(), ['Read the postmark— ada'])
+  assert.match(zlib.gunzipSync(fs.readFileSync(path.join(g.room, fs.readdirSync(g.room).find(f => f.startsWith('ada'))))).toString(), /<strong>Read the postmark<\/strong>/)
+  assert.deepEqual(g.warnings, [])
+})
+
 for (let version of ['1.17', '1.18']) {
   test(`${version}: the plugin runs a folder room, says what arrived, and settles a conflict from the page`, async t => {
     let g = group(t, version)
@@ -75,7 +99,7 @@ for (let version of ['1.17', '1.18']) {
     await g.settle(ada, ben)
     let [c] = ada.status().conflicts
     assert.deepEqual([c.title, c.localValue, c.remoteValue, c.remoteAuthor, c.field], ['ADA', 'ADA', 'BEN', 'ben', TITLE])
-    await ada.room.resolveConflict(c.identity, c.field, 'theirs')
+    await ada.room.resolveConflict(c.key, 'theirs')
     await g.settle(ada, ben)
     assert.equal(ada.tropy.state().metadata[1][TITLE].text, 'BEN')
     assert.deepEqual(ada.status().conflicts, [])

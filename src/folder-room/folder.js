@@ -238,7 +238,7 @@ class Folder {
     for (let [name, f] of this.best) {
       let seen = this.revs.get(name)
       if (seen && isLater(seen, f)) continue
-      this.revs.set(name, { rev: revOf(f), sig: f.sig })
+      this.revs.set(name, { rev: f.rev, sig: f.sig })
       files.push(f.data)
     }
     for (let [name, f] of there) {
@@ -354,7 +354,7 @@ class Folder {
     this.revs.set(this.me, { rev: data.rev, sig })
     save()
     let stamp = await this.put(bytes)
-    let file = { data, key: this.signer.key, sig }
+    let file = { data, rev: data.rev, key: this.signer.key, sig }
     this.seen = new Map(this.seen).set(this.own, stamp)
     this.parsed.set(this.own, { stamp, file })
     this.best.set(this.me, file)
@@ -396,10 +396,9 @@ class Folder {
 }
 
 const projectOf = member => member.slice(nameOf(member).length)
-const revOf = f => f.data ? f.data.rev : f.rev
 
 /** Of two versions with one number, everyone must choose the same. */
-const isLater = (a, b) => revOf(a) > revOf(b) || (revOf(a) === revOf(b) && a.sig > b.sig)
+const isLater = (a, b) => a.rev > b.rev || (a.rev === b.rev && a.sig > b.sig)
 
 const restOf = bytes => bytes / PACE > 2000 ? bytes / PACE : 0
 

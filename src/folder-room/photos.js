@@ -90,7 +90,7 @@ class Photos {
       let photos = all.filter(p => !described.has(photoName(p)))
       if (!photos.length) continue
       let key = `item ${photos.map(photoName).sort()[0]}`
-      let v = { photos: photos.map(p => ({ ...pickPhotoFields(p), title: this.adapter.getPhotoTitle(p.id) })) }
+      let v = { photos: photos.map(p => ({ ...pickPhotoFields(p), title: this.adapter.getTitle(p.id) })) }
       if (photos.length < all.length) {
         v.with = all.map(photoName).filter(name => described.has(name))
         known.set(key, { by: me, at: 1, v })
@@ -99,7 +99,7 @@ class Photos {
       v.template = template
       // The title Tropy made from a file name is no field anyone wrote, so
       // no field entry carries it. A title someone wrote has one.
-      let title = this.adapter.getPhotoTitle(id)
+      let title = this.adapter.getTitle(id)
       if (photos.some(p => p.filename && [p.filename, path.parse(p.filename).name].includes(title))) v.title = title
       if (!isShipped(template) && templates[template]) v.definition = templates[template]
       known.set(key, { by: me, at: 1, v })

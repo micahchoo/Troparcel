@@ -223,7 +223,7 @@ function isRegrouped(known, local, former) {
 
 /**
  * What is known, under the items as they are now. `former`: how my photos were
- * grouped in the file I wrote last.
+ * grouped when that was decided.
  * @returns { known, joined }  joined: the items whose photos were in several
  */
 function regroup({ me, known, local, former, canon }) {
@@ -297,7 +297,7 @@ function regroup({ me, known, local, former, canon }) {
  *                coming: the version that was being made here when we last wrote
  *                this down (arrived).
  * @param files   [{ name, entries: { key: { at, v } }, items: { rep: [checksum] } }]
- * @param former  the items of the file I wrote last, if this computer wrote it
+ * @param former  how my photos were grouped when `known` was decided: { rep: [checksum] }
  * @param restore my own file may hold work this computer has no record of: bring it back
  * @param old     this Tropy project is older than what the group knows (put back from
  *                a backup): where they differ, the group is right
