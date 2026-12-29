@@ -2,6 +2,7 @@
 
 const { plan, recognise, findSelections, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
+const { isDue } = require('./due')
 const { Record } = require('./record')
 const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
@@ -42,6 +43,9 @@ class Sync {
     this.failed = new Map() // what Tropy could not save or make: key → for a field, the digest already copied
     this.failures = 0 // rounds in a row
     this.tryAt = 0
+    this.missed = false // did anything else fail in this round?
+    this.misses = 0 // rounds in a row
+    this.missedAt = 0 // when to try again
   }
 
   /**
@@ -50,7 +54,7 @@ class Sync {
    * large the file. Returns what changed here: [{ do, key, by }].
    */
   async round({ send = true, receive = true, urgent = false } = {}) {
-    this.trouble = false // did something fail that the next round may do?
+    this.trouble = this.missed = false // did something fail that the next round may do?
     if (this.photos) this.photos.failing = false
     let { files, newer, hold } = this.folder.read({ joining: this.fresh })
     this.files = files
@@ -78,6 +82,10 @@ class Sync {
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
     if (making.length || old) this.save()
     let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
+    if (receive) {
+      this.misses = this.missed ? this.misses + 1 : 0
+      this.missedAt = this.now() + pauseAfter(this.misses)
+    }
     this.old = false
     // Photos last: a large one takes longer than everything above
     if (send && this.photos) await this.photos.copy({ urgent })
@@ -181,6 +189,7 @@ class Sync {
         }
       } catch (err) {
         if (op.do === 'create' || op.do === 'replace') failed.push([op.key, null])
+        else this.missed = true
         this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
       }
     }
@@ -189,7 +198,10 @@ class Sync {
       try {
         await this.tropy.assign(kind, v, ids)
         for (let op of ops) settled(op)
-      } catch (err) { this.warn(name, `${kind} “${v.name}”: ${err.message}`) }
+      } catch (err) {
+        this.missed = true
+        this.warn(name, `${kind} “${v.name}”: ${err.message}`)
+      }
     }
     return done
   }
@@ -245,7 +257,7 @@ class Sync {
           if (!f.copied) this.copy(f.op, local)
           return (f.copied = true)
         } catch (err) { this.warn(f.op.key, `set ${f.op.key}: ${err.message}`) }
-        f.uncopied = true // every round tries: that costs Tropy nothing
+        f.uncopied = this.missed = true // every round tries: that costs Tropy nothing
         return false
       })
       if (!fields.length) return []
@@ -281,7 +293,10 @@ class Sync {
         for (let f of left) this.warn(f.op.key, `set ${f.op.key}: ${f.error.message}`)
       }
       if (batched.size) await this.tropy.adapter.sortAgain(batched)
-    } catch (err) { this.warn('fields', `fields: ${err.message}`) }
+    } catch (err) {
+      this.missed = true
+      this.warn('fields', `fields: ${err.message}`)
+    }
 
     return fields.filter(f => !f.uncopied && isStill(f)).map(f => [f.op.key, f.copied ? digest('field', f.was) : null])
   }
@@ -296,7 +311,7 @@ class Sync {
     this.failed = new Map([...waiting, ...failed])
     if (early && this.failed.size) return
     this.failures = failed.length ? this.failures + 1 : 0
-    this.tryAt = this.failures < 2 ? 0 : this.now() + Math.min(1000 * 2 ** this.failures, LONGEST)
+    this.tryAt = this.now() + pauseAfter(this.failures)
   }
 
   /**
@@ -306,7 +321,10 @@ class Sync {
   get unfinished() { return this.old || [...this.known].some(([key, k]) => k.coming && !this.failed.has(key)) }
 
   /** What failed can be tried again, though nothing changed. */
-  get due() { return this.failed.size > 0 && this.now() >= this.tryAt }
+  get due() {
+    let now = this.now()
+    return (this.failed.size > 0 && now >= this.tryAt) || (this.misses > 0 && isDue(this.missedAt, now, LONGEST))
+  }
 
   /** Before `op` replaces or removes something here, copy what is here. */
   copy(op, local) {
@@ -326,7 +344,7 @@ class Sync {
     this.copies.keep({ by: nameOf(op.by), change: op.do, kind, item: title ? title.text : null, key: op.key, was })
   }
 
-  /** An entry that fails is tried every round; it is reported once. */
+  /** What fails is tried again; it is reported once. */
   warn(key, text) {
     this.trouble = true
     if (this.warned.has(key)) return
@@ -366,5 +384,8 @@ class Sync {
     })
   }
 }
+
+/** ms until the next try, after so many that failed. */
+const pauseAfter = failures => failures < 2 ? 0 : Math.min(1000 * 2 ** failures, LONGEST)
 
 module.exports = { Sync }

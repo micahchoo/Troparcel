@@ -140,6 +140,17 @@ test('a colleague’s version that did not go over what was typed meanwhile cost
   assert.deepEqual([ada.notes(), ben.notes()], [['Typed meanwhile'], ['Two']])
 })
 
+test('what someone types after a round has read Tropy, and before it ends, is shared by the next one', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let { folder } = ada.room.sync, { write } = folder
+  folder.write = async (...args) => { folder.write = write; await ada.note('<p>Late</p>'); return write.apply(folder, args) }
+  await ada.note('<p>Early</p>'); await ada.sync()
+  await ada.sync()
+  let ben = await g.join('ben')
+  assert.deepEqual(ben.notes(), ['Early— ada', 'Late— ada'])
+})
+
 test('a change that failed is tried once more though nothing changes, and not for ever', async t => {
   let g = group(t)
   let ada = await g.join('ada'), ben = await g.join('ben')
@@ -159,6 +170,72 @@ test('a change that failed is tried once more though nothing changes, and not fo
   fs.rmSync(backups)
   await ben.sync()
   assert.equal(ben.titled(), 'Telegram')
+})
+
+/** What can fail in ben's Tropy, how ada causes it, and whether it is done. */
+const REFUSALS = {
+  tag: { type: 'tag.create', cause: ada => ada.cmd('tag.create', { name: 'Evidence', items: [1] }), done: ({ items }) => items[1].tags.length === 1 },
+  list: {
+    type: 'list.create',
+    async cause(ada) {
+      await ada.cmd('list.create', { name: 'Letters', parent: 0 })
+      await ada.cmd('list.item.add', { id: Object.keys(ada.tropy.state().lists).map(Number).at(-1), items: [1] })
+    },
+    done: ({ items }) => items[1].lists.length === 1
+  },
+  removal: {
+    type: 'item.tag.delete',
+    first: ada => ada.cmd('tag.create', { name: 'Evidence', items: [1] }),
+    cause: ada => ada.cmd('item.tag.delete', { id: [1], tags: ada.tropy.state().items[1].tags }),
+    done: ({ items }) => items[1].tags.length === 0
+  },
+  copy: { cause: ada => ada.title('Postcard'), first: ada => ada.title('Letter'), done: ({ metadata }) => metadata[1][TITLE].text === 'Postcard' }
+}
+
+for (let [what, { type, first, cause, done }] of Object.entries(REFUSALS)) {
+  test(`a ${what} that fails is tried less and less often, and succeeds later though nobody edits anything`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    let g = group(t)
+    let ada = await g.join('ada', { syncLists: true }), ben = await g.join('ben', { syncLists: true })
+    if (first) await first(ada)
+    await g.settle(ada, ben)
+    let backups = path.join(g.dir, 'home-ben', 'backups')
+    let broken = true
+    if (!type) { fs.rmSync(backups, { recursive: true, force: true }); fs.writeFileSync(backups, 'a file where the folder for copies should be') }
+    ben.tropy.fails = a => broken && a.type === type ? 'SQLITE_BUSY' : null
+    await cause(ada); await ada.sync()
+    ben.rounds()
+    let look = async n => { for (let i = 0; i < n; i++) { t.mock.timers.tick(5000); await ben.sync() } }
+    await look(120) // 10 minutes
+    assert.equal(done(ben.tropy.state()), false)
+    assert.ok(ben.rounds() < 11)
+    broken = false
+    if (!type) fs.rmSync(backups)
+    await look(60)
+    assert.equal(done(ben.tropy.state()), true)
+    await look(1)
+    ben.rounds(); await look(60)
+    assert.equal(ben.rounds(), 0)
+  })
+}
+
+test('a file that a sync app fills without a new size or time is read a minute later, with no rounds in between', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  let file = ada.file(), whole = fs.readFileSync(file), time = new Date(2020, 1, 1)
+  let put = bytes => { fs.writeFileSync(file, bytes); fs.utimesSync(file, time, time) }
+  put(Buffer.alloc(whole.length))
+  await ben.sync()
+  ben.rounds()
+  let look = async n => { for (let i = 0; i < n; i++) { t.mock.timers.tick(5000); await ben.sync() } }
+  await look(24)
+  assert.equal(ben.rounds(), 0)
+  put(whole)
+  await look(12)
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
 })
 
 test('a field Tropy cannot save is tried less and less often, with no rounds in between', async t => {
@@ -285,6 +362,51 @@ test('a note that Tropy saves needs no round, but the time is written down', asy
   assert.deepEqual(again.notes(), ['Final'])
 })
 
+test('whatever a round reads in Tropy, a change of it gets a round', async t => {
+  let g = group(t)
+  let ada = await g.join('ada', { sharePhotos: true, syncPhotoAdjustments: true, syncLists: true })
+  await ada.note('<p>Note</p>'); await ada.title('Letter')
+  await ada.cmd('tag.create', { name: 'Evidence', items: [1] })
+  await ada.cmd('list.create', { name: 'Letters', parent: 0 })
+  await ada.cmd('list.item.add', { id: Object.keys(ada.tropy.state().lists).map(Number).at(-1), items: [1] })
+  await ada.cmd('selection.create', { photo: 101, x: 1, y: 2, width: 3, height: 4, angle: 0 })
+  await ada.cmd('transcriptions/create', { photo: 101, text: 'Dear Sir' })
+  // Write down what rounds read: parts of the state, and fields of a note
+  let reading = false, parts = new Set(), fields = new Set()
+  let watched = (o, seen, wrap = v => v) => new Proxy(o, { get: (o, k) => { if (reading && typeof k === 'string') seen.add(k); return wrap(o[k], k) } })
+  let { getState } = ada.tropy.store, last, shown
+  let notes = new Map()
+  let noteOf = n => { if (!notes.has(n)) notes.set(n, watched(n, fields)); return notes.get(n) }
+  ada.tropy.store.getState = () => {
+    let s = getState()
+    if (s === last) return shown
+    let list = last && last.notes === s.notes ? shown.notes : Object.fromEntries(Object.entries(s.notes).map(([id, n]) => [id, noteOf(n)]))
+    last = s
+    return (shown = watched({ ...s, notes: list }, parts))
+  }
+  let { sync } = ada.room, { round } = sync
+  sync.round = async (...args) => { reading = true; try { return await round.apply(sync, args) } finally { reading = false } }
+  let ran = async change => {
+    await ada.sync(); await ada.sync(); ada.rounds()
+    ada.tropy.replace(change(getState()))
+    await ada.sync()
+    return ada.rounds()
+  }
+  await ran(s => ({ ...s, metadata: { ...s.metadata } }))
+  for (let known of ['items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']) assert.ok(parts.has(known), known)
+  // What only shows a person something, or which commands run
+  let shows = ['nav', 'qr', 'activities']
+  for (let part of [...parts].filter(p => p !== 'notes' && !shows.includes(p))) assert.equal(await ran(s => ({ ...s, [part]: { ...s[part] } })), 1, part)
+  assert.ok(fields.has('state') && fields.has('modified'))
+  let [id] = Object.keys(getState().notes)
+  for (let field of [...fields]) {
+    if (['modified', 'changed', 'toJSON'].includes(field)) continue // Tropy saved it: the time is written down without a round
+    let { [field]: was } = getState().notes[id]
+    assert.equal(await ran(s => ({ ...s, notes: { ...s.notes, [id]: { ...s.notes[id], [field]: 'other' } } })), 1, `a note’s ${field}`)
+    ada.tropy.replace({ ...getState(), notes: { ...getState().notes, [id]: { ...getState().notes[id], [field]: was } } })
+  }
+})
+
 test('looking at another list, or searching, needs no round', async t => {
   let g = group(t)
   let ada = await g.join('ada')
@@ -389,6 +511,110 @@ function stuck(t, folder) {
   })
   return { answer, reached, asked: () => asked }
 }
+
+test('random groups that look every 5 s, and skip what they can, end in step, whatever people edit', async t => {
+  // SEEDS=300 FROM=301 runs seeds 301 to 600
+  let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 25
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let skipped = 0
+  for (let seed = from; seed < from + seeds; seed++) {
+    let x = seed * 2654435761 >>> 0
+    let rand = n => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+    let g = group(t)
+    let busy = true, n = 0
+    let people = []
+    for (let name of ['ada', 'ben', 'cyn']) {
+      let m = await g.join(name, { photos: ['c1', 'c2'], syncPhotoAdjustments: true, syncLists: true })
+      m.name = name
+      m.tropy.fails = () => busy && rand(8) === 0 ? 'SQLITE_BUSY' : null
+      people.push(m)
+    }
+    let edit = async (m, what) => {
+      let s = m.tropy.state(), i = 1 + rand(2), photo = i * 100 + 1
+      let made = m.made = m.made || { notes: new Set(), selections: new Set(), transcriptions: new Set() }
+      let mine = (kind, ids) => ids.filter(id => made[kind].has(id))
+      let notes = mine('notes', m.tropy.notes().map(q => q.id)), note = notes[rand(notes.length || 1)]
+      let selections = mine('selections', s.photos[photo].selections), selection = selections[rand(selections.length || 1)]
+      let transcriptions = mine('transcriptions', s.photos[photo].transcriptions), transcription = transcriptions[rand(transcriptions.length || 1)]
+      let create = async (kind, type, payload) => {
+        let before = new Set(Object.keys(s[kind]))
+        await m.cmd(type, payload)
+        for (let id of Object.keys(m.tropy.state()[kind])) if (!before.has(id)) made[kind].add(Number(id))
+      }
+      let lists = Object.values(s.lists).filter(l => l.name), list = lists[rand(lists.length || 1)]
+      let tags = Object.values(s.tags), tag = tags[rand(tags.length || 1)]
+      let field = id => m.cmd('metadata.save', { ids: [id], data: { [TITLE]: { text: `t${++n} by ${m.name}`, type } } })
+      let edits = {
+        async note() { await create('notes', 'note.create', { text: `<p>n${++n}</p>`, photo, ...(selection && rand(2) ? { selection } : {}) }) },
+        async type() { if (note) await m.type(`n${++n}`, note) },
+        async saveNote() { if (note) await m.cmd('note.save', { id: note }) },
+        async deleteNote() { if (note) await m.cmd('note.delete', [note]) },
+        async title() { await field(i) },
+        async photoTitle() { await field(photo) },
+        async selectionTitle() { if (selection) await field(selection) },
+        async select() { await create('selections', 'selection.create', { photo, x: ++n, y: 1, width: 2, height: 3, angle: 0 }) },
+        async move() { if (selection) await m.cmd('selection.save', { id: selection, data: { x: ++n } }) },
+        async deselect() { if (selection) await m.cmd('selection.delete', { photo, selections: [selection] }) },
+        async transcribe() { await create('transcriptions', 'transcriptions/create', { photo, text: `x${++n}` }) },
+        async untranscribe() { if (transcription) await m.cmd('transcriptions/remove', [transcription]) },
+        async newTag() { await m.cmd('tag.create', { name: `g${++n}`, items: [i] }) },
+        async tag() { if (tag) await m.cmd('item.tag.create', { id: [i], tags: [tag.id] }) },
+        async untag() { if (tag) await m.cmd('item.tag.delete', { id: [i], tags: [tag.id] }) },
+        async renameTag() { if (tag) m.tropy.replace({ ...s, tags: { ...s.tags, [tag.id]: { ...tag, name: `g${++n}` } } }) },
+        async newList() { await m.cmd('list.create', { name: `l${++n}`, parent: 0 }) },
+        async list() { if (list) await m.cmd('list.item.add', { id: list.id, items: [i] }) },
+        async unlist() { if (list) await m.cmd('list.item.remove', { id: list.id, items: [i] }) },
+        async renameList() { if (list) m.tropy.replace({ ...s, lists: { ...s.lists, [list.id]: { ...list, name: `l${++n}` } } }) },
+        async look() { m.tropy.replace({ ...s, nav: { ...s.nav, items: [i] }, qr: { items: Object.freeze([i]) } }) }
+      }
+      let names = Object.keys(edits)
+      let name = what || names[rand(names.length)]
+      await edits[name]()
+      return name
+    }
+    let last = ''
+    let look = async m => {
+      t.mock.timers.tick(5000)
+      await m.room.background({ polled: true })
+      if (!m.rounds()) skipped++
+    }
+    for (let step = 0; step < 60; step++) {
+      let m = people[rand(3)]
+      if (rand(2)) await look(m)
+      else last = await edit(m)
+    }
+    busy = false
+    let quiet = async (times = 6) => { for (let k = 0; k < times; k++) for (let m of people) { t.mock.timers.tick(5 * 60 * 1000); await look(m) } }
+    await quiet()
+    for (let tries = 0; tries < 20; tries++) {
+      let m = people.find(m => m.room.conflicts().length)
+      if (!m) break
+      let [c] = m.room.conflicts()
+      await m.room.resolveConflict(c.identity, c.field, rand(2) ? 'mine' : 'theirs')
+      await quiet()
+    }
+    let view = ({ tropy }) => {
+      let s = tropy.state()
+      let titleOf = id => (s.metadata[id] || {})[TITLE]?.text || ''
+      let texts = ids => ids.map(id => s.notes[id].text.replace(/— \w+$/, '')).sort()
+      let said = p => ({ title: titleOf(p.id), notes: texts(p.notes), transcriptions: p.transcriptions.map(id => s.transcriptions[id].text).sort() })
+      return Object.values(s.items).map(i => ({
+        title: titleOf(i.id),
+        tags: i.tags.map(id => s.tags[id].name).sort(),
+        lists: i.lists.map(id => s.lists[id].name).sort(),
+        ...said(s.photos[i.photos[0]]),
+        selections: s.photos[i.photos[0]].selections.map(id => ({ x: s.selections[id].x, ...said(s.selections[id]) })).sort((a, b) => a.x - b.x)
+      }))
+    }
+    let inStep = () => { for (let m of people) assert.deepEqual(view(m), view(people[0]), `seed ${seed}: ${m.name} differs from ada, last edit ${last}`) }
+    inStep()
+    // Now every look is skipped. One edit alone must reach the others
+    for (let m of [...people, ...people]) { last = `${await edit(m)} by ${m.name}`; await quiet(2); inStep() }
+    for (let m of people) await m.room.stop()
+    fs.rmSync(g.dir, { recursive: true })
+  }
+  assert.ok(skipped > seeds * 10, `${skipped} looks skipped`)
+})
 
 test('looking at the folder never stops Tropy', async t => {
   let g = group(t)

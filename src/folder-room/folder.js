@@ -3,12 +3,14 @@
 const fs = require('fs')
 const path = require('path')
 const { nameOf } = require('./plan')
-const { personOf, safeName } = require('./keys')
+const { personOf, safeName, hash16 } = require('./keys')
 const { pack, unpack, entryCheck, tagOf, Refused } = require('./member-file')
+const { isDue } = require('./due')
 
 const OPEN = '.troparcel'
 const SEALED = '.sealed'
 const PATIENCE = 10 * 60 * 1000 // a sync app may leave a file cut, or old, for a while
+const RECHECK = 60 * 1000 // ms: a sync app may fill a file without a new size or time
 const PACE = 25 // bytes per ms: how fast a member may fill the sync app's queue
 
 /**
@@ -36,6 +38,8 @@ class Folder {
     this.parsed = new Map() // file name → { stamp, file }
     this.best = new Map() // member → their newest file
     this.broken = new Map() // file name → since when it cannot be read
+    this.unread = new Map() // file name → what was in it, when read() could not take it
+    this.recheckAt = 0
     this.old = new Map() // member → since when only an older file is there
     this.refused = [] // what the page says about files that will not do
     this.last = null // the content of my file, if it is in the folder as I wrote it
@@ -68,6 +72,20 @@ class Folder {
     for (let n of names) {
       let stamp = await fs.promises.stat(path.join(this.dir, n)).then(stampFrom, () => '')
       if (stamp !== seen.get(n)) return true
+    }
+    return this.completed()
+  }
+
+  /** Does a file that could not be taken hold something else by now, though its stamp is the same? */
+  async completed() {
+    let now = this.now()
+    if (!this.unread.size || !isDue(this.recheckAt, now, RECHECK)) return false
+    this.recheckAt = now + RECHECK
+    for (let [name, was] of this.unread) {
+      let bytes = await fs.promises.readFile(path.join(this.dir, name)).catch(() => null)
+      if (!bytes || hash16(bytes) === was) continue
+      this.parsed.delete(name)
+      return true
     }
     return false
   }
@@ -120,7 +138,7 @@ class Folder {
         } else if (!this.broken.has(name)) this.broken.set(name, this.now())
       }
     }
-    for (let name of this.broken.keys()) if (!names.includes(name)) this.broken.delete(name)
+    for (let map of [this.broken, this.unread]) for (let name of map.keys()) if (!names.includes(name)) map.delete(name)
     if (joining && foreign && foreign === sealed.length) throw new Error('Your invite has a different key from this room. Ask for the invite again. Nothing was shared.')
     if (joining && [...this.broken.values()].some(since => this.now() - since < PATIENCE)) return { files: [], newer: false, hold: true }
 
@@ -158,7 +176,11 @@ class Folder {
     let hit = this.parsed.get(name)
     if (!hit || !stamp || hit.stamp !== stamp) {
       hit = { stamp }
-      try { hit.file = unpack(fs.readFileSync(path.join(this.dir, name)), this.roomKey) } catch (err) {
+      let bytes = fs.readFileSync(path.join(this.dir, name))
+      this.unread.delete(name)
+      try { hit.file = unpack(bytes, this.roomKey) } catch (err) {
+        if (!this.unread.size) this.recheckAt = this.now() + RECHECK
+        this.unread.set(name, hash16(bytes))
         if (!(err instanceof Refused)) throw err
         hit.refused = err
       }
