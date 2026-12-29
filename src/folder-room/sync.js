@@ -32,7 +32,7 @@ class Sync {
     let saved = this.record.load()
     this.fresh = !saved
     // This Tropy project was put back from a backup. Asked before anyone edits it.
-    this.old = this.restored = !!saved && saved.latest > adapter.latestChange() + SLACK
+    this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange() + SLACK)
     this.known = saved ? saved.known : new Map()
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had })
@@ -63,7 +63,6 @@ class Sync {
     await this.tropy.adapter.whenSaved()
     let { old } = this
     if (old) this.forget()
-    this.old = false
     let { ops, differences, waiting } = this.plan(files, this.fresh || old, old)
     let { known, local } = this
     this.differences = differences
@@ -73,7 +72,11 @@ class Sync {
       this.fresh = false
       await this.folder.write({ entries: fileOf(this.me, known), items: local.groups }, { urgent, save: () => this.save() })
     }
+    let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
+    for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
+    if (making.length || old) this.save()
     let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
+    this.old = false
     if (receive && this.photos) done.push(...await this.photos.importMissing(files))
     this.save()
     return done
@@ -307,7 +310,7 @@ class Sync {
 
   save(state) {
     this.record.save(this.known, {
-      ...this.folder.state(), latest: this.tropy.adapter.latestChange(state), ...(this.photos ? { had: [...this.photos.had] } : {})
+      ...this.folder.state(), latest: this.tropy.adapter.latestChange(state), old: this.old, ...(this.photos ? { had: [...this.photos.had] } : {})
     })
   }
 }

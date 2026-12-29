@@ -20,6 +20,10 @@
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - Fixed: when one of you added a tag while two others removed it, you could keep
   different tags for ever. The tag stays, for everyone.
+- Fixed: when Tropy was killed while a colleague's note arrived, you could keep
+  that version for ever: later edits did not come, and a deleted note stayed. In
+  a project just put back from a backup, a note of yours could be deleted for
+  everyone.
 - Fixed: in Tropy 1.17, a colleague's note on a region was put on whatever photo
   you were looking at, or nowhere.
 - A Tropy project put back from a backup takes the group's newer work, instead of
