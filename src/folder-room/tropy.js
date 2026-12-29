@@ -8,6 +8,7 @@ const photoName = require('../photo-name')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const STRING = 'http://www.w3.org/2001/XMLSchema#string'
+const TAGGED = 50 // items; Tropy stops for some tens of ms in a project of 10,000
 const EMPTY = { text: '', type: STRING }
 const stem = name => String(name || '').replace(/\.[^.]*$/, '')
 
@@ -80,6 +81,13 @@ class Tropy {
 
   /** These ids now name something new, which needs a name of its own. */
   rename(things) { for (let at of things) this.uuids.delete(at) }
+
+  /**
+   * How many items assign() should take. Tropy shows a tag it already has on one
+   * item after another, and does nothing else until all have it: 10,000 items
+   * stopped it for 6 s. A new tag, or a list, it shows on all of them at once.
+   */
+  mostAtOnce(kind, name) { return kind === 'tag' && this.adapter.findTag(name) ? TAGGED : Infinity }
 
   /** Give many items one tag, or put them in one list, with one command. */
   async assign(kind, v, itemIds) {

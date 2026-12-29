@@ -143,7 +143,7 @@ class Sync {
 
   async apply(ops, local) {
     let done = []
-    let assign = new Map() // one command per tag or list, however many items
+    let assign = new Map() // few commands per tag or list, however many items
     let settled = (op, more) => {
       let mine = op.by === this.me ? { v: op.v } : {}
       let src = digest(kindOf(op.key), op.v)
@@ -198,8 +198,11 @@ class Sync {
     this.retryLater(failed, early)
     for (let [name, { kind, v, ids, ops }] of assign) {
       try {
-        await this.tropy.assign(kind, v, ids)
-        for (let op of ops) settled(op)
+        let most = this.tropy.mostAtOnce(kind, v.name)
+        for (let i = 0; i < ids.length; i += most) {
+          await this.tropy.assign(kind, v, ids.slice(i, i + most))
+          for (let op of ops.slice(i, i + most)) settled(op) // these are saved, whatever comes of the rest
+        }
       } catch (err) {
         this.missed = true
         this.warn(name, `${kind} “${v.name}”: ${err.message}`)

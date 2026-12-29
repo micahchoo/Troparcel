@@ -17,6 +17,8 @@
   Your old values then went out as your own edits and replaced your colleagues'
   newer ones, for everyone. A field now counts as received only once it is
   saved, and one that could not be saved is tried again.
+- Fixed: Tropy stopped for seconds when a colleague put a tag you already have on
+  thousands of items.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
