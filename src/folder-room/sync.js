@@ -182,7 +182,7 @@ class Sync {
         let k = this.known.get(op.key)
         if (!k || k.seen !== null) continue
         let e = stored.get(`${kindOf(op.key)} ${k.id}`)
-        k.seen = e ? digest(e.kind, e.v) : ''
+        this.known.set(op.key, { ...k, seen: e ? digest(e.kind, e.v) : '' })
       }
     }
     return done

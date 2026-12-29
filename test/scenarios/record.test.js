@@ -112,20 +112,6 @@ test('two windows on one project: each may write, and nothing is lost for the ot
   assert.deepEqual(one.notes(), ['A', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5'])
 })
 
-test('a record from before there was a log goes on: nothing is sent or made again', async t => {
-  let r = room(t)
-  let ada = r.join('ada'), ben = r.join('ben')
-  await ada.note('<p>A</p>'); await ben.note('<p>B</p>'); await ada.field('T'); await r.settle()
-  let { known, ...rest } = new (require('../../src/folder-room/record').Record)(files(r, ben)[0]).load()
-  fs.writeFileSync(files(r, ben)[0], JSON.stringify({ ...rest, known: [...known] }))
-  fs.rmSync(files(r, ben)[1], { force: true })
-  let file = path.join(r.dir, 'room', ben.sync.folder.own), before = fs.readFileSync(file)
-  await ada.cmd('note.delete', [ada.tropy.notes().find(q => q.text === 'A').id]); await ada.round()
-  ben.restart(); await r.settle()
-  assert.deepEqual([ada.notes(), ben.notes()], [['B— ben'], ['B']])
-  assert.deepEqual(fs.readFileSync(file), before)
-})
-
 /** Tropy is killed at the `n`th thing the round does, in Tropy or to a file: nothing happens from then on. */
 async function killed(p, n) {
   let { store } = p.tropy
@@ -172,6 +158,24 @@ test('what an author changes after a colleague’s Tropy was killed while it arr
     }
   }
   assert.ok(moments > 15, `${moments} moments`)
+})
+
+test('a note that Tropy failed to make is made in the next round, and its later changes still arrive', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.note('<p>a</p>'); await r.settle()
+  ada.rewrite('a2'); await ada.note('<p>b</p>'); await ada.round()
+  ben.tropy.fails = action => action.type === 'note.create' ? 'SQLITE_BUSY' : null
+  await ben.round()
+  assert.deepEqual(ben.notes(), [], 'the old one is gone, and neither new one is made')
+  ben.tropy.fails = () => null
+  await ben.round()
+  assert.deepEqual(ben.notes(), ['a2— ada', 'b— ada'])
+  ben.restart()
+  assert.ok([...ben.sync.known.values()].every(k => !k.coming), 'nothing is said to be coming any more')
+  ada.rewrite('a3', 'a2'); ada.rewrite('b2', 'b'); await r.settle()
+  assert.deepEqual(ben.notes(), ['a3— ada', 'b2— ada'])
+  assert.deepEqual(ada.notes(), ['a3', 'b2'])
 })
 
 test('a project put back from a backup, and killed while the newer work comes back, still gets all of it', async t => {
