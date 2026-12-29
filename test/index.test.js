@@ -1987,20 +1987,20 @@ describe('push (unit tests via helpers)', () => {
 
 describe('apply (unit tests via helpers)', () => {
   const { buildTemplate, buildCRDTDoc, mockStore, mockState, mockSyncContext } = require('./helpers')
+  const { fakeTropy } = require('./harness/fake-tropy')
 
   it('applyTemplates dispatches template creation', async () => {
     let tmpl = buildTemplate({ name: 'Remote Template', uri: 'https://example.org/tmpl/remote' })
     let doc = buildCRDTDoc({
       templates: { [tmpl.uri]: tmpl }
     })
-    let state = mockState({ ontology: { template: { 'https://tropy.org/v1/templates/generic': { id: 'https://tropy.org/v1/templates/generic', name: 'Tropy Generic' } } } })
-    let store = mockStore(state)
-    let ctx = mockSyncContext({ doc, state, store, userId: 'local-user' })
+    let tropy = fakeTropy()
+    let ctx = mockSyncContext({ doc, store: tropy.store, userId: 'local-user' })
     await ctx.applyTemplates()
-    let dispatched = store._dispatched
-    let tmplDispatch = dispatched.find(a => a.type === 'ontology.template.create')
+    let tmplDispatch = tropy.commands.find(a => a.type === 'ontology.template.create')
     assert.ok(tmplDispatch, 'should dispatch ontology.template.create')
     assert.ok(tmplDispatch.payload[tmpl.uri])
+    assert.equal(tropy.state().ontology.template[tmpl.uri].name, 'Remote Template')
   })
 
   it('applyTemplates skips own templates', async () => {
@@ -2020,14 +2020,13 @@ describe('apply (unit tests via helpers)', () => {
     let doc = buildCRDTDoc({
       lists: { 'l_uuid-1': { name: 'Archive', parent: null, children: [] } }
     })
-    let state = mockState({ lists: {} })
-    let store = mockStore(state)
-    let ctx = mockSyncContext({ doc, state, store, userId: 'local-user' })
+    let tropy = fakeTropy()
+    let ctx = mockSyncContext({ doc, store: tropy.store, userId: 'local-user' })
     await ctx.applyListHierarchy()
-    let dispatched = store._dispatched
-    let listDispatch = dispatched.find(a => a.type === 'list.create')
+    let listDispatch = tropy.commands.find(a => a.type === 'list.create')
     assert.ok(listDispatch, 'should dispatch list.create')
     assert.equal(listDispatch.payload.name, 'Archive')
+    assert.ok(Object.values(tropy.state().lists).some(l => l.name === 'Archive'), 'Tropy has the list')
   })
 
   it('applyListHierarchy skips own lists', async () => {
@@ -2049,7 +2048,8 @@ describe('apply (unit tests via helpers)', () => {
 // ============================================================
 
 describe('roundtrip (push -> CRDT -> apply)', () => {
-  const { buildItem, buildTemplate, mockStore, mockState, mockSyncContext } = require('./helpers')
+  const { buildItem, buildTemplate, mockState, mockSyncContext } = require('./helpers')
+  const { fakeTropy } = require('./harness/fake-tropy')
   const schema = require('../src/crdt-schema')
 
   it('metadata roundtrip (push -> CRDT -> verify)', () => {
@@ -2098,13 +2098,12 @@ describe('roundtrip (push -> CRDT -> apply)', () => {
     ctxA.pushTemplates(1)
     ctxA.pushListHierarchy(1)
 
-    let stateB = mockState({ ontology: { template: { 'https://tropy.org/v1/templates/generic': { id: 'https://tropy.org/v1/templates/generic', name: 'Tropy Generic' } } }, lists: {} })
-    let storeB = mockStore(stateB)
-    let ctxB = mockSyncContext({ doc: ctxA.doc, state: stateB, store: storeB, userId: 'user-b' })
+    let tropyB = fakeTropy()
+    let ctxB = mockSyncContext({ doc: ctxA.doc, store: tropyB.store, userId: 'user-b' })
     await ctxB.applyTemplates()
     await ctxB.applyListHierarchy()
 
-    let dispatched = storeB._dispatched
+    let dispatched = tropyB.commands
     assert.ok(dispatched.find(a => a.type === 'ontology.template.create'), 'should create template')
     assert.ok(dispatched.find(a => a.type === 'list.create'), 'should create list')
   })
@@ -3160,19 +3159,23 @@ describe('vault: what survives a restart', () => {
 describe('store-adapter: whenLoaded', () => {
   const { StoreAdapter } = require('../src/store-adapter')
   const { fakeTropy } = require('./harness/fake-tropy')
+  // whenLoaded reacts inside the store's own dispatch; one turn lets its promise run.
+  const settled = () => new Promise(setImmediate)
   const opening = tropy => tropy.replace({ ...tropy.state(), qr: { items: [] } })
   const searched = (tropy, ids = []) => tropy.replace({ ...tropy.state(), qr: { items: Object.freeze(ids) } })
 
-  it('waits through the pause before Tropy starts loading (seen in real Tropy: about 2 s)', async () => {
+  it('waits through the pause before Tropy starts loading (seen in real Tropy: about 2 s)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
     let tropy = fakeTropy()
     opening(tropy)
     let adapter = new StoreAdapter(tropy.store, { warn() {}, debug() {} })
     let done = false
     let wait = adapter.whenLoaded().then(() => { done = true })
-    await new Promise(r => setTimeout(r, 3500))
+    t.mock.timers.tick(3500)
+    await settled()
     assert.equal(done, false, 'an open project with nothing loaded yet is not loaded')
     tropy.replace({ ...tropy.state(), activities: { 2: { id: 2, type: 'note.load' } }, items: { 1: { id: 1, photos: [] } } })
-    await new Promise(r => setTimeout(r, 20))
+    await settled()
     assert.equal(done, false, 'items are in, notes are not')
     tropy.replace({ ...tropy.state(), activities: {} })
     searched(tropy, [1])
@@ -3195,7 +3198,7 @@ describe('store-adapter: whenLoaded', () => {
     let adapter = new StoreAdapter(tropy.store, { warn() {}, debug() {} })
     let done = false
     let wait = adapter.whenLoaded().then(() => { done = true })
-    await new Promise(r => setTimeout(r, 20))
+    await settled()
     assert.equal(done, false)
     tropy.replace({ ...tropy.state(), activities: {} })
     await wait

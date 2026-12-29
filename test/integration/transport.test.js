@@ -34,6 +34,7 @@ const Y = require('yjs')
 const WS = require('ws')
 const { WebsocketProvider } = require('y-websocket')
 const schema = require('../../src/crdt-schema')
+const { roomClosed } = require('../harness/server')
 
 // Cleanly stop a spawned server and wait for the OS process to actually exit.
 // Without awaiting exit, child stdio handles can keep the test process's
@@ -201,15 +202,11 @@ test('transport: late joiner gets historical state via server persistence', asyn
   schema.setTemplateSchema(alice.doc, 'https://example.com/template#one', {
     name: 'First', type: 'https://tropy.org/v1/tropy#Item', fields: []
   }, 'alice', 1)
-  // y-leveldb persistence is debounced; give the server time to flush AND to
-  // observe the in-memory Y.Doc update before Alice disconnects.
-  await sleep(1500)
-
   await destroyPeer(alice)
-  await sleep(500)  // let server settle on last-peer-disconnect
+  await roomClosed(port, room)
 
-  // Now Charlie joins for the first time. Server should serve from in-memory
-  // (room still alive) or LevelDB (room evicted).
+  // Now Charlie joins for the first time. The room is out of the server's
+  // memory, so it can come only from LevelDB.
   const charlie = makePeer(port, room)
   t.after(() => destroyPeer(charlie))
   await waitConnected(charlie.provider)

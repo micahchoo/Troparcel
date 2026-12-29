@@ -16,7 +16,7 @@ const { WebsocketProvider } = require('y-websocket')
 const schema = require('../../src/crdt-schema')
 const { RoomKey } = require('../../src/room-key')
 const { WebSocketAdapter } = require('../../src/adapters/websocket')
-const { startServer, until, sleep } = require('../harness/server')
+const { startServer, until } = require('../harness/server')
 
 function filesUnder(dir) {
   let out = []
@@ -28,7 +28,7 @@ function filesUnder(dir) {
 }
 
 test('the server stores no plaintext of an encrypted room', async (t) => {
-  let { port, dataDir } = await startServer(t)
+  let { port, dataDir, stop, start } = await startServer(t)
   let rk = new RoomKey(RoomKey.generate())
   let doc = new Y.Doc()
   schema.setRoomKey(doc, rk)
@@ -46,9 +46,8 @@ test('the server stores no plaintext of an encrypted room', async (t) => {
   let ws = new WebSocketAdapter(new Y.Doc(), { serverUrl: `ws://127.0.0.1:${port}`, room: 'private' }, {})
   await ws.putBlob(rk.blobName(checksum), rk.sealBlob(photo), { sealed: true })
 
-  await sleep(1500) // LevelDB writes the updates
   provider.destroy()
-  await sleep(1500)
+  await stop() // every update is now in the files
 
   let words = ['SECRET-NOTE-TEXT', 'SECRET-TAG-NAME', 'secret-tag-name', 'SECRET-TITLE', 'SECRET-FILE', 'SECRET-PHOTO-BYTES']
   let files = filesUnder(dataDir)
@@ -59,7 +58,19 @@ test('the server stores no plaintext of an encrypted room', async (t) => {
   }
   assert.ok(files.some(f => f.includes(`${path.sep}blobs${path.sep}`)), 'the photo was stored')
 
+  // Every entry is there, sealed: no plaintext was found because there is
+  // none, not because the server had yet to write it.
+  let stored = files.map(f => fs.readFileSync(f).toString('latin1')).join('\n')
+  let entries = {
+    note: [...doc.getMap('notes').values()][0],
+    tag: [...doc.getMap('tags').values()][0],
+    item: [...doc.getMap('items').values()][0],
+    title: doc.getArray('metadata').get(0).val
+  }
+  for (let [what, { enc }] of Object.entries(entries)) assert.ok(stored.includes(enc), `the sealed ${what} was stored`)
+
   // and a member with the key reads it all back from the server
+  await start()
   let reader = new Y.Doc()
   schema.setRoomKey(reader, rk)
   let p2 = new WebsocketProvider(`ws://127.0.0.1:${port}`, 'private', reader, { WebSocketPolyfill: WS })
@@ -70,14 +81,13 @@ test('the server stores no plaintext of an encrypted room', async (t) => {
 })
 
 test('a room written without encryption DOES leave plaintext (the test can see it)', async (t) => {
-  let { port, dataDir } = await startServer(t)
+  let { port, dataDir, stop } = await startServer(t)
   let doc = new Y.Doc()
   let provider = new WebsocketProvider(`ws://127.0.0.1:${port}`, 'open', doc, { WebSocketPolyfill: WS })
   t.after(() => provider.destroy())
   await until(() => provider.synced)
   schema.setNote(doc, 'item1', 'n_1', { text: 'PLAIN-NOTE-TEXT' }, 'alice', 1)
-  await sleep(1500)
   provider.destroy()
-  await sleep(1500)
+  await stop()
   assert.ok(filesUnder(dataDir).some(f => fs.readFileSync(f).toString('latin1').includes('PLAIN-NOTE-TEXT')))
 })
