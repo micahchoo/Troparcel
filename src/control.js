@@ -46,7 +46,7 @@ function status(plugin) {
     options: { connection: o.connectionGiven || '', userId: o.userId || '' },
     syncRoots: syncRoots(),
     invite: configured(o) ? invite(o) : null,
-    engine: plugin.engine && plugin.engine.ready ? plugin.engine.dashboardStatus() : null,
+    engine: plugin.engine && plugin.engine.dashboardStatus(),
     problems: plugin.journal.problems()
   }
 }

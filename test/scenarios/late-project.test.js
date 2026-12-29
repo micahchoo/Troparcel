@@ -29,7 +29,7 @@ function start(t, { hasStore = true } = {}) {
     /** The first round reads and writes real files, and those take their time. */
     async connected() {
       for (let end = performance.now() + 10000; performance.now() < end;) {
-        if ((plugin.getStatus().engine || {}).state === 'connected') return
+        if (plugin.engine?.state === 'connected') return
         await new Promise(r => setImmediate(r))
       }
       assert.fail('no round ran')
@@ -47,7 +47,7 @@ test('a project opened an hour after Tropy is synced, and nothing is asked of Tr
   assert.deepEqual([s.warnings, s.plugin.journal.problems()], [[], []])
   s.tropy.replace({ ...s.tropy.state(), project: { name: '', path: '/letters.tropy' } }) // it opens
   await s.pass(5)
-  assert.equal(s.plugin.getStatus().engine, null)
+  assert.equal(s.plugin.engine, null)
   s.openProject()
   await s.connected()
 })
@@ -67,5 +67,5 @@ test('settings saved while no project is open: the old plugin does not start whe
   await s.plugin.unload()
   s.openProject()
   await s.pass(5)
-  assert.equal(s.plugin.getStatus().engine, null)
+  assert.equal(s.plugin.engine, null)
 })

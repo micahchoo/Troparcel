@@ -121,20 +121,6 @@ class TroparcelPlugin {
     return false
   }
 
-  /**
-   * Record a sync event in Tropy's log.
-   *
-   * Never `context.dialog.notify`: it opens a MODAL message box and looks
-   * its text up under `dialog.notify.<key>` in Tropy's own strings, where
-   * no plugin key exists — so every call showed an empty modal. The
-   * setup page shows the owner what arrived.
-   */
-  notify(event, params) {
-    try {
-      this.context.logger.info({ event, ...(params || {}) }, `Troparcel: ${event}`)
-    } catch { /* ignore */ }
-  }
-
   _store() {
     try {
       return (this.context.window && this.context.window.store) || null
@@ -207,7 +193,7 @@ class TroparcelPlugin {
       this.engine = this._newEngine()
       await this.engine.start()
       if (this._unloading) return // Tropy closed during the first round
-      this.notify('sync.started', { room: this.engine.name, mode: this.options.syncMode })
+      this.context.logger.info(`Troparcel: room “${this.engine.name}”, mode ${this.options.syncMode}`)
     } catch (err) {
       if (this.engine) await this.engine.stop()
       this.engine = null
@@ -247,10 +233,9 @@ class TroparcelPlugin {
     }
     try {
       await this._withEngine(engine => engine.share())
-      this.notify('sync.complete', { op: 'export' })
+      this.context.logger.info('Troparcel Export: shared')
     } catch (err) {
       this.context.logger.error(`Troparcel Export: failed — ${err.message}`)
-      this.notify('sync.error', { op: 'export', message: err.message })
     }
   }
 
@@ -282,21 +267,9 @@ class TroparcelPlugin {
     }
     try {
       let arrived = await this._withEngine(engine => engine.receive())
-      this.notify('sync.complete', { op: 'import', count: arrived.length })
+      this.context.logger.info(`Troparcel Import: received ${arrived.length} change(s)`)
     } catch (err) {
       this.context.logger.error(`Troparcel Import: failed — ${err.message}`)
-      this.notify('sync.error', { op: 'import', message: err.message })
-    }
-  }
-
-  getStatus() {
-    let options = { ...this.options }
-    if (options.roomKey) options.roomKey = options.connectionGiven = '***'
-    delete options.journal
-    return {
-      version: require('../package.json').version,
-      options,
-      engine: this.engine ? this.engine.getStatus() : null
     }
   }
 

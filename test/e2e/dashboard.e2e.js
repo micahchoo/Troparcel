@@ -69,7 +69,6 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
     }, { timeout: 30000 })
     assert.equal(after.configured, true)
     assert.equal(after.engine.room, 'letters')
-    assert.equal(after.engine.user, 'dave')
     let config = JSON.parse(fs.readFileSync(path.join(dave.dataDir, 'plugins', 'config.json'), 'utf8'))
     assert.equal(config[0].options.connection, connection)
     await dave.stop()

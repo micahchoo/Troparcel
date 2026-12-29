@@ -43,7 +43,6 @@ class FolderRoom {
 
   get name() { return this.options.syncFolder || path.basename(this.options.syncDir || '') }
   get photos() { return this.sync && this.sync.photos }
-  get ready() { return this.state !== 'idle' }
 
   async start({ skipInitialSync = false } = {}) {
     let probe = this.adapter.probe()
@@ -352,7 +351,7 @@ class FolderRoom {
         return `${verb} ${n === 1 ? (kind === 'item' ? 'an' : 'a') : n} ${kind}${n === 1 ? '' : 's'}`
       })
       let last = parts.pop()
-      this.journal.event(`${nameOf(by)} ${parts.length ? `${parts.join(', ')} and ` : ''}${last}`, { kind: 'received' })
+      this.journal.event(`${nameOf(by)} ${parts.length ? `${parts.join(', ')} and ` : ''}${last}`)
     }
   }
 
@@ -443,9 +442,7 @@ class FolderRoom {
       state: this.state,
       lastSync: this.lastSync,
       room: this.name,
-      address: this.sync ? this.sync.folder.dir : this.options.syncDir,
-      syncMode: this.options.syncMode,
-      localItems: this.sync && this.sync.local ? new Set(this.sync.local.items.values()).size : 0
+      syncMode: this.options.syncMode
     }
   }
 
@@ -454,15 +451,13 @@ class FolderRoom {
     let files = this.sync ? this.sync.folder.problems().map(text => ({ at: Date.now(), count: 1, text })) : []
     return {
       ...this.getStatus(),
-      user: this.user,
       members: open ? this.members() : [],
       recent: this.journal.recent(),
       problems: [...files, ...this.journal.problems()],
       conflicts: open ? this.conflicts() : [],
       unmatched: open ? this.unmatched() : { count: 0, examples: [] },
       regrouped: open ? this.regrouped() : { count: 0, examples: [] },
-      photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0,
-      projectRoom: !!this.options.sharePhotos
+      photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0
     }
   }
 }
