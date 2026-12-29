@@ -109,6 +109,7 @@ class RoomKey {
 
   /** The same photo seals to the same bytes, so two members who share it make no conflicted copy. */
   sealPhoto(bytes) { return this.seal(this.keys.photo, crypto.createHmac('sha256', this.keys.photoIv).update(bytes).digest().subarray(0, 12), bytes) }
+  sealedSize(size) { return size + 40 } // head, iv and tag: see seal()
   openPhoto(sealed) { return this.open(this.keys.photo, sealed) }
 
   seal(key, iv, bytes) {

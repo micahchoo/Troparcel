@@ -36,7 +36,7 @@ function group(t, { roomKey = null } = {}) {
     items.forEach((photos, i) => {
       let { photos: ids } = seedItem(tropy, { id: i + 1, photos: photos.map(p => p.md5) })
       let s = tropy.state()
-      tropy.replace({ ...s, photos: { ...s.photos, ...Object.fromEntries(ids.map((id, j) => [id, { ...s.photos[id], path: photos[j].file, filename: `${photos[j].name}.jpg`, protocol: 'file', page: photos[j].page ?? s.photos[id].page }])) } })
+      tropy.replace({ ...s, photos: { ...s.photos, ...Object.fromEntries(ids.map((id, j) => [id, { ...s.photos[id], path: photos[j].file, filename: `${photos[j].name}.jpg`, protocol: 'file', size: photos[j].bytes.length, page: photos[j].page ?? s.photos[id].page }])) } })
     })
     let open = () => new FolderRoom({ syncDir: folder, roomKey, sharePhotos: true, userId, dataDir: path.join(dir, `home-${userId}`), syncMode: 'auto', autoSync: false, syncNotes: true, syncMetadata: true, ...options }, logger, tropy.store)
     let m = {
@@ -914,4 +914,74 @@ test('an added photo joins its item also when Tropy imports it late, and not whe
     let [m, n, o] = [a, b, c].map(p => p.md5.slice(0, 4))
     assert.deepEqual(itemsOf(ben), late ? [[m, `${n} on b— ada`]] : [[m], [`${n} on b— ada`, o]])
   }
+})
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let [harm, left] of [['cut short', 9], ['empty', 0]]) {
+  test(`${kind} room: a shared photo that is ${harm} is put right by its owner, and the item arrives`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    let g = group(t, { roomKey })
+    let [a, b] = ['a', 'b'].map(g.photo)
+    let ada = g.join('ada', [[a], [b]])
+    await ada.start(); await ada.sync()
+    let whole = fs.readFileSync(a.shared)
+    fs.writeFileSync(a.shared, whole.subarray(0, left))
+    await ada.restart()
+    let ben = g.join('ben')
+    await ben.start()
+    assert.deepEqual([ben.items(), ben.waiting()], [1, 1])
+    for (let s = 0; s < 1200; s += 5) { t.mock.timers.tick(5000); await ada.sync(); await ben.sync() }
+    assert.deepEqual(fs.readFileSync(a.shared), whole)
+    assert.deepEqual([ben.items(), ben.waiting()], [2, 0])
+    assert.deepEqual(g.warnings, [])
+  })
+}
+
+/** ada shared a photo, and starts again. How often is it written in the time that `each` is called every 5 seconds? */
+async function writes(t, { before = () => {}, each = () => {}, seconds = 3600 }) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t), a = g.photo('a'), ada = g.join('ada', [[a]]), n = 0
+  await ada.start(); await ada.sync()
+  before(a, ada)
+  g.beforeCopy((_, p) => { if (p === a.file) n++ })
+  await ada.restart()
+  for (let s = 0; s < seconds; s += 5) { t.mock.timers.tick(5000); each(a, s); await ada.sync() }
+  return { n, whole: a.bytes.equals(fs.readFileSync(a.shared)) }
+}
+
+test('a shared photo that a sync app is still writing is left alone', async t => {
+  let grow = (a, s) => { if (s % 300 === 0) fs.writeFileSync(a.shared, a.bytes.subarray(0, s / 300)) }
+  assert.deepEqual(await writes(t, { before: a => fs.writeFileSync(a.shared, ''), each: grow }), { n: 0, whole: false })
+})
+
+test('a shared photo that something cuts after each repair is written once for each start', async t => {
+  let cut = a => { if (fs.statSync(a.shared).size !== 4) fs.writeFileSync(a.shared, 'half') }
+  assert.deepEqual(await writes(t, { before: cut, each: cut }), { n: 1, whole: false })
+})
+
+test('a photo that its owner changed on disk since does not replace a shared one', async t => {
+  let before = a => { fs.writeFileSync(a.shared, 'half'); fs.writeFileSync(a.file, 'edited') }
+  assert.deepEqual(await writes(t, { before }), { n: 0, whole: false })
+})
+
+test('a project from before Tropy kept the size of a photo: whole photos are left alone, a damaged one is put right', async t => {
+  let old = (a, ada) => { let s = ada.tropy.state(); ada.tropy.replace({ ...s, photos: { ...s.photos, 101: { ...s.photos[101], size: 0 } } }) }
+  await t.test('whole', async t => assert.deepEqual(await writes(t, { before: old }), { n: 0, whole: true }))
+  await t.test('damaged', async t => assert.deepEqual(await writes(t, { before: (a, ada) => { old(a, ada); fs.writeFileSync(a.shared, 'half') } }), { n: 1, whole: true }))
+})
+
+test('whether shared photos are whole is asked once for each, a few in a look, and no photo is read', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t), photos = Array.from({ length: 40 }, (_, i) => g.photo(`p${i}`))
+  let ada = g.join('ada', photos.map(p => [p]))
+  await ada.start(); await rounds(ada)
+  let asked = [], inLook = 0, most = 0, read = 0, { stat } = fs.promises
+  g.beforeCopy(() => { read++ })
+  t.mock.method(fs.promises, 'stat', async (file, ...rest) => {
+    if (path.dirname(String(file)) === path.join(g.folder, 'photos')) { asked.push(file); inLook++; t.mock.timers.tick(50) }
+    return stat(file, ...rest)
+  })
+  await ada.restart()
+  for (let s = 0; s < 1800; s += 5) { t.mock.timers.tick(5000); most = Math.max(most, inLook); inLook = 0; await ada.sync() }
+  assert.deepEqual([asked.length, new Set(asked).size, read], [40, 40, 0])
+  assert.ok(most <= 11, `${most} in one look`)
 })
