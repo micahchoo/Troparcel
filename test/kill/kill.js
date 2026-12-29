@@ -11,6 +11,7 @@ const { room } = require(path.join(process.env.REPO || path.join(__dirname, '../
 const from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 100
 const total = { groups: 0, kills: 0, failed: 0, missing: 0, deletedStays: 0, twice: 0, differ: 0 }
 const real = Object.fromEntries(['writeFileSync', 'appendFileSync', 'renameSync'].map(name => [name, fs[name]]))
+const later = Object.fromEntries(['writeFile', 'rename'].map(name => [name, fs.promises[name]]))
 
 /** Run `round` and stop everything at the `left`th change to a file. Returns where, or null. */
 async function killed(p, round, left, when, cut) {
@@ -25,9 +26,19 @@ async function killed(p, round, left, when, cut) {
       throw new Error('killed')
     }
   }
+  for (let name of Object.keys(later)) {
+    fs.promises[name] = async (to, body, o) => {
+      if (where) throw new Error('killed')
+      if (--left) return later[name](to, body, o)
+      where = `${['before', 'half way', 'after'][when]} ${name} ${path.basename(name === 'rename' ? body : to)}`
+      if (when === 1 && name !== 'rename') await later[name](to, body.slice(0, Math.floor(body.length * cut)), o)
+      if (when === 2) await later[name](to, body, o)
+      throw new Error('killed')
+    }
+  }
   let { dispatch } = p.tropy.store
   p.tropy.store.dispatch = action => { if (where) throw new Error('killed'); return dispatch(action) } // a dead Tropy changes nothing
-  try { await round() } catch (err) { if (err.message !== 'killed') throw err } finally { Object.assign(fs, real); p.tropy.store.dispatch = dispatch }
+  try { await round() } catch (err) { if (err.message !== 'killed') throw err } finally { Object.assign(fs, real); Object.assign(fs.promises, later); p.tropy.store.dispatch = dispatch }
   return where
 }
 
@@ -44,7 +55,8 @@ async function group(seed) {
       fs.writeFileSync(path.join(r.dir, to, f), half ? body.subarray(0, body.length >> 1) : body)
     }
   }
-  let join = n => r.join(n, ['c0', 'c1', 'c2'], { folder: n })
+  // As the plugin runs a round: after a look
+  let join = n => { let p = r.join(n, ['c0', 'c1', 'c2'], { folder: n }); p.round = async () => { await p.sync.folder.changed(); return p.sync.round() }; return p }
   let people = names.slice(0, 2).map(join)
   let expect = new Set(), own = new Map(), n = 0
   let texts = p => p.notes().map(q => q.replace(/— \w+$/, ''))
