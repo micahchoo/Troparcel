@@ -142,6 +142,6 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
   })
 
   await t.test('Tropy logged no warnings or errors', () => {
-    assert.deepEqual(alice.problems().filter(p => !/conflict/i.test(p)), [])
+    assert.deepEqual(alice.problems(), [])
   })
 })

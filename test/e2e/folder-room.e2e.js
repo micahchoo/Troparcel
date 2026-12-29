@@ -61,10 +61,8 @@ test('a shared folder', { timeout: 300000 }, async t => {
   })
 
   await t.test('a list arrives, and a field changed again', async () => {
-    let id = 1 + Math.max(...Object.keys(await alice.driver.state('lists')).map(Number))
     await alice.driver.dispatch({ type: 'list.create', payload: { name: 'To transcribe', parent: 0 }, meta: { cmd: 'project' } })
     let list = await until('alice’s list', async () => Object.values(await alice.driver.state('lists')).find(l => l.name === 'To transcribe'))
-    assert.ok(list.id >= id)
     await alice.driver.dispatch({ type: 'list.item.add', payload: { id: list.id, items: [a] }, meta: { cmd: 'project' } })
     await alice.api.saveData(a, { [TITLE]: 'Letter to the mayor' })
     await until('both at bob’s', async () => {

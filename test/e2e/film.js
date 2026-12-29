@@ -36,12 +36,12 @@ async function main() {
   let scenes = []
   let t0 = null
   let studio
-  let mark = async (name, caption) => {
+  let mark = (name, caption) => {
     if (t0 == null) t0 = Date.now()
     scenes.push({ name, caption, at: (Date.now() - t0) / 1000 })
     console.log(`[film] ${name}`)
   }
-  let snap = name => REHEARSE && ['alice', 'bob'].forEach(w => studio.shot(w, path.join(OUT, `${name}-${w}.png`)))
+  let snap = name => { if (REHEARSE) for (let w of ['alice', 'bob']) studio.shot(w, path.join(OUT, `${name}-${w}.png`)) }
   let itemId = async (who, n = 0) => (await studio.tropy(who).api.items()).sort((a, b) => a.id - b.id)[n].id
   let open = async (who, id) => studio.tropy(who).driver.dispatch({ type: 'item.open', payload: { id }, meta: { cmd: 'project' } })
   let projectView = async (who) => studio.tropy(who).driver.dispatch({ type: 'nav.update', payload: { mode: 'project' } })
@@ -63,7 +63,7 @@ async function main() {
     }
 
     // 1 — Same photos, two projects
-    await mark('same-photos', 'Two researchers, two Tropy projects, the same photos.')
+    mark('same-photos', 'Two researchers, two Tropy projects, the same photos.')
     await sleep(4000)
     await open('alice', a1)
     await open('bob', b1)
@@ -71,7 +71,7 @@ async function main() {
     snap('1')
 
     // 2 — A title travels
-    await mark('title', 'What one person writes appears for the others.')
+    mark('title', 'What one person writes appears for the others.')
     await studio.click('alice', ...ITEM_VIEW.title)
     await studio.key('alice', 'ctrl+a')
     await studio.type('alice', 'Letter to Lord Castlereagh, page 1', 70)
@@ -83,7 +83,7 @@ async function main() {
     snap('2')
 
     // 3 — A note travels
-    await mark('note', 'Notes arrive marked with who wrote them.')
+    mark('note', 'Notes arrive marked with who wrote them.')
     await studio.click('alice', ...ITEM_VIEW.editor)
     await studio.type('alice', 'The debt figures in the margin: compare with the 1806 ledger.', 45)
     await studio.click('alice', ...ITEM_VIEW.metadataTab) // leave the editor, so Tropy saves the note
@@ -95,7 +95,7 @@ async function main() {
     snap('3')
 
     // 4 — Tags travel
-    await mark('tags', 'Tags travel too.')
+    mark('tags', 'Tags travel too.')
     await studio.click('alice', ...ITEM_VIEW.tagsTab)
     await sleep(800)
     await studio.click('alice', ...ITEM_VIEW.addTag)
@@ -115,7 +115,7 @@ async function main() {
     snap('4')
 
     // 5 — It goes both ways
-    await mark('reply', 'Everyone writes; nobody overwrites anyone.')
+    mark('reply', 'Everyone writes; nobody overwrites anyone.')
     await open('bob', b1)
     await sleep(1500)
     await studio.click('bob', ...ITEM_VIEW.newNote)
@@ -128,7 +128,7 @@ async function main() {
     await sleep(4000)
     snap('5')
 
-    await mark('end', null)
+    mark('end', null)
     await sleep(1000)
   } finally {
     fs.writeFileSync(path.join(OUT, 'scenes.json'), JSON.stringify(scenes, null, 2))
@@ -142,7 +142,7 @@ async function main() {
  * carol's empty Tropy, side by side. Recorded as alice6.mp4 and carol.mp4.
  */
 async function newcomer() {
-  let room = await Studio.open(['alice'], { photos: PHOTOS, label: 'film6', first: 91 })
+  let room = await Studio.open(['alice'], { photos: PHOTOS, label: 'film6' })
   room.connection = room.connection + '?photos=1'
   let scenes = []
   try {
@@ -170,8 +170,8 @@ async function newcomer() {
     await until('carol to have the four pages', async () => (await carol.api.items()).length === 4,
       { timeout: 120000, every: 500 })
     await sleep(3000)
-    let first = (await carol.api.items()).find(i => true)
     let mine = (await carol.api.items()).sort((a, b) => a.id - b.id)
+    let first = mine[0]
     for (let it of mine) {
       if ((await carol.api.data(it.id))['http://purl.org/dc/elements/1.1/title']?.text?.startsWith('Letter')) first = it
     }
