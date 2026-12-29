@@ -18,6 +18,12 @@
   newer ones, for everyone. A field now counts as received only once it is
   saved, and one that could not be saved is tried again.
 - Fields that arrive together are saved together: 1,000 items take seconds.
+- Fixed: when one of you added a tag while two others removed it, you could keep
+  different tags for ever. The tag stays, for everyone.
+- Fixed: when Tropy was killed while a colleague's note arrived, you could keep
+  that version for ever: later edits did not come, and a deleted note stayed. In
+  a project just put back from a backup, a note of yours could be deleted for
+  everyone.
 - Fixed: in Tropy 1.17, a colleague's note on a region was put on whatever photo
   you were looking at, or nowhere.
 - A Tropy project put back from a backup takes the group's newer work, instead of
@@ -34,6 +40,10 @@
 - **Ready for Tropy 1.18**, checked against its source: a note that arrives does
   not move your view, sync waits for the project to load, and a command that
   fails is reported at once.
+- Fixed: while notes arrived, Tropy took back most of what you clicked. They
+  also arrive about four times as fast.
+- Fixed: a note you made on a photo while a colleague's note arrived on it could
+  be taken for theirs.
 - In a large project, an edit no longer makes Troparcel write its whole record of
   the project to your disk, several times: only the edit is added.
 - The plugin is 80 KB instead of 317 KB.

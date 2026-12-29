@@ -201,3 +201,17 @@ test('random groups always end in step, and nobody publishes a title they did no
     fs.rmSync(r.dir, { recursive: true }) // a thousand seeds leave too many files to keep until the end
   }
 })
+
+test('a tag that one adds while two others remove it ends the same for everyone', async t => {
+  let r = room(t)
+  let names = ['ada', 'ben', 'cyn']
+  for (let n of names) fs.mkdirSync(path.join(r.dir, n))
+  let [ada, ben, cyn] = names.map(n => r.join(n, ['c1'], { folder: n }))
+  let carry = () => { for (let a of names) for (let b of names) if (a !== b) for (let f of fs.readdirSync(path.join(r.dir, a)).filter(f => f.startsWith(`${a}-`))) fs.copyFileSync(path.join(r.dir, a, f), path.join(r.dir, b, f)) }
+  await ben.tag('letter'); await ben.round(); carry(); await cyn.round(); carry()
+  await ben.untag('letter'); await cyn.untag('letter')
+  await ben.round(); await cyn.round(); carry() // neither saw the other
+  await ada.tag('letter')
+  for (let i = 0; i < 4; i++) { await r.settle(1); carry() }
+  assert.deepEqual([ada.tags(), ben.tags(), cyn.tags()], [['letter'], ['letter'], ['letter']])
+})
