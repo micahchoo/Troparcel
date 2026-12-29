@@ -18,7 +18,7 @@ Tropy project window                    the shared folder
                         plan() what to do, do it
 ```
 
-`room.js` runs a round when Tropy changes (after a pause of 2 s, or every 30 s for someone who types without one) and looks at the folder every 5 s, one look at a time and without waiting for the drive, because a network drive may be slow or gone. The round takes the files that the look read, and writes this member's file without holding Tropy up; only “Share now” and “Receive now” ask the drive themselves. It skips the round when nothing a round reads changed: its own file as it wrote it is no change, nor is Tropy saving a note. A round reads the whole project, so in a large one it stops Tropy for a moment. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`: a whole record, and beside it a log of the changes since (`record.js`).
+`room.js` runs a round when Tropy changes (after a pause of 2 s, or every 30 s for someone who types without one) and looks at the folder every 5 s, one look at a time and without waiting for the drive, because a network drive may be slow or gone. The round takes the files that the look read. Closing gives up a round that is stuck at the drive (`drive.js`). It skips the round when nothing a round reads changed: its own file as it wrote it is no change, nor is Tropy saving a note. A round reads the whole project, so in a large one it stops Tropy for a moment. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`: a whole record, and beside it a log of the changes since (`record.js`).
 
 | Module | Job |
 |---|---|

@@ -2,6 +2,8 @@
 
 const { plan, recognise, findSelections, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
+const { isDue } = require('./due')
+const { Drive } = require('./drive')
 const { Record } = require('./record')
 const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
@@ -11,6 +13,7 @@ const { Copies } = require('./copies')
 const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
 const LONGEST = 5 * 60000 // between two tries at what Tropy cannot save
+const GIVE_UP = 3 // items refused one after another: each costs a wait, and an error message in Tropy
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -34,26 +37,30 @@ class Sync {
     // This Tropy project was put back from a backup. Asked before anyone edits it.
     this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange() + SLACK)
     this.known = saved ? saved.known : new Map()
-    this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
-    this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
+    this.drive = new Drive()
+    this.folder = new Folder({ dir, me, signer, roomKey, saved, now, drive: this.drive })
+    this.photos = photosDir && new Photos({ adapter, logger, drive: this.drive, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
     this.copies = new Copies(copiesFile)
     this.warned = new Set()
     this.now = now
     this.failed = new Map() // what Tropy could not save or make: key → for a field, the digest already copied
     this.failures = 0 // rounds in a row
     this.tryAt = 0
+    this.tired = new Set() // fields refused alone, the latest last: the others go first
+    this.missed = false // did anything else fail in this round?
+    this.misses = 0 // rounds in a row
+    this.missedAt = 0 // when to try again
   }
 
   /**
    * One round. `send` writes this member's file, `receive` changes Tropy;
    * what one leaves out, a later round does. `urgent`: send now, however
-   * large the file. `looked`: folder.changed() has just ended. Returns what
-   * changed here: [{ do, key, by }].
+   * large the file. Returns what changed here: [{ do, key, by }].
    */
-  async round({ send = true, receive = true, urgent = false, looked = false } = {}) {
-    this.trouble = false // did something fail that the next round may do?
+  async round({ send = true, receive = true, urgent = false } = {}) {
+    this.trouble = this.missed = false // did something fail that the next round may do?
     if (this.photos) this.photos.failing = false
-    let { files, newer, hold } = this.folder.read({ joining: this.fresh, looked })
+    let { files, newer, hold } = this.folder.read({ joining: this.fresh })
     this.files = files
     this.hold = hold
     if (hold) return [] // never join half a room
@@ -79,10 +86,14 @@ class Sync {
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
     if (making.length || old) this.save()
     let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
+    if (receive) {
+      this.misses = this.missed ? this.misses + 1 : 0
+      this.missedAt = this.now() + pauseAfter(this.misses)
+    }
     this.old = false
     // Photos last: a large one takes longer than everything above
     if (send && this.photos) await this.photos.copy({ urgent })
-    if (receive && this.photos) done.push(...await this.photos.importMissing(files, () => this.save()))
+    if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent }))
     if (this.photos && this.photos.failing) this.trouble = true
     this.save()
     return done
@@ -142,7 +153,7 @@ class Sync {
       done.push(op)
     }
     let isField = op => kindOf(op.key) === 'field'
-    let early = this.now() < this.tryAt
+    let early = !isDue(this.tryAt, this.now(), LONGEST)
     let failed = await this.applyFields(ops.filter(isField), local, settled, early)
     let read = new Map(ops.some(op => op.id != null) ? local.owned.map(e => [`${e.kind} ${e.id}`, e]) : [])
     for (let op of ops.filter(op => !isField(op))) {
@@ -182,6 +193,7 @@ class Sync {
         }
       } catch (err) {
         if (op.do === 'create' || op.do === 'replace') failed.push([op.key, null])
+        else this.missed = true
         this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
       }
     }
@@ -190,7 +202,10 @@ class Sync {
       try {
         await this.tropy.assign(kind, v, ids)
         for (let op of ops) settled(op)
-      } catch (err) { this.warn(name, `${kind} “${v.name}”: ${err.message}`) }
+      } catch (err) {
+        this.missed = true
+        this.warn(name, `${kind} “${v.name}”: ${err.message}`)
+      }
     }
     return done
   }
@@ -234,6 +249,8 @@ class Sync {
       let was = local.shared.get(op.key)
       return { op, v: op.v, was, id: local.ids.get(place), prop: op.key.slice('field '.length + place.length + 1), copied: this.failed.get(op.key) === digest('field', was) }
     })
+    let turn = new Map([...this.tired].map((key, i) => [key, i + 1]))
+    fields.sort((a, b) => (turn.get(a.op.key) || 0) - (turn.get(b.op.key) || 0))
     let isStill = f => this.tropy.isStill(f.id, f.prop, f.was)
     let byItem = fields => [...Map.groupBy(fields, f => f.id).values()]
 
@@ -246,7 +263,7 @@ class Sync {
           if (!f.copied) this.copy(f.op, local)
           return (f.copied = true)
         } catch (err) { this.warn(f.op.key, `set ${f.op.key}: ${err.message}`) }
-        f.uncopied = true // every round tries: that costs Tropy nothing
+        f.uncopied = this.missed = true // every round tries: that costs Tropy nothing
         return false
       })
       if (!fields.length) return []
@@ -256,6 +273,7 @@ class Sync {
       return fields.filter(f => {
         if (this.tropy.isSet(f)) {
           settled(f.op)
+          this.tired.delete(f.op.key)
           return false
         }
         f.error = error
@@ -266,23 +284,32 @@ class Sync {
     let items = byItem(fields)
     let batched = new Set()
     let refused = 0 // batches in a row; after two, this Tropy may not know the command
+    let inRow = 0 // items refused alone, one after another
+    let alone = async item => {
+      let left = await save(item)
+      inRow = left.length ? inRow + 1 : 0
+      for (let { op: { key } } of left) { this.tired.delete(key); this.tired.add(key) }
+      return left
+    }
     try {
-      while (items.length) {
+      while (items.length && inRow < GIVE_UP) { // it takes nothing now: the next round tries
         let batch = items.splice(0, refused < 2 ? BATCH : 1)
-        let left = await save(batch.flat())
+        let left = await (batch.length > 1 ? save(batch.flat()) : alone(batch[0]))
         if (batch.length > 1) {
           refused = left.length ? refused + 1 : 0
           if (left.length) {
-            let alone = byItem(left)
+            let each = byItem(left)
             left = []
-            for (let item of alone) left.push(...await save(item))
-            if (left.length && byItem(left).length === alone.length) items = [] // it takes nothing now: the next round tries
+            while (each.length && inRow < GIVE_UP) left.push(...await alone(each.shift()))
           } else for (let f of batch.flat()) batched.add(f.prop)
         }
         for (let f of left) this.warn(f.op.key, `set ${f.op.key}: ${f.error.message}`)
       }
       if (batched.size) await this.tropy.adapter.sortAgain(batched)
-    } catch (err) { this.warn('fields', `fields: ${err.message}`) }
+    } catch (err) {
+      this.missed = true
+      this.warn('fields', `fields: ${err.message}`)
+    }
 
     return fields.filter(f => !f.uncopied && isStill(f)).map(f => [f.op.key, f.copied ? digest('field', f.was) : null])
   }
@@ -297,7 +324,7 @@ class Sync {
     this.failed = new Map([...waiting, ...failed])
     if (early && this.failed.size) return
     this.failures = failed.length ? this.failures + 1 : 0
-    this.tryAt = this.failures < 2 ? 0 : this.now() + Math.min(1000 * 2 ** this.failures, LONGEST)
+    this.tryAt = this.now() + pauseAfter(this.failures)
   }
 
   /**
@@ -307,7 +334,10 @@ class Sync {
   get unfinished() { return this.old || [...this.known].some(([key, k]) => k.coming && !this.failed.has(key)) }
 
   /** What failed can be tried again, though nothing changed. */
-  get due() { return this.failed.size > 0 && this.now() >= this.tryAt }
+  get due() {
+    let now = this.now()
+    return (this.failed.size > 0 && isDue(this.tryAt, now, LONGEST)) || (this.misses > 0 && isDue(this.missedAt, now, LONGEST))
+  }
 
   /** Before `op` replaces or removes something here, copy what is here. */
   copy(op, local) {
@@ -327,7 +357,7 @@ class Sync {
     this.copies.keep({ by: nameOf(op.by), change: op.do, kind, item: title ? title.text : null, key: op.key, was })
   }
 
-  /** An entry that fails is tried every round; it is reported once. */
+  /** What fails is tried again; it is reported once. */
   warn(key, text) {
     this.trouble = true
     if (this.warned.has(key)) return
@@ -367,5 +397,8 @@ class Sync {
     })
   }
 }
+
+/** ms until the next try, after so many that failed. */
+const pauseAfter = failures => failures < 2 ? 0 : Math.min(1000 * 2 ** failures, LONGEST)
 
 module.exports = { Sync }

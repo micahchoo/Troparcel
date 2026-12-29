@@ -12,8 +12,8 @@
   File names show nothing either.
 - On a slow network drive, Tropy no longer stands still when a project opens, or
   when you or a colleague changed something, while Troparcel waits for the drive.
-  If the drive stops answering while it takes your file, closing waits a few
-  seconds, and the file goes out the next time. “Share now” still holds Tropy up.
+  If the drive stops answering, closing Tropy waits a few seconds, not for ever;
+  what it did not take goes out the next time.
 - **Every member's file is signed.** Nobody can write as someone else, a name
   belongs to its first user, and an old copy of a file coming back changes
   nothing.
@@ -22,8 +22,15 @@
   newer ones, for everyone. A field now counts as received only once it is
   saved, and one that could not be saved is tried again.
 - Fields that arrive together are saved together: 1,000 items take seconds.
+- When Tropy's database takes nothing, Troparcel stops after three items and
+  tries again later. Before, Tropy could show an error message for each item.
+- Fixed: a field that failed waited too long when the clock was set back.
 - Fixed: when one of you added a tag while two others removed it, you could keep
   different tags for ever. The tag stays, for everyone.
+- Fixed: a tag, a list or a removal that Tropy refused twice did not arrive until
+  someone edited something. It is now tried again, less and less often.
+- Fixed: a colleague's file that the sync app filled late, without a new time or
+  size, was not read until they shared again. It is now looked at once a minute.
 - Fixed: when Tropy was killed while a colleague's note arrived, you could keep
   that version for ever: later edits did not come, and a deleted note stayed. In
   a project just put back from a backup, a note of yours could be deleted for
@@ -36,9 +43,16 @@
   them. It now stops and changes nothing.
 - Fixed: in a PDF, notes, selections and fields on any page arrived on the last
   page.
+- Fixed: words you typed in a note while Troparcel was syncing were lost if a
+  colleague's newer version of that note arrived just then. Your words now stay.
 - Fixed: in a project room, a photo added to an item that was shared already
   reached nobody. It now goes into everyone's copy of the item.
 - Fixed: a PDF split into an item per page arrived as its first page alone.
+- Fixed: an item whose import took longer than 15 seconds could arrive twice.
+- Fixed: when the list of shared photos took over 2 seconds to read, no photo was
+  sent.
+- An item that Tropy refuses is tried again less and less often, not in every
+  round. A full disk on your computer holds up only the photos.
 - Fixed: "Use theirs" could delete a note you had just written on another
   computer, failed when the item had other photos there, and exchanged the two
   values when both of you chose it.

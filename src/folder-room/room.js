@@ -81,7 +81,7 @@ class FolderRoom {
     this.forgetTimers()
     clearInterval(this.poll)
     if (this.unsubscribe) this.unsubscribe()
-    if (!ended || !await this.unlessStuck(this.queue)) this.sync.folder.close()
+    if (!ended || !await this.unlessStuck(this.queue)) this.sync.drive.giveUp()
     if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
     if (this.sync && this.lastOpen && this.lastOpen.project.id === this.project) this.sync.close(this.lastOpen)
     this.state = 'idle'
@@ -90,12 +90,12 @@ class FolderRoom {
   /** Is no look at the folder stuck? A write would then be, too. */
   async answers() { return !this.looking || inTime(this.looking) }
 
-  /** Wait for `work`, however long, unless the folder does not take my file. Returns whether it ended. */
+  /** Wait for `work`, however long, unless it is stuck at the folder. Returns whether it ended. */
   async unlessStuck(work) {
     for (;;) {
-      let writing = this.sync && this.sync.folder.writing
+      let asking = this.sync && this.sync.drive.asking
       if (await inTime(work)) return true
-      if (writing && writing === this.sync.folder.writing) return false
+      if (asking && asking === this.sync.drive.asking) return false
     }
   }
 
@@ -146,7 +146,7 @@ class FolderRoom {
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
-  receive() { return this.now({ send: false, receive: true }) }
+  receive() { return this.now({ send: false, receive: true, urgent: true }) }
 
   /** Rounds someone asked for, until the photos have travelled too. Say so if they could not run. */
   async now(what) {
@@ -177,7 +177,7 @@ class FolderRoom {
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || news
-      let retry = this.again || (what.receive && this.sync.due) || this.sync.unfinished
+      let retry = this.again || (what.receive && (this.sync.due || (!!this.photos && this.photos.due))) || this.sync.unfinished
       if (ifChanged && !changed && !retry) {
         if (what.send && this.photos) await this.photos.copy()
         if (typing) return []
@@ -188,7 +188,10 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
-      let done = await this.sync.round({ ...what, looked: ifChanged })
+      await this.sync.drive.ask(this.sync.folder.ready(ifChanged))
+      this.notNow = !this.isOpen() || this.store.getState().project.id !== project.id // closed meanwhile
+      if (this.notNow) return []
+      let done = await this.sync.round(what)
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
@@ -208,7 +211,7 @@ class FolderRoom {
       this.lastSync = new Date()
       return done
     } catch (err) {
-      if (this.sync && this.sync.folder.closed) throw err // stop() gave this round up: there is nobody to tell
+      if (this.sync && this.sync.drive.closed) throw err // stop() gave this round up: there is nobody to tell
       this.seen = null
       if (this.state !== 'offline') this.logger.warn(`Troparcel: ${err.message}`)
       this.state = 'offline'

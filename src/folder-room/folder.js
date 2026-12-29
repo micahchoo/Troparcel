@@ -3,15 +3,16 @@
 const fs = require('fs')
 const path = require('path')
 const { nameOf } = require('./plan')
-const { personOf, safeName } = require('./keys')
+const { personOf, safeName, hash16 } = require('./keys')
 const { pack, unpack, entryCheck, tagOf, Refused } = require('./member-file')
+const { isDue } = require('./due')
+const { Drive } = require('./drive')
 
 const OPEN = '.troparcel'
 const SEALED = '.sealed'
 const PATIENCE = 10 * 60 * 1000 // a sync app may leave a file cut, or old, for a while
+const RECHECK = 60 * 1000 // ms: a sync app may fill a file without a new size or time
 const PACE = 25 // bytes per ms: how fast a member may fill the sync app's queue
-
-let abandoned = 0 // writes this window gave up: each may still hold its temporary file open
 
 /**
  * The room: a folder the group already syncs (Nextcloud, Dropbox, a network
@@ -26,8 +27,8 @@ let abandoned = 0 // writes this window gave up: each may still hold its tempora
  *   saved  what state() gave last time, or null: this project joins now
  */
 class Folder {
-  constructor({ dir, me, signer, roomKey = null, saved = null, now = Date.now }) {
-    Object.assign(this, { dir, me, signer, roomKey, now })
+  constructor({ dir, me, signer, roomKey = null, saved = null, now = Date.now, drive = new Drive() }) {
+    Object.assign(this, { dir, me, signer, roomKey, now, drive })
     this.own = roomKey ? `${roomKey.memberName(me)}${SEALED}` : `${safeName(me)}-${tagOf(me)}${OPEN}`
     this.pins = new Map(saved ? saved.pins : [])
     let mine = this.pins.get(personOf(me))
@@ -38,6 +39,8 @@ class Folder {
     this.parsed = new Map() // file name → { stamp, file }
     this.best = new Map() // member → their newest file
     this.broken = new Map() // file name → since when it cannot be read
+    this.unread = new Map() // file name → what was in it, when read() could not take it
+    this.recheckAt = 0
     this.old = new Map() // member → since when only an older file is there
     this.refused = [] // what the page says about files that will not do
     this.last = null // the content of my file, if it is in the folder as I wrote it
@@ -46,8 +49,6 @@ class Folder {
     this.accepts = entryCheck(me)
     this.waiting = false // a change waits for nextWrite
     this.looked = null // file name → { stamp, bytes or err }, from a look that no read() or write() followed yet
-    this.writing = null // while the drive takes my file: a promise
-    this.closed = false
   }
 
   state() { return { pins: [...this.pins], revs: [...this.revs] } }
@@ -64,25 +65,54 @@ class Folder {
    * not. On a network drive each answer may take long, or never come: this
    * waits without stopping Tropy, and asks one thing at a time, because Node
    * has only four threads for all the files Tropy opens. It also reads what is
-   * new, so that the read() after it need not ask the drive anything.
+   * new, for the read() after it.
    */
   async changed() {
     let { seen } = this
-    let looked = this.looked = new Map()
+    let looked = new Map()
     let names = await fs.promises.readdir(this.dir).catch(() => { throw this.missing() })
     names = names.filter(isMemberFile)
     let news = names.length !== seen.size
     for (let n of names) {
-      let file = path.join(this.dir, n)
-      let found = { stamp: await fs.promises.stat(file).then(stampFrom, () => '') } // before the file is read, as in read()
+      let found = { stamp: await fs.promises.stat(path.join(this.dir, n)).then(stampFrom, () => '') } // before the file is read, as in read()
       if (found.stamp !== seen.get(n)) {
         news = true
-        await fs.promises.readFile(file).then(bytes => { found.bytes = bytes }, err => { found.err = err })
+        await this.fetch(n, found)
       }
       looked.set(n, found)
     }
+    news = news || await this.completed(looked)
+    if (this.seen === seen) this.looked = looked // else a round that ran meanwhile saw or wrote something newer
     return news
   }
+
+  /** Does a file that could not be taken hold something else by now, though its stamp is the same? */
+  async completed(looked) {
+    let now = this.now()
+    if (!this.unread.size || !isDue(this.recheckAt, now, RECHECK)) return false
+    this.recheckAt = now + RECHECK
+    for (let [name, was] of this.unread) {
+      let bytes = await fs.promises.readFile(path.join(this.dir, name)).catch(() => null)
+      if (!bytes || hash16(bytes) === was) continue
+      this.parsed.delete(name)
+      if (looked.has(name)) looked.get(name).bytes = bytes
+      return true
+    }
+    return false
+  }
+
+  async fetch(name, found) {
+    await fs.promises.readFile(path.join(this.dir, name)).then(bytes => { found.bytes = bytes }, err => { found.err = err })
+  }
+
+  /** Have what read() needs, so that it does not stop Tropy to ask the drive. `looked`: changed() has just ended. */
+  async ready(looked) {
+    if (!looked || !this.looked) await this.changed()
+    if (!this.looked) return // read() asks itself
+    for (let [name, found] of this.looked) if (!found.bytes && !found.err && !this.isParsed(name, found.stamp)) await this.fetch(name, found)
+  }
+
+  isParsed(name, stamp) { return !!stamp && this.parsed.has(name) && this.parsed.get(name).stamp === stamp }
 
   /** '' for a file that is gone, or cannot be looked at. */
   stamp(name) {
@@ -103,14 +133,14 @@ class Folder {
    *          or the record came from a backup
    *   hold   joining, and a file is still being copied: do nothing yet
    *
-   * `looked`: changed() has just ended; take what it saw. What changed since
-   * has another stamp, and the next look finds it.
+   * It takes what ready() brought, if that was called just before. What changed
+   * since has another stamp, and the next look finds it.
    *
    * Throws when this invite does not fit the room that it joins. Later, a
    * file of the wrong kind is one more file to ignore: anyone could add it.
    */
-  read({ joining = false, looked = false } = {}) {
-    let look = looked && this.looked
+  read({ joining = false } = {}) {
+    let look = this.looked
     this.looked = null
     let names = look ? [...look.keys()] : this.names()
     let sealed = names.filter(n => n.endsWith(SEALED))
@@ -137,7 +167,7 @@ class Folder {
         } else if (!this.broken.has(name)) this.broken.set(name, this.now())
       }
     }
-    for (let name of this.broken.keys()) if (!names.includes(name)) this.broken.delete(name)
+    for (let map of [this.broken, this.unread]) for (let name of map.keys()) if (!names.includes(name)) map.delete(name)
     if (joining && foreign && foreign === sealed.length) throw new Error('Your invite has a different key from this room. Ask for the invite again. Nothing was shared.')
     if (joining && [...this.broken.values()].some(since => this.now() - since < PATIENCE)) return { files: [], newer: false, hold: true }
 
@@ -173,10 +203,14 @@ class Folder {
 
   parse(name, stamp, { bytes, err: failed } = {}) {
     let hit = this.parsed.get(name)
-    if (!hit || !stamp || hit.stamp !== stamp) {
+    if (!this.isParsed(name, stamp)) {
       if (failed) throw failed
       hit = { stamp }
-      try { hit.file = unpack(bytes || fs.readFileSync(path.join(this.dir, name)), this.roomKey) } catch (err) {
+      bytes = bytes || fs.readFileSync(path.join(this.dir, name))
+      this.unread.delete(name)
+      try { hit.file = unpack(bytes, this.roomKey) } catch (err) {
+        if (!this.unread.size) this.recheckAt = this.now() + RECHECK
+        this.unread.set(name, hash16(bytes))
         if (!(err instanceof Refused)) throw err
         hit.refused = err
       }
@@ -264,14 +298,12 @@ class Folder {
     if (!urgent && this.mustWait(now)) return
     let data = { name: this.me, rev: Math.max(now, (this.revs.get(this.me) || { rev: 0 }).rev + 1), wrote: new Date(now).toISOString(), items: content.items, entries: content.entries }
     let { bytes, sig } = await pack(data, this.signer, this.roomKey)
-    this.last = this.looked = null
+    this.last = null
     this.revs.set(this.me, { rev: data.rev, sig })
     save()
-    this.writing = this.put(bytes)
-    let stamp
-    try { stamp = await this.writing } finally { this.writing = null }
+    let stamp = await this.drive.ask(this.put(bytes))
     let file = { data, key: this.signer.key, sig }
-    this.seen.set(this.own, stamp)
+    this.seen = new Map(this.seen).set(this.own, stamp)
     this.parsed.set(this.own, { stamp, file })
     this.best.set(this.me, file)
     this.last = body
@@ -284,23 +316,13 @@ class Folder {
   /** Make `bytes` my file, whole or not at all. Returns its stamp. */
   async put(bytes) {
     let to = path.join(this.dir, this.own)
-    let part = `${to}.tmp${abandoned || ''}`
-    let still = done => { if (this.closed) throw new Error('Troparcel stopped before the shared folder took your file. It is sent the next time.'); return done }
-    await fs.promises.writeFile(part, bytes).catch(err => { throw err.code === 'ENOENT' ? this.missing() : err }).then(still)
+    let part = `${to}.tmp${this.drive.turn || ''}`
+    await fs.promises.writeFile(part, bytes).catch(err => { throw err.code === 'ENOENT' ? this.missing() : err })
     // A rename keeps the stamp. Taken after it, it could be of a file that
     // this person's other computer put there in between.
-    let stamp = await fs.promises.stat(part).then(stampFrom).then(still)
-    await fs.promises.rename(part, to).then(still)
+    let stamp = stampFrom(await fs.promises.stat(part))
+    if (!this.drive.closed) await fs.promises.rename(part, to)
     return stamp
-  }
-
-  /**
-   * Nobody waits for the write in progress any more. When the drive answers,
-   * the round that wrote must not go on: another may run on this project.
-   */
-  close() {
-    if (this.writing) abandoned++
-    this.closed = true
   }
 }
 

@@ -4,6 +4,8 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { nameOf } = require('./plan')
+const { Drive } = require('./drive')
+const { isDue } = require('./due')
 const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
 const photoName = require('../photo-name')
 
@@ -15,6 +17,7 @@ const COPY_TURN = 2000
 const IMPORT_TURN = 10000
 const PATIENCE = 5 * 60 * 1000 // ms, at most, between two tries at a folder that takes no photo: it may be full
 const RECHECK = 60 * 1000 // ms: a drive with a coarse clock may not show that a file changed; an original may be on a disk that is away
+const LONGEST = 60 * 60 * 1000 // ms, at most, between two tries at an item Tropy refuses: it shows an error message each time
 const RETRY = 4000 // ms, when a file could not be read at all: the next look, 5 s later, tries again
 
 // The templates Tropy ships (db/migrate/ontology/*.default-templates.sql):
@@ -37,8 +40,8 @@ const isShipped = uri => !uri || SHIPPED.has(uri)
  * there is more to do at once.
  */
 class Photos {
-  constructor({ adapter, logger, room, dir, roomKey = null, had, joining }) {
-    Object.assign(this, { adapter, logger, roomKey, room: path.join(room, 'photos'), dir })
+  constructor({ adapter, logger, room, dir, roomKey = null, had, joining, drive = new Drive() }) {
+    Object.assign(this, { adapter, logger, roomKey, drive, room: path.join(room, 'photos'), dir })
     this.had = new Set(had || []) // every photo this project ever held: never import one again
     this.joining = joining || [] // imported, or about to be, and not yet in their item: { photos, with }
     this.copied = new Set()
@@ -46,10 +49,15 @@ class Photos {
     this.toSend = this.toFetch = this.stopped = false
     this.away = new Map() // checksum → when to look again for an original that is not there
     this.failed = new Set()
+    this.refused = new Map() // key of an item that could not be imported → { tries, until }
+    this.landing = new Set() // photos that Tropy is still importing, though we stopped waiting: imported again, they would be here twice
     this.pause = this.tryAt = 0 // ms, and when: after the folder would not take a photo
     this.lacking = [] // per item that cannot be imported yet: the photos it waits for
     this.incomplete = new Map() // name in the room → { stamp, until }: do not read it again before
   }
+
+  /** Can an item that could not be imported be tried again? */
+  get due() { return [...this.refused.values()].some(({ until }) => isDue(until, Date.now(), LONGEST)) }
 
   /** How many items wait for the sync app. */
   get waiting() { return this.lacking.length }
@@ -103,20 +111,21 @@ class Photos {
   async copy({ urgent = false } = {}) {
     this.toSend = false
     let now = Date.now()
-    let queue = [...this.queue].filter(([checksum]) => urgent || !(now < this.away.get(checksum)))
-    if (!queue.length || this.stopped || (now < this.tryAt && !urgent)) return
-    let end = now + COPY_TURN
-    let there = await this.names()
+    let queue = [...this.queue].filter(([checksum]) => urgent || isDue(this.away.get(checksum) || 0, now, RECHECK))
+    if (!queue.length || this.stopped || (!isDue(this.tryAt, now, PATIENCE) && !urgent)) return
+    let there = await this.drive.ask(this.names())
+    let end = Date.now() + COPY_TURN // after that question: on a slow drive it may take longer than a turn
     for (let [checksum, p] of queue) {
       if (this.stopped) return
       if (Date.now() >= end) { this.toSend = true; return }
       let to = this.shared(checksum)
       try {
-        if (!there.has(path.basename(to)) && !await exists(to)) await this.put(p.path, to) // another member may have shared it since
+        if (!there.has(path.basename(to)) && !await this.drive.ask(exists(to))) await this.drive.ask(this.put(p.path, to)) // another member may have shared it since
         this.copied.add(checksum)
         this.queue.delete(checksum)
         this.pause = 0
       } catch (err) {
+        if (this.drive.closed) throw err
         if (!await exists(p.path)) {
           this.away.set(checksum, Date.now() + RECHECK)
           this.warn(checksum, `could not share photo ${p.filename || checksum}: ${err.message}`)
@@ -125,7 +134,7 @@ class Photos {
         // The next try starts with another photo: this one may be the trouble
         this.queue.delete(checksum)
         this.queue.set(checksum, p)
-        if (!await exists(path.dirname(this.room))) return // rounds wait for the folder themselves
+        if (!await this.drive.ask(exists(path.dirname(this.room)))) return // rounds wait for the folder themselves
         this.warn(`folder ${err.code}`, `could not copy photos to the shared folder, and tries again later: ${err.message}`)
         this.pause = Math.min(Math.max(this.pause * 2, 10000), PATIENCE)
         this.tryAt = Date.now() + this.pause
@@ -147,8 +156,9 @@ class Photos {
     }
   }
 
-  /** Import the items this project lacks and never had, for one turn. Returns what arrived. */
-  async importMissing(files, save = () => {}) {
+  /** Import the items this project lacks and never had, for one turn. `urgent`: also what Tropy refused just before. Returns what arrived. */
+  async importMissing(files, { save = () => {}, urgent = false } = {}) {
+    if (!this.adapter.isImporting()) this.landing.clear()
     let here = new Set(this.adapter.getPhotoNames())
     for (let name of here) this.had.add(name)
     this.lacking = []
@@ -156,16 +166,20 @@ class Photos {
     // A new Tropy loads its templates after the project; an import before fails
     if (!Object.keys(this.adapter.readTemplates()).length) return []
     await this.join() // what a Tropy that was killed left
-    let isMissing = ({ photos }) => !photos.some(p => here.has(photoName(p)) || this.had.has(photoName(p)))
+    let isMissing = ({ photos }) => !photos.map(photoName).some(name => here.has(name) || this.had.has(name) || this.landing.has(name))
     let missing = files.flatMap(f => Object.entries(f.entries)
       .filter(([key, { v }]) => key.startsWith('item ') && isMissing(v))
       .map(([key, { v }]) => ({ key, by: f.name, record: v, files: v.photos.map(p => this.local(p)) })))
+    for (let key of this.refused.keys()) if (!missing.some(m => m.key === key)) this.refused.delete(key)
+    let waits = key => this.refused.has(key) && !isDue(this.refused.get(key).until, Date.now(), LONGEST)
+    if (!urgent) missing = missing.filter(({ key }) => !waits(key))
+    for (let { key } of missing) if (this.refused.has(key)) this.refuse(key, 0) // whatever keeps it now, no look asks for it at once
     if (!missing.length) return []
     // Whole items first: what was added later needs them. And one that Tropy
     // would not import must not hold up the rest.
     missing.sort((a, b) => !!a.record.with - !!b.record.with || this.failed.has(a.key) - this.failed.has(b.key))
 
-    let there = await this.names()
+    let there = await this.drive.ask(this.names())
     let end = Date.now() + IMPORT_TURN
     let next = 0 // the first item goes at once
     let batch = []
@@ -187,11 +201,17 @@ class Photos {
         if (!this.find(item.record.with)) continue // I deleted that item, or it is still to come
       }
       if (Date.now() >= end) {
-        if (!await this.isReady(photos, there)) this.lacking.push(photos)
+        if (!await this.drive.ask(this.isReady(photos, there))) this.lacking.push(photos)
         else if (!this.failed.has(item.key)) this.toFetch = true
         continue
       }
-      let lacks = await this.fetch(photos, there)
+      let lacks
+      try { lacks = await this.drive.ask(this.fetch(photos, there)) } catch (err) { // this computer's disk may be full
+        if (this.drive.closed) throw err
+        this.refuse(item.key)
+        this.warn(`fetch ${err.code}`, `could not keep a photo from the shared folder on this computer: ${err.message}`)
+        continue
+      }
       if (lacks.length) { this.lacking.push(lacks); continue }
       for (let p of photos) here.add(photoName(p))
       batch.push(item)
@@ -233,7 +253,7 @@ class Photos {
   async import(items) {
     let batch = []
     for (let item of items) {
-      try { await this.addTemplate(item.record); batch.push(item) } catch (err) { this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
+      try { await this.addTemplate(item.record); batch.push(item) } catch (err) { this.refuse(item.key); this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
     }
     if (!batch.length) return []
     try {
@@ -241,9 +261,19 @@ class Photos {
       return batch.map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by }))
     } catch (err) {
       this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)
-      for (let { key } of batch) this.failed.add(key)
+      for (let { key, record } of batch) {
+        this.failed.add(key)
+        if (err.running) for (let p of record.photos) this.landing.add(photoName(p))
+        else this.refuse(key)
+      }
       return []
     }
+  }
+
+  /** When to try this item again. */
+  refuse(key, more = 1) {
+    let tries = (this.refused.get(key) || { tries: 0 }).tries + more
+    this.refused.set(key, { tries, until: tries < 2 && more ? 0 : Date.now() + Math.min(5000 * 2 ** tries, LONGEST) })
   }
 
   shared(checksum) { return path.join(this.room, this.roomKey ? this.roomKey.photoName(checksum) : checksum) }
@@ -256,6 +286,7 @@ class Photos {
 
   /** Did the sync app bring what an item waits for? Cheap: asked every few seconds. */
   async arrived() {
+    if (this.landing.size && !this.adapter.isImporting()) return true
     if (!this.waiting) return false
     let there = await this.names()
     for (let photos of this.lacking) if (await this.isReady(photos, there)) return true
@@ -273,7 +304,7 @@ class Photos {
     let name = path.basename(file)
     if (!there.has(name)) return false
     let seen = this.incomplete.get(name)
-    return !seen || Date.now() >= seen.until || await stampOf(file) !== seen.stamp
+    return !seen || isDue(seen.until, Date.now(), RECHECK) || await stampOf(file) !== seen.stamp
   }
 
   /** Make local copies of the photos. Returns those the sync app still has to bring. */
