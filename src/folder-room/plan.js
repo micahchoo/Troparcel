@@ -282,9 +282,15 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
     if (kindOf(key) === 'selection') created.add(`s:${key.slice(10)}`)
   }
-  let places = null // where my notes and transcriptions sit; most rounds never ask
+  let places = null // where my notes and transcriptions sit, and others' that I changed; most rounds never ask
   let holdsMine = place => {
-    if (!places) places = new Set([...known.values()].filter(k => k.by === me).map(k => k.on))
+    if (!places) {
+      let isMine = e => {
+        let k = known.get(knownIds.get(`${e.kind} ${e.id}`))
+        return k ? digest(e.kind, e.v) !== k.seen : !e.source // written since the last round
+      }
+      places = new Set([...[...known.values()].filter(k => k.by === me), ...local.owned.filter(isMine).map(e => e.v)].map(k => k.on))
+    }
     return places.has(place)
   }
   for (let kind of OWNED) {
