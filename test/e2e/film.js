@@ -5,7 +5,7 @@
  *
  *   node test/e2e/film.js <out dir> [--rehearse]
  *
- * alice (display :91) and bob (:92) share an overlay room; carol (:93)
+ * alice (display :91) and bob (:92) share a room; carol (:93)
  * joins a project room with an empty project. Each scene's start time is
  * written to <out>/scenes.json, beside one recording per display; --rehearse
  * takes a screenshot after each scene instead of recording.
@@ -94,8 +94,8 @@ async function main() {
     await sleep(3500)
     snap('3')
 
-    // 4 — Tags and attribution
-    await mark('tags', 'Troparcel marks who contributed, with Tropy\'s own tags and lists.')
+    // 4 — Tags travel
+    await mark('tags', 'Tags travel too.')
     await studio.click('alice', ...ITEM_VIEW.tagsTab)
     await sleep(800)
     await studio.click('alice', ...ITEM_VIEW.addTag)

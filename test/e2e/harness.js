@@ -2,7 +2,7 @@
 
 /**
  * End-to-end harness: real Tropy instances (Flatpak, under Xvfb), each with
- * its own data folder and project, talking to a real Troparcel server.
+ * its own data folder and project, sharing a real folder.
  *
  * Nothing here touches the owner's own Tropy profile: every instance gets
  * `--data` and `--logs` inside one run folder under `.e2e/`. The folder is
@@ -20,21 +20,44 @@ const { spawn, execFileSync } = require('node:child_process')
 const { createServer } = require('node:net')
 const { DatabaseSync } = require('node:sqlite')
 
+const { Folder } = require('../../src/folder-room/folder')
+const { nameOf } = require('../../src/folder-room/plan')
+
 const ROOT = path.resolve(__dirname, '..', '..')
 const SCHEMA = fs.readFileSync(path.join(__dirname, 'project.sql'), 'utf8')
 
+// The Troparcel each Tropy gets; build() writes it.
+let bundle = process.env.TROPARCEL_BUNDLE || path.join(ROOT, 'index.js')
+
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
-function freePort() {
-  return new Promise((resolve, reject) => {
+/** A server listening on `where`, or null when something else has it. */
+function listen(where) {
+  return new Promise(resolve => {
     let srv = createServer()
     srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, () => {
-      let { port } = srv.address()
-      srv.close(() => resolve(port))
-    })
+    srv.on('error', () => resolve(null))
+    srv.listen(where, () => resolve(srv))
   })
+}
+
+/**
+ * A port no other test process will pick. Tropy listens on it only seconds
+ * later, so until this process ends an abstract socket named after the port
+ * claims it. Below 32768, no outgoing connection is given it meanwhile.
+ */
+async function freePort() {
+  for (;;) {
+    let port = crypto.randomInt(20000, 32768)
+    let claim = await listen(`\0troparcel-e2e-port-${port}`)
+    if (!claim) continue
+    let srv = await listen(port)
+    if (srv) {
+      await new Promise(r => srv.close(r))
+      return port
+    }
+    claim.close()
+  }
 }
 
 async function until(what, fn, { timeout = 30000, every = 250 } = {}) {
@@ -172,9 +195,8 @@ class TropyInstance {
     fs.mkdirSync(dest, { recursive: true })
     for (let f of ['index.js', 'package.json', 'icon.svg']) {
       // `bundle`: another release's plugin folder, whole.
-      // TROPARCEL_BUNDLE: install that bundle instead of ./index.js
       let src = this.bundle ? path.join(this.bundle, f)
-        : f === 'index.js' && process.env.TROPARCEL_BUNDLE ? process.env.TROPARCEL_BUNDLE : path.join(ROOT, f)
+        : f === 'index.js' ? bundle : path.join(ROOT, f)
       fs.copyFileSync(src, path.join(dest, f))
     }
     for (let [from, name] of [['driver', 'troparcel-test-driver'], ['observer', 'troparcel-test-observer']]) {
@@ -209,7 +231,11 @@ class TropyInstance {
     delete env.WAYLAND_DISPLAY
     let tropy = [
       'dbus-run-session', '--',
-      'flatpak', 'run', '--nosocket=wayland', '--socket=x11', '--env=TROPARCEL_NO_BROWSER=1',
+      // No document portal: every session mounts its own at one shared path,
+      // so one that starts or ends takes it from a Tropy that is starting
+      // ("bwrap: Can't find source path /run/user/.../doc/by-app/..."). Tropy
+      // needs it only for files outside its sandbox, and no test opens one.
+      'flatpak', 'run', '--no-documents-portal', '--nosocket=wayland', '--socket=x11', '--env=TROPARCEL_NO_BROWSER=1',
       'org.tropy.Tropy',
       `--data=${this.dataDir}`, `--logs=${this.logDir}`,
       `--port=${this.port}`, this.project
@@ -217,13 +243,9 @@ class TropyInstance {
     // `display` set (e.g. ':91'): run on that X display, to record it.
     // Otherwise a private Xvfb, which nobody sees.
     if (this.display) env.DISPLAY = this.display
-    let launch = () => {
-      this.proc = this.display
-        ? spawn(tropy[0], tropy.slice(1), { detached: true, env, stdio: ['ignore', out, out] })
-        : spawn('xvfb-run', ['-a', ...tropy], { detached: true, env, stdio: ['ignore', out, out] })
-    }
-    launch()
-    let launches = 1
+    this.proc = this.display
+      ? spawn(tropy[0], tropy.slice(1), { detached: true, env, stdio: ['ignore', out, out] })
+      : spawn('xvfb-run', ['-a', ...tropy], { detached: true, env, stdio: ['ignore', out, out] })
     let dataDir = this.dataDir
     process.on('exit', () => {
       try { process.kill(-this.proc.pid, 'SIGKILL') } catch { /* gone, or stopped */ }
@@ -231,51 +253,43 @@ class TropyInstance {
     })
 
     await until(`${this.name} to open its project`, async () => {
-      // Every Flatpak session mounts its document portal at one shared path,
-      // so one that ends can take it from one that starts. Only then, again.
-      if (this.proc.exitCode !== null && launches < 5 && /Can't get type of source .*\/doc\/by-app/.test(
-        fs.readFileSync(path.join(this.dir, 'stdout.log'), 'utf8').split('\n').slice(-3).join('\n'))) {
-        launches++
-        launch()
-      }
       let s = await this.api.status()
       return s.project ? s : null
     }, { timeout: 60000, every: 500 })
 
     // A fresh data folder seeds its ontology after the project opens; an
-    // import before the default template exists fails inside Tropy.
-    await until(`${this.name} to load its templates`, () => {
-      try {
-        return this.savedTemplates().some(tp => tp.id === 'https://tropy.org/v1/templates/generic')
-      } catch { return false }
-    }, { timeout: 60000, every: 500 })
-    await sleep(2000)
+    // import before the project window has the templates fails inside Tropy.
+    await until(`${this.name} to load its templates`, async () => {
+      let templates = await this.driver.state('ontology.template')
+      return ['generic', 'photo'].every(id => templates[`https://tropy.org/v1/templates/${id}`])
+    }, { timeout: 60000 })
     return this
   }
 
   /**
-   * Import photos one by one, retrying each until its item exists. A fresh
-   * data folder loads the ontology after the project opens, and an import
-   * that arrives first fails inside Tropy ("reading 'fields'") and is lost.
+   * Import photos one by one (Tropy answers when an import has finished),
+   * then let Troparcel take them in. Tropy titles an item after its file; an
+   * edit made before every member's Troparcel has read that title is a
+   * conflict, by design. Nothing outside Tropy shows when it has, so: wait
+   * well past `localDebounce`.
    */
   async importPhotos(files) {
     for (let file of files) {
       let before = (await this.api.items()).length
-      await until(`${this.name} to import ${path.basename(file)}`, async () => {
-        if ((await this.api.items()).length > before) return true
-        await this.api.importFiles([file])
-        await sleep(1500)
-        return (await this.api.items()).length > before
-      }, { timeout: 60000, every: 500 })
+      await this.api.importFiles([file])
+      await until(`${this.name} to import ${path.basename(file)}`, async () =>
+        (await this.api.items()).length > before)
     }
+    await sleep(1500)
   }
 
   async stop() {
     if (!this.proc) return
     try { process.kill(-this.proc.pid, 'SIGTERM') } catch { /* gone */ }
-    killMatching(`--data=${this.dataDir}`, 'SIGTERM')
-    await sleep(2000)
-    killMatching(`--data=${this.dataDir}`, 'SIGKILL')
+    let marker = `--data=${this.dataDir}`
+    killMatching(marker, 'SIGTERM')
+    await until(`${this.name} to close`, () => killMatching(marker, 0) === 0, { timeout: 2000, every: 100 }).catch(() => {})
+    killMatching(marker, 'SIGKILL')
     this.proc = null
   }
 
@@ -315,12 +329,6 @@ class TropyInstance {
   }
 }
 
-/**
- * A peer with no Tropy: a Yjs document on the server, written through
- * crdt-schema exactly as a Troparcel instance would. It can write what
- * Tropy's HTTP API cannot create (selections, transcriptions on 1.17,
- * templates, lists), so every kind of entity is exercised end to end.
- */
 /** The test driver plugin in one Tropy (test/e2e/driver): its state, its commands. */
 class Driver {
   constructor(port) {
@@ -352,157 +360,50 @@ class Driver {
   exportItems(items, plugin) { return this.post('/export', { items, plugin }) }
 }
 
-class SyntheticPeer {
-  constructor(serverUrl, room, userId) {
-    let Y = require('yjs')
-    let { WebsocketProvider } = require('y-websocket')
-    this.userId = userId
-    this.schema = require('../../src/crdt-schema')
-    this.doc = new Y.Doc()
-    this.provider = new WebsocketProvider(serverUrl, room, this.doc, {
-      WebSocketPolyfill: require('ws'), connect: true
-    })
-    this.seq = 0
-  }
-
-  identityOf(checksum) { return SyntheticPeer.identityOf([checksum]) }
-
-  connected() {
-    return until('synthetic peer to connect', () => this.provider.wsconnected && this.provider.synced)
-  }
-
-  /** Identity of the item whose photos have these checksums. */
-  static identityOf(checksums) {
-    return require('../../src/identity').computeIdentity({ photo: checksums.map(checksum => ({ checksum })) })
-  }
-
-  write(fn) {
-    this.doc.transact(() => fn(this.schema, this.userId, ++this.seq))
-  }
-
-  destroy() {
-    this.provider.destroy()
-    this.doc.destroy()
-  }
-}
-
 /**
- * A member with no Tropy in a shared folder: writes their one JSON file as
- * FolderRoom does (src/folder-room/plan.js lists the entries). `schema` has
- * SyntheticPeer's calls, so a test can write to either kind of room.
+ * A member with no Tropy: writes their file in the shared folder as
+ * FolderRoom does (src/folder-room/plan.js lists the entries). Call the
+ * setters, then save(). `photo` is a photo's checksum.
  */
-class MemberFile {
-  constructor(folder, userId) {
-    let { Folder } = require('../../src/folder-room/folder')
-    this.userId = userId
-    this.folder = new Folder(folder, `${userId}~scripted`, userId)
+class ScriptedMember {
+  constructor(folder, name) {
+    this.name = name
+    this.folder = new Folder(folder, `${name}~scripted`, name)
     this.entries = {}
-    let set = (key, v) => { this.entries[key] = { at: ((this.entries[key] || {}).at || 0) + 1, v } }
-    this.schema = {
-      setNote: (doc, c, uuid, { html }) => set(`note ${uuid}`, { on: `p:${c}`, html }),
-      removeNote: (doc, c, uuid) => { delete this.entries[`note ${uuid}`] },
-      setMetadata: (doc, c, prop, { text }) => set(`field i:${c} ${prop}`, { text, type: 'http://www.w3.org/2001/XMLSchema#string' }),
-      setTag: (doc, c, { name }) => set(`tag i:${c} ${name.toLowerCase()}`, { name, color: null }),
-      setTranscription: (doc, c, uuid, { text }) => set(`transcription ${uuid}`, { on: `p:${c}`, text, data: null })
-    }
   }
 
-  /** What this room calls the item of the photo `checksum`. */
-  identityOf(checksum) { return checksum }
+  set(key, v) { this.entries[key] = { at: ((this.entries[key] || {}).at || 0) + 1, v } }
+  setNote(photo, uuid, html) { this.set(`note ${uuid}`, { on: `p:${photo}`, html }) }
+  removeNote(uuid) { delete this.entries[`note ${uuid}`] }
+  setField(photo, prop, text) { this.set(`field i:${photo} ${prop}`, { text, type: 'http://www.w3.org/2001/XMLSchema#string' }) }
+  setTag(photo, name) { this.set(`tag i:${photo} ${name.toLowerCase()}`, { name, color: null }) }
+  setTranscription(photo, uuid, text) { this.set(`transcription ${uuid}`, { on: `p:${photo}`, text, data: null }) }
 
-  async connected() { this.write(() => {}) }
-
-  write(fn) {
-    fn(this.schema, this.userId)
-    this.folder.write({ entries: this.entries, items: {} })
-  }
-
-  destroy() {}
+  async save() { this.folder.write({ entries: this.entries, items: {} }) }
 }
 
-/**
- * A peer with no Tropy in an ENCRYPTED shared folder: the file transport over
- * this member's own copy of the folder, writing as SyntheticPeer does.
- */
-class FolderPeer {
-  constructor(folder, room, userId) {
-    let Y = require('yjs')
-    let { FileAdapter } = require('../../src/adapters/file')
-    this.userId = userId
-    this.schema = require('../../src/crdt-schema')
-    this.doc = new Y.Doc()
-    let quiet = { info() {}, debug() {}, warn() {}, error() {} }
-    this.adapter = new FileAdapter(this.doc, { syncDir: folder, room, peerId: userId, filePollInterval: 2000 }, quiet)
-    this.seq = 0
-  }
-
-  identityOf(checksum) { return SyntheticPeer.identityOf([checksum]) }
-
-  connected() { return this.adapter.connect() }
-
-  write(fn) {
-    this.doc.transact(() => fn(this.schema, this.userId, ++this.seq))
-  }
-
-  destroy() {
-    this.adapter.disconnect()
-    this.doc.destroy()
-  }
+/** What each member's file in `folder` says: name → entries. */
+function sharedIn(folder) {
+  return Object.fromEntries(new Folder(folder, 'reader', 'reader').read().files.map(f => [nameOf(f.name), f.entries]))
 }
 
 class Run {
   constructor(label = 'run') {
     // E2E_DIR moves the runs, e.g. off a busy disk: each Tropy writes its
     // database there, and a timing measures that disk as much as Troparcel.
-    this.dir = path.join(process.env.E2E_DIR || path.join(ROOT, '.e2e'), `${label}-${Date.now()}`)
+    let runs = process.env.E2E_DIR || path.join(ROOT, '.e2e')
+    fs.mkdirSync(runs, { recursive: true })
+    this.dir = fs.mkdtempSync(path.join(runs, `${label}-${Date.now()}-`)) // two may start in one millisecond
     this.photosDir = path.join(this.dir, 'photos')
     this.instances = []
-    this.server = null
     fs.mkdirSync(this.photosDir, { recursive: true })
   }
 
-  /** Start the server; started again, it keeps its port, so connection strings still work. */
-  async startServer() {
-    this.serverPort = this.serverPort || await freePort()
-    let out = fs.openSync(path.join(this.dir, 'server.log'), 'a')
-    this.server = spawn('node', [path.join(ROOT, 'server', 'index.js')], {
-      env: {
-        ...process.env,
-        PORT: String(this.serverPort),
-        HOST: '127.0.0.1',
-        PERSISTENCE_DIR: path.join(this.dir, 'server-data')
-      },
-      stdio: ['ignore', out, out]
-    })
-    let server = this.server
-    process.on('exit', () => { if (server.exitCode === null) server.kill('SIGKILL') })
-    await until('server', async () =>
-      (await fetch(`http://127.0.0.1:${this.serverPort}/health`)).ok)
-    this.serverUrl = `ws://127.0.0.1:${this.serverPort}`
-    return this
-  }
-
-  /** Stop the server, as a crash or a network outage would. Its data stays. */
-  async stopServer() {
-    let server = this.server
-    if (!server) return
-    this.server = null
-    let exited = new Promise(r => server.once('exit', r))
-    server.kill('SIGKILL')
-    await exited
-  }
-
-  peer(userId) {
-    let p = new SyntheticPeer(this.serverUrl, this.room, userId)
-    this.peers = (this.peers || []).concat(p)
-    return p
-  }
-
-  /** A scripted member on `folder`, this member's copy of the shared folder. */
-  folderPeer(userId, folder, { encrypted = false } = {}) {
-    let p = encrypted ? new FolderPeer(folder, this.room, userId) : new MemberFile(folder, userId)
-    this.peers = (this.peers || []).concat(p)
-    return p
+  /** A new shared folder. */
+  room(name) {
+    let dir = path.join(this.dir, name)
+    fs.mkdirSync(dir)
+    return dir
   }
 
   tropy(name, options, extraEntries, more) {
@@ -516,19 +417,21 @@ class Run {
   }
 
   async stop() {
-    for (let p of this.peers || []) p.destroy()
     await Promise.all(this.instances.map(t => t.stop()))
-    if (this.server) {
-      this.server.kill('SIGTERM')
-      this.server = null
-    }
   }
 }
 
-/** Bundle the plugin: into ./index.js, or into TROPARCEL_BUNDLE when set. */
+/**
+ * Bundle the plugin: into TROPARCEL_BUNDLE when set, else into a file of this
+ * process's own, so that test files running side by side do not overwrite the
+ * bundle another is installing.
+ */
 function build() {
-  let out = process.env.TROPARCEL_BUNDLE ? [`--outfile=${process.env.TROPARCEL_BUNDLE}`] : []
-  execFileSync('node', ['esbuild.config.mjs', ...out], { cwd: ROOT, stdio: 'ignore' })
+  if (!process.env.TROPARCEL_BUNDLE) {
+    bundle = path.join(ROOT, '.e2e', `bundle-${process.pid}.js`)
+    process.on('exit', () => fs.rmSync(bundle, { force: true }))
+  }
+  execFileSync('node', ['esbuild.config.mjs', `--outfile=${bundle}`], { cwd: ROOT, stdio: 'ignore' })
 }
 
-module.exports = { Run, SyntheticPeer, FolderPeer, build, until, sleep }
+module.exports = { Run, ScriptedMember, sharedIn, build, until, sleep }

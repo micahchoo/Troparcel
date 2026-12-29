@@ -16,13 +16,11 @@ const { Run, build, until } = require('./harness')
 test('File > Export publishes IIIF', { timeout: 300000 }, async (t) => {
   build()
   let run = new Run('iiif')
-  run.room = `iiif-${Date.now()}`
   t.after(() => run.stop())
-  await run.startServer()
 
   let site = path.join(run.dir, 'site')
   let alice = run.tropy('alice', {
-    connection: `troparcel://ws/${run.serverUrl.replace('ws://', '')}/${run.room}`,
+    connection: run.room('letters'),
     userId: 'alice', dataDir: run.dir
   }, [{
     plugin: 'troparcel', name: 'Publish',

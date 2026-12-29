@@ -20,7 +20,8 @@ const path = require('node:path')
 
 const TROPY_ROOT = process.env.TROPY_SRC || path.resolve(__dirname, '..', '..', '..', 'tropy')
 const SRC = path.join(TROPY_ROOT, 'src')
-const test = fs.existsSync(path.join(SRC, 'constants')) ? nodeTest : nodeTest.skip
+// Asked for by name, a checkout without src/constants is drift: fail, do not skip.
+const test = process.env.TROPY_SRC || fs.existsSync(path.join(SRC, 'constants')) ? nodeTest : nodeTest.skip
 
 // Tropy 1.18 moved the view, the search result and commands into src/slices.
 const MODERN = fs.existsSync(path.join(SRC, 'slices', 'qr.js'))

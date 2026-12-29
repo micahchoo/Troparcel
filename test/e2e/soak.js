@@ -6,23 +6,16 @@
  *
  *   SOAK_MINUTES=30 E2E_DIR=~/.cache/troparcel-e2e npm run soak
  *
- * Three real Tropy instances (alice, bob, carol) and two synthetic members
- * writing straight to the room (dave, erin) share one overlay room, with
- * Share deletions on. Every 1–3 s one of them makes a random change: a
- * note, a field, a tag, a transcription, or deleting a note of their own.
- * Now and then a Tropy restarts, and now and then the server is down for
- * 20 s, so everyone works offline and catches up.
+ * Three real Tropy instances (alice, bob, carol) and two scripted members
+ * (dave, erin) share one room, with Share deletions on. Every 1–3 s one of
+ * them makes a random change: a note, a field, a tag, a transcription, or
+ * deleting a note of their own. Now and then a Tropy restarts.
  *
- * SOAK_TRANSPORT=folder runs the same group on a shared folder instead of
- * a server: each member has their own copy of the folder, and a simulated
- * sync app (test/e2e/sync-app.js) carries each member's file to the others
- * late, out of order, sometimes half-written or as a conflicted copy. An
- * outage is then a sync app offline: one member's for 20–40 s, or
- * everyone's.
- *
- * SOAK_KEY=1 encrypts the room, the synthetic members' writes included.
- * At the end a reader without the key opens the room and searches it for
- * every text the run wrote: none may be readable.
+ * Each member has their own copy of the shared folder, and a simulated sync
+ * app (sync-app.js) carries each member's file to the others late, out of
+ * order, sometimes half-written or as a conflicted copy. Now and then a
+ * sync app is offline for 20 s, one member's or everyone's, so people work
+ * on and catch up.
  *
  * SOAK_PHOTOS=1 makes it a project room. alice starts with the photos;
  * bob's and carol's projects start empty and must receive every item, and
@@ -43,21 +36,18 @@
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
-const { Run, build, until, sleep } = require('./harness')
+const { Run, ScriptedMember, build, until, sleep } = require('./harness')
 const { SyncApp } = require('./sync-app')
 const { read, summarize } = require('./timeline')
 
 const MINUTES = Number(process.env.SOAK_MINUTES) || 20
-const FOLDER = process.env.SOAK_TRANSPORT === 'folder'
 const MEMBERS = ['alice', 'bob', 'carol', 'dave', 'erin']
-const { RoomKey } = require('../../src/room-key')
-const KEY = process.env.SOAK_KEY === '1' ? RoomKey.generate() : null
 const PROJECT = process.env.SOAK_PHOTOS === '1'
 const PHOTOS = 12
 const DC = 'http://purl.org/dc/elements/1.1/'
 const FIELD = { alice: `${DC}title`, bob: `${DC}description`, carol: `${DC}subject`, dave: `${DC}creator`, erin: `${DC}publisher` }
-// Troparcel's author line on a collaborator's note (6.1+, and 6.0's)
-const FOOTER = /\s*(?:— (?:withdrawn by )?[^\n]*|\[troparcel:[^\]]*\])\s*$/
+// Troparcel's author line on a collaborator's note
+const FOOTER = /\s*— [^\n]*\s*$/
 
 const rand = n => Math.floor(Math.random() * n)
 const pick = list => list[rand(list.length)]
@@ -70,7 +60,6 @@ const tagName = () => `tag-${(++tagSeq).toString(36)}`
 async function main() {
   build()
   let run = new Run('soak')
-  run.room = `soak-${Date.now()}`
   let started = Date.now()
   let log = (...a) => console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(5)} s`, ...a)
   let ledger = { notes: new Map(), fields: new Map(), tags: new Map(), transcriptions: new Map() }
@@ -78,23 +67,13 @@ async function main() {
   let app = null
 
   try {
-    // Each member's copy of the shared folder, in folder mode
     let folders = new Map(MEMBERS.map(m => [m, path.join(run.dir, 'sync', m)]))
-    let connectionOf
-    if (FOLDER) {
-      for (let dir of folders.values()) fs.mkdirSync(dir, { recursive: true })
-      app = new SyncApp(folders)
-      app.start()
-      connectionOf = name => ({ connection: folders.get(name), room: run.room, filePollInterval: 2000 })
-    } else {
-      await run.startServer()
-      let connection = `troparcel://ws/${run.serverUrl.replace('ws://', '')}/${run.room}`
-      connectionOf = () => ({ connection })
-    }
+    for (let dir of folders.values()) fs.mkdirSync(dir, { recursive: true })
+    app = new SyncApp(folders)
+    app.start()
     let tropys = ['alice', 'bob', 'carol'].map(name => run.tropy(name, {
-      ...connectionOf(name), userId: name, syncDeletions: true, debug: true,
-      ...(KEY ? { roomKey: KEY } : {}), ...(PROJECT ? { sharePhotos: true } : {}),
-      localDebounce: 300, remoteDebounce: 200, safetyNetInterval: 10, dataDir: run.dir
+      connection: folders.get(name), userId: name, syncDeletions: true, sharePhotos: PROJECT,
+      localDebounce: 300, filePollInterval: 2000, dataDir: run.dir
     }))
     let files = Array.from({ length: PHOTOS }, (_, i) => run.photo(1000 + i))
     let checksums = files.map(f => crypto.createHash('md5').update(fs.readFileSync(f)).digest('hex'))
@@ -116,11 +95,10 @@ async function main() {
         for (let i = 0; i < files.length; i++) await importOne(t, files[i], checksums[i])
       }
     }
-    let peers = ['dave', 'erin'].map(name => FOLDER ? run.folderPeer(name, folders.get(name), { encrypted: !!KEY }) : run.peer(name))
-    if (KEY) for (let p of peers) p.schema.setRoomKey(p.doc, new RoomKey(KEY))
-    for (let p of peers) await p.connected()
-    log(`${tropys.length} Tropys and ${peers.length} synthetic members on ${PHOTOS} photos, ` +
-      `${FOLDER ? 'a shared folder' : 'a server'}; soaking for ${MINUTES} min`)
+    let peers = ['dave', 'erin'].map(name => new ScriptedMember(folders.get(name), name))
+    for (let p of peers) await p.save()
+    log(`${tropys.length} Tropys and ${peers.length} scripted members on ${PHOTOS} photos; ` +
+      `soaking for ${MINUTES} min`)
 
     // checksum → { item, photo } in one Tropy (ids survive a restart). Read
     // again when a checksum is missing: in a project room items keep arriving.
@@ -159,7 +137,7 @@ async function main() {
       let text = `${member}-${word()}`
       let key = `${c}|${text}`
       let tropy = tropys.find(t => t.name === member)
-      let peer = peers.find(p => p.userId === member)
+      let peer = peers.find(p => p.name === member)
 
       if (kind === 'delete' && own.length === 0) kind = 'note'
       if (tropy) {
@@ -186,28 +164,27 @@ async function main() {
           ledger.notes.get(`${victim.checksum}|${victim.text}`).deleted = true
         }
       } else {
-        let identity = peer.identityOf(c)
         if (kind === 'note') {
-          let uuid = `n_${member}-${word()}`
-          peer.write((s, me, seq) => s.setNote(peer.doc, identity, uuid, { text, html: `<p>${text}</p>`, photo: c }, me, seq))
+          let uuid = `${member}-${word()}`
+          peer.setNote(c, uuid, `<p>${text}</p>`)
           own.push({ text, uuid, checksum: c })
           ledger.notes.set(key, { text, author: member, checksum: c, deleted: false })
         } else if (kind === 'field') {
-          peer.write((s, me, seq) => s.setMetadata(peer.doc, identity, FIELD[member], { text }, me, seq))
+          peer.setField(c, FIELD[member], text)
           ledger.fields.set(`${c}|${FIELD[member]}`, text)
         } else if (kind === 'tag') {
           let name = tagName()
-          peer.write((s, me, seq) => s.setTag(peer.doc, identity, { name }, me, seq))
+          peer.setTag(c, name)
           ledger.tags.set(`${c}|${name}`, true)
         } else if (kind === 'transcription') {
-          peer.write((s, me, seq) => s.setTranscription(peer.doc, identity, `t_${member}-${word()}`, { text, photo: c }, me, seq))
+          peer.setTranscription(c, `${member}-${word()}`, text)
           ledger.transcriptions.set(`${c}|${text}`, true)
         } else {
           let victim = own.splice(rand(own.length), 1)[0]
-          let at = peer.identityOf(victim.checksum) // the note's own item
-          peer.write((s, me, seq) => s.removeNote(peer.doc, at, victim.uuid, me, seq))
+          peer.removeNote(victim.uuid)
           ledger.notes.get(`${victim.checksum}|${victim.text}`).deleted = true
         }
+        await peer.save()
       }
     }
 
@@ -226,11 +203,8 @@ async function main() {
         nextRestart = Date.now() + 90000 + rand(90000)
       }
       if (Date.now() > nextOutage) {
-        let offline = FOLDER ? pick([...MEMBERS, 'everyone']) : null
-        if (!FOLDER) {
-          log('server down for 20 s; everyone keeps working')
-          await run.stopServer()
-        } else if (offline === 'everyone') {
+        let offline = pick([...MEMBERS, 'everyone'])
+        if (offline === 'everyone') {
           log('every sync app offline for 20 s; everyone keeps working')
           app.pauseAll()
         } else {
@@ -243,8 +217,7 @@ async function main() {
           try { await opFor(member); counts.ops++ } catch (err) { counts.failed++; log(`op failed (${member}): ${err.message}`) }
           await sleep(1000 + rand(2000))
         }
-        if (FOLDER) app.resumeAll()
-        else await run.startServer()
+        app.resumeAll()
         counts.outages++
         nextOutage = Date.now() + 120000 + rand(120000)
       }
@@ -263,9 +236,8 @@ async function main() {
         if (!photo) continue
         let notes = (photo.notes || []).map(id => s.notes[id]).filter(Boolean)
           .map(n => String(n.text || ''))
-          .filter(tx => !/withdrawn by|retracted by/.test(tx)) // before FOOTER strips the words
           .map(tx => tx.replace(FOOTER, '').trim())
-        let tags = (item.tags || []).map(id => s.tags[id] && s.tags[id].name).filter(n => n && !n.startsWith('@'))
+        let tags = (item.tags || []).map(id => s.tags[id] && s.tags[id].name).filter(Boolean)
         let meta = s.metadata[item.id] || {}
         let fields = Object.fromEntries(Object.values(FIELD).map(f => [f, meta[f] ? meta[f].text : null]))
         let transcriptions = (photo.transcriptions || []).map(id => s.transcriptions[id]).filter(Boolean).map(tr => tr.text)
@@ -321,38 +293,8 @@ async function main() {
       await until('every Tropy to hold what the ledger says', check, { timeout: 300000, every: 10000 })
     } catch { /* report below */ }
 
-    if (KEY) {
-      // The room as someone without the key holds it: one Yjs update, whose
-      // strings are plain UTF-8, searched for every text the run wrote.
-      let Y = require('yjs')
-      let doc = new Y.Doc()
-      if (FOLDER) {
-        let dir = path.join(folders.get('alice'), run.room)
-        for (let name of fs.readdirSync(dir)) {
-          if (name.endsWith('.yjs')) Y.applyUpdate(doc, new Uint8Array(fs.readFileSync(path.join(dir, name))))
-        }
-      } else {
-        let { WebsocketProvider } = require('y-websocket')
-        let provider = new WebsocketProvider(run.serverUrl, run.room, doc, { WebSocketPolyfill: require('ws') })
-        await until('a reader without the key to receive the room', () => provider.synced)
-        provider.destroy()
-      }
-      let bytes = Buffer.from(Y.encodeStateAsUpdate(doc))
-      let texts = [
-        ...[...ledger.notes.values()].map(n => n.text),
-        ...ledger.fields.values(),
-        ...[...ledger.tags.keys(), ...ledger.transcriptions.keys()].map(k => k.slice(k.indexOf('|') + 1))
-      ]
-      let readable = texts.filter(tx => bytes.includes(Buffer.from(tx)))
-      log(`encrypted room: ${bytes.length} bytes, ${texts.length} texts searched, ${readable.length} readable`)
-      if (bytes.length < 1000) problems.push('the reader without the key received almost nothing, so the search proves nothing')
-      for (let tx of readable.slice(0, 20)) problems.push(`readable without the key: ${tx}`)
-    }
-
     for (let t of tropys) {
-      // The outages are the soak's own; a Tropy saying it lost the server is right.
-      let outage = /lost connection, will retry|connection error: connect ECONNREFUSED/
-      for (let p of t.problems()) if (!outage.test(p)) problems.push(`${t.name} logged: ${p}`)
+      for (let p of t.problems()) problems.push(`${t.name} logged: ${p}`)
       let s = summarize(read(t.timelineFile))
       if (/errored actions: (?!none)/.test(s)) problems.push(`${t.name}: the observer recorded failed commands (see ${t.timelineFile})`)
     }

@@ -2,7 +2,7 @@
 
 /**
  * The dashboard in real Tropy: a newcomer sets up through it, it reports
- * the connection, a conflict is settled from it, and only this computer,
+ * the room, a conflict is settled from it, and only this computer,
  * with the secret address, can use it.
  */
 
@@ -11,7 +11,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
-const { Run, SyntheticPeer, build, until, sleep } = require('./harness')
+const { Run, ScriptedMember, sharedIn, build, until } = require('./harness')
 
 /** A GET with a Host header of our choosing (fetch will not send one). */
 function getWithHost(url, host) {
@@ -45,14 +45,9 @@ async function dashboardOf(dir) {
 test('the dashboard: setup, status, conflicts, and only for this computer', { timeout: 400000 }, async (t) => {
   build()
   let run = new Run('dashboard')
-  run.room = `dash-${Date.now()}`
   t.after(() => run.stop())
-  await run.startServer()
-  let connection = `troparcel://ws/${run.serverUrl.replace('ws://', '')}/${run.room}`
-  let rooms = async () => {
-    let body = await (await fetch(`http://127.0.0.1:${run.serverPort}/api/rooms`)).json()
-    return Object.fromEntries(body.rooms.map(r => [r.name, r.connections]))
-  }
+  let room = run.room('letters')
+  let connection = `troparcel://file${room}`
 
   await t.test('a newcomer sets Troparcel up from the dashboard, no restart', async () => {
     let dir = path.join(run.dir, 'dave-data')
@@ -68,40 +63,38 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
 
     let ok = await dash.act('setup', { connection, userId: 'dave' })
     assert.equal(ok.ok, true, JSON.stringify(ok))
-    await until('dave to join the room', async () => (await rooms())[run.room] > 0, { timeout: 60000 })
+    await until('dave to join the room', () => 'dave' in sharedIn(room), { timeout: 60000 })
     let after = await until('the dashboard to report it', async () => {
       try { let st = await (await dashboardOf(dir)).status(); return st.engine ? st : null } catch { return null }
     }, { timeout: 30000 })
     assert.equal(after.configured, true)
-    assert.equal(after.engine.room, run.room)
+    assert.equal(after.engine.room, 'letters')
     assert.equal(after.engine.user, 'dave')
     let config = JSON.parse(fs.readFileSync(path.join(dave.dataDir, 'plugins', 'config.json'), 'utf8'))
     assert.equal(config[0].options.connection, connection)
     await dave.stop()
   })
 
-  await t.test('a newcomer starts a private project room in a folder of their choosing', async () => {
+  await t.test('a newcomer starts a project room in a folder of their choosing', async () => {
     let dir = path.join(run.dir, 'erin-data')
     let share = path.join(run.dir, 'share')
     fs.mkdirSync(share, { recursive: true })
     let erin = run.tropy('erin', { dataDir: dir })
     await erin.start()
     let dash = await dashboardOf(dir)
-    let res = await dash.act('create-room', { path: share, room: 'tropy-ledgers', userId: 'erin', photos: true, encrypt: true })
+    let res = await dash.act('create-room', { path: share, room: 'tropy-ledgers', userId: 'erin', photos: true })
     assert.equal(res.ok, true, JSON.stringify(res))
     assert.ok(fs.statSync(path.join(share, 'tropy-ledgers')).isDirectory())
     let s = await until('the page to offer the invite', async () => {
       try { let st = await (await dashboardOf(dir)).status(); return st.invite ? st : null } catch { return null }
     }, { timeout: 30000 })
-    assert.match(s.invite.text, /^troparcel:\/\/folder\/tropy-ledgers\?photos=1&key=[A-Za-z0-9_-]{43}$/)
-    assert.equal(s.invite.encrypted, true)
+    assert.match(s.invite.text, /^troparcel:\/\/folder\/tropy-ledgers\?photos=1$/)
     assert.match(s.invite.how, /troparcel:\/\/file\//, 'says how a member whose copy is elsewhere names it')
     await erin.stop()
   })
 
   let dir = path.join(run.dir, 'alice-data')
-  // alice shares her changes only every 8 s, so carol's can cross hers: a real conflict
-  let alice = run.tropy('alice', { connection, userId: 'alice', dataDir: dir, localDebounce: 8000, remoteDebounce: 200, safetyNetInterval: 600 })
+  let alice = run.tropy('alice', { connection, userId: 'alice', dataDir: dir, localDebounce: 300, filePollInterval: 500 })
   await alice.start()
   await alice.importPhotos([run.photo(1)])
   let [item] = await alice.api.items()
@@ -112,17 +105,21 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
 
   await t.test('it reports the connection and the room', async () => {
     let s = await until('connected', async () => { let st = await dash.status(); return st.engine && st.engine.state === 'connected' ? st : null }, { timeout: 30000 })
-    assert.equal(s.engine.room, run.room)
-    assert.match(s.invite.text, /^troparcel:\/\/ws\//)
+    assert.equal(s.engine.room, 'letters')
+    assert.equal(s.invite.text, 'troparcel://folder/letters')
+    assert.deepEqual(s.engine.members.map(m => m.name), ['dave'])
   })
 
   await t.test('a conflict appears there, and "use theirs" settles it', async () => {
+    let title = () => sharedIn(room).alice[`field i:${checksum} ${TITLE}`]
     await alice.api.saveData(item.id, { [TITLE]: 'Letter, page 1 (alice)' })
-    await sleep(10000) // alice's value reaches the room and becomes her base
+    let { at } = await until('alice’s title in the folder', title)
+    // carol saw the same title and changed it at the same moment as alice
     await alice.api.saveData(item.id, { [TITLE]: 'Letter, first page (alice again)' })
-    let carol = run.peer('carol')
-    await carol.connected()
-    carol.write((s, me, seq) => s.setMetadata(carol.doc, SyntheticPeer.identityOf([checksum]), TITLE, { text: 'Letter to Castlereagh (carol)' }, me, seq))
+    await until('her second title', () => title().at === at + 1)
+    let carol = new ScriptedMember(room, 'carol')
+    for (let n = 0; n <= at; n++) carol.setField(checksum, TITLE, 'Letter to Castlereagh (carol)')
+    await carol.save()
     let c = await until('the conflict to show', async () => (await dash.status()).engine.conflicts[0], { timeout: 30000 })
     assert.equal(c.field, TITLE)
     assert.match(c.remoteValue, /carol/)
