@@ -7,6 +7,8 @@
 - Fixed: a tag or list you took an item off, while a colleague had just put it
   on again, stayed off for you alone until something else changed. This was a
   known limit of 7.0.0.
+- Fixed: after one of you split or merged a shared item, titles, tags and lists
+  landed on the wrong part, for everyone. This was a known limit of 7.0.0.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

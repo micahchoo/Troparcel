@@ -18,7 +18,7 @@ Each row is a test you can run, in real Tropy.
 
 ## Next
 
-1. **7.0.1: split and merged items.** Today their titles, fields, tags and lists can land on the wrong part, for everyone. While two people group the same photos differently, those will stop travelling between them.
+1. **7.0.1: split and merged items.** The fix is done and waits for its release: while two people group the same photos differently, fields, tags and lists of those items stop travelling between them, and the page says so. Everyone in a group must update.
 2. **Shorter stops in large projects.** At about 10,000 items, Tropy can stop for a second or more while Troparcel works.
 3. **Repair a damaged photo** in the shared folder. Today its item waits.
 4. **Tropy 1.18:** run every test again when it is released.
