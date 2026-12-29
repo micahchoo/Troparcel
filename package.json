@@ -1,7 +1,7 @@
 {
   "name": "troparcel",
   "productName": "Troparcel",
-  "version": "6.1.0",
+  "version": "7.0.0",
   "description": "Collaboration for Tropy: share notes, tags, metadata, selections, transcriptions and lists with your team, through a folder you already sync. Photos stay on each computer, unless the group shares them too.",
   "author": "Micah",
   "license": "AGPL-3.0",
@@ -17,7 +17,7 @@
   "main": "index.js",
   "scripts": {
     "build": "node esbuild.config.mjs",
-    "pack": "node esbuild.config.mjs && zip -r troparcel.zip package.json index.js icon.svg",
+    "pack": "node esbuild.config.mjs && rm -rf .pack troparcel.zip && mkdir -p .pack/troparcel && cp package.json index.js icon.svg .pack/troparcel && cd .pack && zip -r ../troparcel.zip troparcel && cd .. && rm -rf .pack",
     "watch": "node esbuild.config.mjs --watch",
     "test": "node --test --import ./test/setup.js \"test/*.test.js\" \"test/scenarios/*.test.js\"",
     "e2e": "node --test --test-concurrency=4 \"test/e2e/*.e2e.js\"",
