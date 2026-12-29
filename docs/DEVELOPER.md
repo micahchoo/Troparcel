@@ -40,6 +40,7 @@ Tropy project window                    the shared folder
 | `folder-room/member-file.js` | The bytes of one file: pack, and unpack with every check |
 | `folder-room/keys.js` | A person's signing key, and a private room's keys |
 | `folder-room/photos.js`, `item-jsonld.js` | Project rooms: photos out, missing items in |
+| `folder-room/at-once.js` | Copies photos one at a time, or two while the drive is quick |
 | `folder-room/copies.js` | Copies of what a round replaces |
 | `photo-name.js` | A photo's name in every Tropy: its checksum, and its page in a PDF |
 | `note-footer.js` | The "— alice" line of a received note |
@@ -130,7 +131,7 @@ CI (`.github/workflows/test.yml`) runs `npm test` against Tropy 1.17.3 and `main
 
 `npm run build` bundles `src/plugin.js` and its dependencies into `index.js` (esbuild, CommonJS, Node target). `npm run pack` makes `troparcel.zip` with the three files Tropy needs, `package.json`, `index.js` and `icon.svg`, in a folder `troparcel`. Without that folder, Tropy does not find the plugin.
 
-The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.0.1` to the address for a release. So `main` must always work.
+The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.1.0` to the address for a release. So `main` must always work.
 
 To release:
 
