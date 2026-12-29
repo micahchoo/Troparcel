@@ -17,6 +17,9 @@
   Your old values then went out as your own edits and replaced your colleagues'
   newer ones, for everyone. A field now counts as received only once it is
   saved, and one that could not be saved is tried again.
+- Fixed: when Tropy's database could not delete a note that its author had deleted
+  or changed, the old note came back when the project was opened again, and
+  stayed. It is now tried again until it is gone.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
@@ -39,6 +42,11 @@
   its name was cut or misread, and so was one pasted with curly quotes.
 - Fixed: a new room could connect to a folder of the same name in another sync
   app.
+- Fixed: a colleague's change could stay unseen until their next one, when another
+  program held their file just as it was read, when the file was gone for a
+  moment, or when two changes came within two seconds on a drive that keeps times
+  in whole seconds.
+- When the shared folder has not answered for half a minute, the setup page says so.
 - Fixed: the installer replaced Tropy's plugin settings when it could not read
   them. It now stops and changes nothing.
 - Fixed: in a PDF, notes, selections and fields on any page arrived on the last

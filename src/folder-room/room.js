@@ -17,6 +17,7 @@ const SETTING = {
 }
 const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
+const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
 
 /**
@@ -79,6 +80,7 @@ class FolderRoom {
     clearTimeout(this.next)
     this.forgetTimers()
     clearInterval(this.poll)
+    clearTimeout(this.silence)
     if (this.unsubscribe) this.unsubscribe()
     await this.queue
     if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
@@ -135,7 +137,13 @@ class FolderRoom {
   async look() {
     if (this.stopping || !this.sync) return true
     let { folder, photos } = this.sync
-    return await folder.changed() || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+    this.silence = setTimeout(() => {
+      this.state = 'offline'
+      this.seen = null // in step again only after a whole round
+      this.journal.problem(`The shared folder “${folder.dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
+    }, SILENCE)
+    let changed = await folder.changed().finally(() => clearTimeout(this.silence))
+    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
