@@ -46,7 +46,7 @@ function status(plugin) {
     options: { connection: o.connectionGiven || '', userId: o.userId || '' },
     syncRoots: syncRoots(),
     invite: configured(o) ? invite(o) : null,
-    engine: plugin.engine && plugin.engine.ready ? plugin.engine.dashboardStatus() : null,
+    engine: plugin.engine && plugin.engine.dashboardStatus(),
     problems: plugin.journal.problems()
   }
 }
@@ -138,7 +138,7 @@ async function perform(plugin, action, input) {
     }
     case 'resolve':
       if (!engine) throw new Error('Troparcel is not connected yet.')
-      await engine.resolveConflict(input.identity, input.field, input.choice)
+      await engine.resolveConflict(input.key, input.choice)
       return input.choice === 'theirs' ? 'Their value is in your project now.' : 'Your value is being sent to the group.'
     case 'share':
       if (!engine) throw new Error('Troparcel is not connected yet.')
@@ -160,7 +160,7 @@ async function perform(plugin, action, input) {
  */
 function writeSettings(plugin, changes) {
   let file = plugin.configFile()
-  if (!file || !fs.existsSync(file)) throw new Error('Could not find Tropy’s plugin settings. Change them in Preferences › Plugins instead.')
+  if (!fs.existsSync(file)) throw new Error('Could not find Tropy’s plugin settings. Change them in Preferences › Plugins instead.')
   let config = JSON.parse(fs.readFileSync(file, 'utf8'))
   let mine = JSON.stringify(plugin.rawOptions || {})
   let entry = config.find(e => e.plugin === 'troparcel' && JSON.stringify(e.options || {}) === mine) ||

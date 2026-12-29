@@ -70,7 +70,7 @@ function residentMB(tropy) {
   let out = execFileSync('ps', ['-eo', 'rss=,args='], { encoding: 'utf8' })
   let kb = 0
   for (let line of out.split('\n')) {
-    if (line.includes(`--data=${tropy.dataDir}`) || line.includes(tropy.dataDir)) kb += Number(line.trim().split(/\s+/)[0]) || 0
+    if (line.includes(tropy.dataDir)) kb += Number(line.trim().split(/\s+/)[0]) || 0
   }
   return kb / 1024
 }

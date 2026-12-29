@@ -11,7 +11,7 @@ Tropy project window                    the shared folder
 │   getState/dispatch  │               │ ben~77e0….troparcel  │  and project
 └─────────▲────────────┘               │ photos/<md5>         │
           │ store-adapter.js           └──────────▲───────────┘
-          │ (alone knows Tropy)                   │
+          │ (alone changes Tropy)                 │
    folder-room/tropy.js                    folder-room/folder.js
           └────────── folder-room/sync.js ────────┘
                         one round: read both,
@@ -41,15 +41,15 @@ Tropy project window                    the shared folder
 | `folder-room/copies.js` | Copies of what a round replaces |
 | `photo-name.js` | A photo's name in every Tropy: its checksum, and its page in a PDF |
 | `note-footer.js` | The "— alice" line of a received note |
-| `store-adapter.js`, `tropy-action-types.js` | Every read of Tropy's state and every action dispatched |
+| `store-adapter.js`, `tropy-action-types.js` | Every action dispatched, and most reads of Tropy's state |
 | `sanitize.js` | Note HTML from others |
 | `iiif.js` | Publishing as IIIF |
 
 ## Rules the code depends on
 
-### Only `store-adapter.js` talks to Tropy
+### Only `store-adapter.js` changes Tropy
 
-Tropy offers plugins no API that changes a project. Troparcel uses the project window's Redux store, which is internal and can change in any release. So every state shape it reads and every action it dispatches is in `store-adapter.js`, and every write follows three rules:
+Tropy offers plugins no API that changes a project. Troparcel uses the project window's Redux store, which is internal and can change in any release. So every action it dispatches is in `store-adapter.js` (`tropy.js`, `photos.js` and `room.js` also read the state), and every write follows three rules:
 
 1. **It is a command:** `meta.cmd` set, `meta.done` unset. Tropy's command saga runs only then (`src/sagas/cmd.js`), and only the command writes the database.
 2. **It has no `meta.history`.** A collaborator's change is not the owner's to undo.
@@ -81,7 +81,7 @@ seal(x) = "TPS1" | key id (8) | iv (12) | GCM tag (16) | AES-256-GCM(x)
 
 ### Tropy internals that have bitten
 
-Every one of these was a shipped defect. Each was checked against Tropy's source.
+Each was checked against Tropy's source.
 
 - **A command runs only when `meta.done` is unset.** An action with `done: true` reaches the reducer only: the change shows in the window and is never written to the database.
 - **Payloads are the action creators' shapes.** `metadata.save` takes `{ ids: [...], data }`. `tag.create` asserts a `name` and takes `items`; it assigns its own id. Copy the shape from Tropy's `src/actions/*.js` or `src/slices/*.js`.
@@ -90,9 +90,9 @@ Every one of these was a shipped defect. Each was checked against Tropy's source
 - **`note.create` selects the new note**, which moves the owner's view. `createNote` puts it back inside the same store notification, before React draws; done after an `await`, each note cost two full renders and undid what the owner had just clicked.
 - **`history.tick` with an empty payload crashes Tropy's history reducer** (`canMerge` reads `undo.type`). There is no way to group a cycle into one undo entry; send no history instead.
 - **`dialog.notify` is a modal** that looks up `dialog.notify.<key>` in Tropy's strings. A plugin cannot add strings, so it shows an empty dialog. `dialog.info` and `dialog.warning` do not exist.
+- **A note typed since the project was opened is a live ProseMirror object** in `state.notes`, not JSON: `note.create` and `note.update` keep the editor's own `state`. Call `toJSON()` before you read it. No e2e test types with real keys.
 - **A deleted selection stays in `state.selections`.** Tropy's selections reducer has no delete case; only the photo's `selections` list loses it. Read a photo's children through its lists.
 - **`item.import` with `payload.data` takes Tropy's JSON-LD export** and trusts it: each photo's checksum, mimetype and size come from the JSON, not the file, and no duplicate check runs. `item-jsonld.js` writes full IRIs, so no context is needed. As it starts, Tropy 1.17 also leaves item view and clears the search (`nav.update`); `importItems` puts both back in the same store notification, before React draws.
-- **Tropy's import form is parsed with `qs`**, which turns more than 20 repeated `file` keys into an object; the import then fails inside Tropy. Send 20 at a time.
 - **A note on a selection needs its `photo` too.** Without it Tropy 1.17 ignores `selection` and puts the note on what the person is looking at.
 - **Change a selection with `selection.save`,** never by making it again: notes and transcriptions sit on it.
 - **Tag colours are preset names** (`red`, `green`, …), not hex values.
@@ -104,25 +104,17 @@ Every one of these was a shipped defect. Each was checked against Tropy's source
 
 ## Tests
 
-| Command | What runs | Needs |
-|---|---|---|
-| `npm test` | Unit tests (`test/*.test.js`) and scenarios (`test/scenarios/`) | Node 24 |
-| `TROPY_SRC=<checkout> npm test` | Also `tropy-drift.test.js`: what Troparcel relies on, against Tropy's source | A Tropy checkout |
-| `npm run e2e` | Real Tropy instances, end to end | Flatpak Tropy, `xvfb-run`, `dbus-run-session` |
-| `npm run soak` | A group at random work, with restarts and a sync app that misbehaves | the same |
+[test/README.md](../test/README.md) says what each command runs and needs, what the fake Tropy enforces, and how to look inside a real one.
 
-The scenario tests run real rooms over **fake Tropy stores** (`test/harness/fake-tropy.js`) and a real folder. The fake enforces the Tropy rules above: a wrong payload throws, `done: true` changes nothing, history adds undo entries, `note.create` moves the view. A test that dispatches a bad action fails here before it can fail in Tropy. When you learn something new about Tropy, encode it in the fake and add the e2e check that proves it.
-
-The e2e harness (`test/e2e/harness.js`) never touches your own Tropy: each instance gets its own `--data` folder under `.e2e/`, and runs on Xvfb with Wayland disabled. When the test ends, Tropy's main process is asked to quit first and stops its own helpers; what is left after 2 seconds is killed. (Stopping all of them at once makes Tropy dump core.) A command sent before the project has loaded is lost, so `start()` waits until the driver plugin says it has. Logs and projects stay in `.e2e/<run>/` for inspection.
-
-CI (`.github/workflows/test.yml`) runs `npm test` against Tropy 1.17.3 and `main`.
+CI (`.github/workflows/test.yml`) runs `npm test` with Tropy 1.17.3, and the drift test again with Tropy `main`, also every Monday.
 
 ## Adding a kind of data
 
 1. **The entry:** choose its key and value in the table at the top of `plan.js`, give it a `digest`, and decide whether anyone may change it or only its author.
 2. **Tropy:** the reads and the write in `store-adapter.js`. Find the action creator in Tropy's source; add its type to `tropy-action-types.js` and to `tropy-drift.test.js`; add its rules to `fake-tropy.js`.
 3. **Both ways:** read it in `Tropy#read`, write it in `Tropy#create` or `#setFields`.
-4. **Test:** a scenario in `test/scenarios/`, then a check in `test/e2e/folder-room.e2e.js`.
+4. **The file:** the checks of its key and value in `member-file.js`; without them every member refuses the file.
+5. **Test:** a scenario in `test/scenarios/`, then a check in `test/e2e/folder-room.e2e.js`.
 
 ## Building and releasing
 

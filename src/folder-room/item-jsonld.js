@@ -1,6 +1,7 @@
 'use strict'
 
 const path = require('path')
+const { TITLE } = require('../store-adapter')
 
 /** An item and its photos in the form Tropy's import reads. */
 
@@ -10,7 +11,6 @@ const PHOTO_FIELDS = [
   'checksum', 'mimetype', 'filename', 'width', 'height', 'size',
   'orientation', 'page', 'density', 'color'
 ]
-const DC_TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 function pickPhotoFields(photo) {
   let out = {}
@@ -39,12 +39,12 @@ function toJsonLd({ record, files }) {
         }
         for (let f of PHOTO_FIELDS) if (p[f] != null) photo[`${TROPY}${f}`] = lit(p[f])
         // Any other key is photo metadata to Tropy's import: the photo's name
-        if (p.title) photo[DC_TITLE] = lit(p.title)
+        if (p.title) photo[TITLE] = lit(p.title)
         return photo
       })
     }]
   }
-  if (record.title) node[DC_TITLE] = lit(record.title)
+  if (record.title) node[TITLE] = lit(record.title)
   if (record.template) node[`${TROPY}template`] = [{ '@id': record.template }]
   return node
 }

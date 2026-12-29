@@ -38,7 +38,7 @@ function group(t, { roomKey = null } = {}) {
       let s = tropy.state()
       tropy.replace({ ...s, photos: { ...s.photos, ...Object.fromEntries(ids.map((id, j) => [id, { ...s.photos[id], path: photos[j].file, filename: `${photos[j].name}.jpg`, protocol: 'file', size: photos[j].bytes.length, page: photos[j].page ?? s.photos[id].page }])) } })
     })
-    let open = () => new FolderRoom({ syncDir: folder, roomKey, sharePhotos: true, userId, dataDir: path.join(dir, `home-${userId}`), syncMode: 'auto', autoSync: false, syncNotes: true, syncMetadata: true, ...options }, logger, tropy.store)
+    let open = () => new FolderRoom({ syncDir: folder, roomKey, sharePhotos: true, userId, dataDir: path.join(dir, `home-${userId}`), syncMode: 'auto', autoSync: false, ...options }, logger, tropy.store)
     let m = {
       tropy, room: open(), start: () => m.room.start(), sync: () => m.room.background(),
       reopen() { m.room = open() },

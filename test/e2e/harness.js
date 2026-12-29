@@ -8,10 +8,10 @@
  * `--data` and `--logs` inside one run folder under `.e2e/`. The folder is
  * inside the repo because the Flatpak sandbox cannot see /tmp.
  *
- * Observation goes through Tropy's HTTP API, the only window into a running
- * Tropy from outside. Legacy `/project/<collection>` URLs work on 1.17 and
- * are redirected (308, method kept) on 1.18, but some take other fields
- * there: see Api.
+ * Tests see a running Tropy through its HTTP API, the driver plugin (its
+ * state) and the observer (its timeline). The API's legacy
+ * `/project/<collection>` URLs work on 1.17 and are redirected (308, method
+ * kept) on 1.18, but some take other fields there: see Api.
  */
 
 const fs = require('node:fs')
@@ -139,11 +139,8 @@ class Api {
   }
   items() { return this.get('/project/items') }
   item(id) { return this.get(`/project/items/${id}`) }
-  photos(item) { return this.get(`/project/items/${item}/photos`) }
   photo(id) { return this.get(`/project/photos/${id}`) }
   tags(item) { return this.get(`/project/items/${item}/tags`) }
-  lists() { return this.get(this.isNew ? '/project/lists/0' : '/project/lists') }
-  allTags() { return this.get('/project/tags') }
   data(id) { return this.get(`/project/data/${id}`) }
   transcriptions(item) { return this.get(`/project/items/${item}/transcriptions`) }
 
@@ -179,9 +176,8 @@ class Api {
 }
 
 class TropyInstance {
-  constructor(run, name, options, extraEntries = [], { bundle = null } = {}) {
+  constructor(run, name, options, extraEntries = []) {
     this.extraEntries = extraEntries
-    this.bundle = bundle // a plugin folder to install instead of this checkout's build
     this.run = run
     this.name = name
     this.dir = path.join(run.dir, name)
@@ -205,10 +201,7 @@ class TropyInstance {
     let dest = path.join(this.dataDir, 'plugins', 'troparcel')
     fs.mkdirSync(dest, { recursive: true })
     for (let f of ['index.js', 'package.json', 'icon.svg']) {
-      // `bundle`: another release's plugin folder, whole.
-      let src = this.bundle ? path.join(this.bundle, f)
-        : f === 'index.js' ? bundle : path.join(ROOT, f)
-      fs.copyFileSync(src, path.join(dest, f))
+      fs.copyFileSync(f === 'index.js' ? bundle : path.join(ROOT, f), path.join(dest, f))
     }
     for (let [from, name] of [['driver', 'troparcel-test-driver'], ['observer', 'troparcel-test-observer']]) {
       let dir = path.join(this.dataDir, 'plugins', name)
@@ -317,16 +310,6 @@ class TropyInstance {
     await until(`${this.name} to close`, () => killMatching(marker, 0) === 0, { timeout: 2000, every: 100 }).catch(() => {})
     killMatching(marker, 'SIGKILL')
     this.proc = null
-  }
-
-  /** Template ids saved in this instance's ontology database. */
-  savedTemplates() {
-    let db = new DatabaseSync(path.join(this.dataDir, 'ontology.db'), { readOnly: true })
-    try {
-      return db.prepare('SELECT template_id AS id, name FROM templates').all()
-    } finally {
-      db.close()
-    }
   }
 
   /** Warnings and errors from Tropy's log (level 40+), Troparcel's or not. */
@@ -440,8 +423,8 @@ class Run {
     return dir
   }
 
-  tropy(name, options, extraEntries, more) {
-    let t = new TropyInstance(this, name, options, extraEntries, more)
+  tropy(name, options, extraEntries) {
+    let t = new TropyInstance(this, name, options, extraEntries)
     this.instances.push(t)
     return t
   }

@@ -6,7 +6,7 @@ const { page } = require('./dashboard-page')
 
 /**
  * Troparcel's dashboard: a page in the browser, served by the plugin, that
- * shows what Tropy has no place for: whether sync works, who is online,
+ * shows what Tropy has no place for: whether sync works, who shares,
  * what arrived, what needs a decision, and how to invite someone.
  *
  *   let dash = new Dashboard({ status, act, logger })
@@ -30,7 +30,6 @@ class Dashboard {
     this.preferredPort = port || 0
     this.onStart = onStart
     this.server = null
-    this.url = null
   }
 
   /** Listen, on the port used last time if it is free (an open page keeps working). */
@@ -46,9 +45,8 @@ class Dashboard {
       if (this.stopped) throw err
       await this._listen(0)
     }
-    this.url = `http://127.0.0.1:${this.port}/${this.secret}/`
     if (this.onStart) this.onStart({ port: this.port, secret: this.secret })
-    return this.url
+    return `http://127.0.0.1:${this.port}/${this.secret}/`
   }
 
   _listen(port) {
@@ -137,7 +135,6 @@ class Dashboard {
     this.stopped = true
     if (this.server) this.server.close()
     this.server = null
-    this.url = null
   }
 }
 
