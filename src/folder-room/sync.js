@@ -62,11 +62,13 @@ class Sync {
     this.differences = differences
     this.waiting = waiting
     if (send) {
-      if (this.photos) await this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
+      if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
       await this.folder.write({ entries: fileOf(this.me, known), items: local.groups }, { urgent, save: () => this.save() })
     }
     let done = receive && ops.length ? await this.apply(ops, local) : []
+    // Photos last: a large one takes longer than everything above
+    if (send && this.photos) await this.photos.copy()
     if (receive && this.photos) done.push(...await this.photos.importMissing(files))
     this.save()
     return done

@@ -7,6 +7,11 @@ const { nameOf } = require('./plan')
 const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
 
 const BATCH = 20
+const PAUSE = 500 // ms between two imports: an item is not kept waiting for a full batch
+// ms at a time, so that notes travel between two turns. Longer for imports:
+// a round after one writes the notes of the new items, and that is slow in Tropy.
+const COPY_TURN = 2000
+const IMPORT_TURN = 10000
 const RECHECK = 60 * 1000 // ms: a drive with a coarse clock may not show that a file changed
 const RETRY = 4000 // ms, when a file could not be read at all: the next look, 5 s later, tries again
 
@@ -21,12 +26,18 @@ const isShipped = uri => !uri || SHIPPED.has(uri)
  * the photo itself is `photos/<md5>`, named as Tropy names it, or sealed
  * under a name that says nothing in a private room. The item's
  * notes, tags and fields follow by the ordinary rounds.
+ *
+ * Copying takes minutes where notes take a moment. So copy() and
+ * importMissing() stop after a turn, and `toSend` and `toFetch` say that
+ * there is more to do at once.
  */
 class Photos {
   constructor({ adapter, logger, room, dir, roomKey = null, had }) {
     Object.assign(this, { adapter, logger, roomKey, room: path.join(room, 'photos'), dir })
     this.had = new Set(had || []) // every photo this project ever held: never import one again
     this.copied = new Set()
+    this.queue = new Map() // checksum → the photo of mine that is not in the room yet
+    this.toSend = this.toFetch = this.stopped = false
     this.failed = new Set()
     this.lacking = [] // per item that cannot be imported yet: the photos it waits for
     this.incomplete = new Map() // name in the room → { stamp, until }: do not read it again before
@@ -35,8 +46,11 @@ class Photos {
   /** How many items wait for the sync app. */
   get waiting() { return this.lacking.length }
 
-  /** Describe the items nobody describes yet, and copy the photos of mine. */
-  async share({ known, files, me, restore }) {
+  /** End the turn after the photo in hand. */
+  stop() { this.stopped = true }
+
+  /** Describe the items nobody describes yet. copy() brings the photos. */
+  share({ known, files, me, restore }) {
     let described = new Set()
     for (let f of files) {
       for (let [key, e] of Object.entries(f.entries)) {
@@ -64,56 +78,106 @@ class Photos {
 
     let mine = new Set()
     for (let [key, k] of known) if (key.startsWith('item ')) for (let p of k.v.photos) mine.add(p.checksum)
-    let toCopy = Object.values(this.adapter._getState().photos)
+    this.queue = new Map(Object.values(this.adapter._getState().photos)
       .filter(p => mine.has(p.checksum) && !this.copied.has(p.checksum) && !(p.protocol && p.protocol !== 'file'))
-    if (!toCopy.length) return
+      .map(p => [p.checksum, p]))
+  }
+
+  /** Copy photos of mine to the room, for one turn. */
+  async copy() {
+    this.toSend = false
+    if (!this.queue.size || this.stopped) return
+    let end = Date.now() + COPY_TURN
     let there = await this.names()
-    for (let p of toCopy) {
-      let to = this.shared(p.checksum)
+    for (let [checksum, p] of this.queue) {
+      if (this.stopped) return
+      if (Date.now() >= end) { this.toSend = true; return }
+      let to = this.shared(checksum)
       try {
-        if (!there.has(path.basename(to)) && !await exists(to)) { // another member may have shared it since
-          await fs.promises.mkdir(this.room, { recursive: true })
-          if (this.roomKey) await fs.promises.writeFile(`${to}.part`, this.roomKey.sealPhoto(await fs.promises.readFile(p.path)))
-          else await fs.promises.copyFile(p.path, `${to}.part`)
-          await fs.promises.rename(`${to}.part`, to)
-        }
-        this.copied.add(p.checksum)
-      } catch (err) { this.warn(p.checksum, `could not share photo ${p.filename || p.checksum}: ${err.message}`) }
+        if (!there.has(path.basename(to)) && !await exists(to)) await this.put(p.path, to) // another member may have shared it since
+        this.copied.add(checksum)
+        this.queue.delete(checksum)
+      } catch (err) {
+        this.warn(checksum, `could not share photo ${p.filename || checksum}: ${err.message}`)
+        this.queue.delete(checksum)
+        if (!await exists(p.path)) continue // the next share() asks for it again
+        // The folder is gone, or full: go on with the next photo in the next round
+        this.queue.set(checksum, p)
+        return
+      }
     }
   }
 
-  /** Import the items this project lacks and never had. Returns what arrived. */
+  async put(from, to) {
+    // Not recursive: a drive that dropped must not come back as a plain folder
+    await fs.promises.mkdir(this.room).catch(async err => { if (!await exists(this.room)) throw err })
+    try {
+      if (this.roomKey) await fs.promises.writeFile(`${to}.part`, this.roomKey.sealPhoto(await fs.promises.readFile(from)))
+      else await fs.promises.copyFile(from, `${to}.part`)
+      await fs.promises.rename(`${to}.part`, to)
+    } catch (err) {
+      await fs.promises.rm(`${to}.part`, { force: true }).catch(() => {})
+      throw err
+    }
+  }
+
+  /** Import the items this project lacks and never had, for one turn. Returns what arrived. */
   async importMissing(files) {
     let here = new Set(this.adapter.getAllChecksums())
     for (let c of here) this.had.add(c)
-    let ready = []
-    let there = null
     this.lacking = []
+    this.toFetch = false
     // A new Tropy loads its templates after the project; an import before fails
     if (!Object.keys(this.adapter.readTemplates()).length) return []
-    for (let f of files) {
-      for (let [key, { v }] of Object.entries(f.entries)) {
-        if (!key.startsWith('item ') || v.photos.some(p => here.has(p.checksum) || this.had.has(p.checksum))) continue
-        there ||= await this.names()
-        let lacks = await this.fetch(v.photos, there)
-        if (lacks.length) { this.lacking.push(lacks); continue }
-        for (let p of v.photos) here.add(p.checksum)
-        ready.push({ key, by: f.name, record: v, files: v.photos.map(p => this.local(p)) })
-      }
-    }
+    let isMissing = ({ photos }) => !photos.some(p => here.has(p.checksum) || this.had.has(p.checksum))
+    let missing = files.flatMap(f => Object.entries(f.entries)
+      .filter(([key, { v }]) => key.startsWith('item ') && isMissing(v))
+      .map(([key, { v }]) => ({ key, by: f.name, record: v, files: v.photos.map(p => this.local(p)) })))
+    if (!missing.length) return []
+    // One that Tropy would not import must not hold up the rest
+    missing.sort((a, b) => this.failed.has(a.key) - this.failed.has(b.key))
+
+    let there = await this.names()
+    let end = Date.now() + IMPORT_TURN
+    let next = 0 // the first item goes at once
+    let batch = []
     let done = []
-    for (let i = 0; i < ready.length; i += BATCH) {
-      let batch = []
-      for (let r of ready.slice(i, i + BATCH)) {
-        try { await this.addTemplate(r.record); batch.push(r) } catch (err) { this.warn(r.key, `could not add ${nameOf(r.by)}’s template: ${err.message}`) }
+    for (let item of missing) {
+      let { photos } = item.record
+      if (!isMissing(item.record)) continue // another member describes it too
+      if (this.stopped) break
+      if (Date.now() >= end) {
+        if (!await this.isReady(photos, there)) this.lacking.push(photos)
+        else if (!this.failed.has(item.key)) this.toFetch = true
+        continue
       }
-      if (!batch.length) continue
-      try {
-        await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(p => p.checksum)))
-        for (let { key, by } of batch) done.push({ do: 'create', key, by })
-      } catch (err) { this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`) }
+      let lacks = await this.fetch(photos, there)
+      if (lacks.length) { this.lacking.push(lacks); continue }
+      for (let p of photos) here.add(p.checksum)
+      batch.push(item)
+      if (batch.length < BATCH && Date.now() < next) continue
+      done.push(...await this.import(batch))
+      batch = []
+      next = Date.now() + PAUSE
     }
+    if (batch.length) done.push(...await this.import(batch))
     return done
+  }
+
+  async import(items) {
+    let batch = []
+    for (let item of items) {
+      try { await this.addTemplate(item.record); batch.push(item) } catch (err) { this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
+    }
+    if (!batch.length) return []
+    try {
+      await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(p => p.checksum)))
+      return batch.map(({ key, by }) => ({ do: 'create', key, by }))
+    } catch (err) {
+      this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)
+      for (let { key } of batch) this.failed.add(key)
+      return []
+    }
   }
 
   shared(checksum) { return path.join(this.room, this.roomKey ? this.roomKey.photoName(checksum) : checksum) }
@@ -128,12 +192,13 @@ class Photos {
   async arrived() {
     if (!this.waiting) return false
     let there = await this.names()
-    for (let photos of this.lacking) {
-      let here = 0
-      for (let p of photos) { if (!await this.isNew(p, there)) break; here++ }
-      if (here === photos.length) return true
-    }
+    for (let photos of this.lacking) if (await this.isReady(photos, there)) return true
     return false
+  }
+
+  async isReady(photos, there) {
+    for (let p of photos) if (!await this.isNew(p, there)) return false
+    return true
   }
 
   /** Is this photo in the room, and not the incomplete file read before? */
