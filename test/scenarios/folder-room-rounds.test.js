@@ -168,22 +168,53 @@ test('a field Tropy cannot save is tried less and less often, with no rounds in 
   assert.equal(ben.titled(), 'Letter')
 })
 
-test('a note Tropy could not make is tried at every look until it is here', async t => {
+/** Ben's Tropy refuses to make ada's note while `ben.broken`. `ben.look(n)`: n looks, 5 s apart. */
+async function refusing(t) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   let g = group(t)
   let ada = await g.join('ada'), ben = await g.join('ben')
   await g.settle(ada, ben)
-  let broken = true
-  ben.tropy.fails = a => broken && a.type === 'note.create' ? 'SQLITE_BUSY' : null
+  ben.broken = true
+  ben.tropy.fails = a => ben.broken && a.type === 'note.create' ? 'SQLITE_BUSY' : null
+  ben.look = async n => { for (let i = 0; i < n; i++) { t.mock.timers.tick(5000); await ben.sync() } }
   await ada.note('<p>From ada</p>'); await ada.sync()
-  for (let i = 0; i < 4; i++) await ben.sync()
-  assert.deepEqual(ben.notes(), [])
-  broken = false
-  await ben.sync()
-  assert.deepEqual(ben.notes(), ['From ada— ada'])
-  await ben.sync(); await ben.sync()
   ben.rounds()
-  await ben.sync()
+  return { g, ada, ben }
+}
+
+test('a note Tropy could not make once is made at the next look', async t => {
+  let { ben } = await refusing(t)
+  await ben.look(1)
+  assert.deepEqual(ben.notes(), [])
+  ben.broken = false
+  await ben.look(1)
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+  await ben.look(1) // what was made is a change
+  ben.rounds()
+  await ben.look(3)
   assert.equal(ben.rounds(), 0)
+})
+
+test('a note Tropy can never make costs few rounds, and is made within 5 minutes once it can be', async t => {
+  let { ben } = await refusing(t)
+  await ben.look(120) // 10 minutes
+  assert.equal(ben.rounds(), 9)
+  await ben.look(120)
+  assert.ok(ben.rounds() <= 2)
+  assert.deepEqual(ben.notes(), [])
+  ben.broken = false
+  await ben.look(60)
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+})
+
+test('a real change tries at once what Tropy could not make', async t => {
+  let { ada, ben } = await refusing(t)
+  await ben.look(60)
+  ben.broken = false
+  await ada.title('A letter'); await ada.sync()
+  await ben.look(1)
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+  assert.equal(ben.titled(), 'A letter')
 })
 
 test('a note Tropy was making when it closed is made at the next start, once, though nothing changed', async t => {
