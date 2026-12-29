@@ -59,7 +59,9 @@ test('work that is arriving does not go into another project that is opened mean
   let open = async who => {
     let id = ask(who, 'SELECT project_id FROM project')[0].project_id
     await bob.driver.dispatch({ type: 'project.open', payload: who.project, meta: {} })
-    await until(`${who.name}’s project`, async () => (await bob.driver.state('project.id')) === id, { every: 50 })
+    // Tropy 1.18.0-beta.10 never opens a project when the one before it was still loading, also without Troparcel
+    let isOpen = async () => { let p = await bob.driver.state('project'); return p.id === id && (!bob.api.isNew || p.isReady) }
+    await until(`${who.name}’s project`, isOpen, { every: 50 })
   }
   let before = content(other)
   // How long the other project stays open. A command that Tropy dropped with the
