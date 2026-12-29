@@ -280,6 +280,44 @@ test('looking at another list, or searching, needs no round', async t => {
   assert.equal(ada.rounds(), 0)
 })
 
+for (let [choice, title] of [['theirs', 'BEN'], ['mine', 'ADA']]) {
+  test(`choosing “${choice}” reaches the others, and no round is skipped before it does`, async t => {
+    let g = group(t)
+    let ada = await g.join('ada'), ben = await g.join('ben')
+    await ada.title('Letter'); await g.settle(ada, ben)
+    await ada.title('ADA'); await ben.title('BEN'); await g.settle(ada, ben)
+    let [c] = ada.room.conflicts()
+    assert.equal(ben.room.conflicts().length, 1)
+    // The folder is away just when the choice is to be written
+    let { folder } = ada.room.sync, { write } = folder
+    folder.write = async () => { throw new Error('ENOENT') }
+    await assert.rejects(ada.room.resolveConflict(c.identity, c.field, choice), /ENOENT/)
+    ada.rounds()
+    await ada.sync()
+    assert.equal(ada.rounds(), 1)
+    folder.write = write
+    await ada.sync()
+    assert.equal(ada.rounds(), 1)
+    await ben.sync()
+    assert.deepEqual([ada.titled(), ben.titled()], [title, title])
+    assert.deepEqual([ada.room.conflicts(), ben.room.conflicts()], [[], []])
+  })
+
+  test(`a look that comes between choosing “${choice}” and sending it is not skipped`, async t => {
+    let g = group(t)
+    let ada = await g.join('ada'), ben = await g.join('ben')
+    await ada.title('Letter'); await g.settle(ada, ben)
+    await ada.title('ADA'); await ben.title('BEN'); await g.settle(ada, ben)
+    let [c] = ada.room.conflicts()
+    ada.rounds()
+    let chosen = ada.room.resolveConflict(c.identity, c.field, choice)
+    await Promise.all([chosen, ada.sync()])
+    assert.equal(ada.rounds(), 2)
+    await ben.sync()
+    assert.deepEqual([ben.titled(), ben.room.conflicts()], [title, []])
+  })
+}
+
 test('the room is in step again when its folder comes back unchanged', async t => {
   let g = group(t)
   let ada = await g.join('ada')

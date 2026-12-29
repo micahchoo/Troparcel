@@ -61,7 +61,7 @@ function status(plugin) {
 function readInvite(pasted, roots = syncRoots()) {
   let text = String(pasted || '').trim()
   if (!text) throw new Error('Paste the invite someone in your group sent you. It starts with troparcel://')
-  let found = text.match(/troparcel:\/\/[^\s"'`<>]+/i)
+  let found = text.match(/troparcel:\/\/[^\s"'`<>“”„‘’‚«»‹›]+/i)
   if (found) text = found[0].replace(/[.,;:!?)\]]+$/, '')
   else text = text.replace(/^["'`<]+|["'`>.]+$/g, '')
 
@@ -113,7 +113,9 @@ function newRoom({ root, path: where, room, photos = false, encrypt = false }, r
   }
   if (!roots.some(([, r]) => r === root)) throw new Error('Choose one of the folders listed, or Another folder.')
   dir = createRoomFolder(root, name)
-  return { name, dir, connection: generateConnectionString({ syncFolder: name, ...kind }) }
+  // By its name alone, a folder of the same name in another sync app may be found first.
+  let place = findRoomFolder(name, roots) === dir ? { syncFolder: name } : { syncDir: dir }
+  return { name, dir, connection: generateConnectionString({ ...place, ...kind }) }
 }
 
 async function perform(plugin, action, input) {

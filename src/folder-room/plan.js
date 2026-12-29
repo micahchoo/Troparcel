@@ -16,7 +16,8 @@
  *
  * A PLACE is what an entry is about, named by a photo's checksum because
  * Tropy's ids differ on every computer: `i:<md5>` the item holding that
- * photo, `p:<md5>` the photo, `s:<uuid>` a selection.
+ * photo, `p:<md5>` the photo (`p:<md5>.<page>`: a PDF's later pages),
+ * `s:<uuid>` a selection.
  *
  * Each member writes one file: the entries they were the last to change.
  * plan() compares three things: `local` (Tropy now), `known` (what this
@@ -51,13 +52,32 @@ const plain = html => String(html).replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' '
 /** A member's name: their id is `<name>~<project>`, one per project they share. */
 const nameOf = id => id.replace(/~[^~]*$/, '')
 
-/** Same thing made on two computers, or received here before our record was lost. */
-function sameThing(kind, mine, theirs, by) {
-  if (mine.on !== theirs.on) return false
-  if (kind !== 'note') return digest(kind, mine) === digest(kind, theirs)
-  let a = plain(mine.html)
-  let b = plain(theirs.html)
-  return a === b || a === `${b} — ${nameOf(by)}`
+/**
+ * Same thing made on two computers, or received here before our record was lost?
+ * One thing is compared with many, so what it says is read once.
+ */
+function comparer() {
+  let read = new Map()
+  let content = (kind, v) => {
+    if (!read.has(v)) read.set(v, kind === 'note' ? plain(v.html) : digest(kind, v))
+    return read.get(v)
+  }
+  return (kind, mine, theirs, by) => {
+    if (mine.on !== theirs.on) return false
+    let a = content(kind, mine)
+    let b = content(kind, theirs)
+    return a === b || (kind === 'note' && a.length > b.length && a === `${b} — ${nameOf(by)}`)
+  }
+}
+
+/** Finds the first of `things` under a key that is still `left`, without looking at them all. */
+function finder(things, left, keyOf) {
+  let lists = new Map()
+  for (let e of things) {
+    let list = lists.get(keyOf(e))
+    if (list) list.push(e); else lists.set(keyOf(e), [e])
+  }
+  return (key, fits = () => true) => (lists.get(key) || []).find(e => left.has(e) && fits(e))
 }
 
 /**
@@ -86,20 +106,52 @@ function recognise(known, local) {
 }
 
 /**
+ * After a lost record, a selection here has a new uuid, and what sits on it
+ * would look like something else than what the files say. So selections are
+ * found again before anything is read on them.
+ * @returns whether `known` has more of them now
+ */
+function findSelections(known, local, files) {
+  let ids = new Set([...known].map(([key, k]) => `${kindOf(key)} ${k.id}`))
+  let free = new Set(local.owned.filter(e => e.kind === 'selection' && !ids.has(`selection ${e.id}`)))
+  if (!free.size) return false
+  let same = finder(free, free, e => digest('selection', e.v))
+  let before = free.size
+  for (let { name, me, entries } of files) {
+    for (let [key, { at, v }] of Object.entries(entries)) {
+      if (kindOf(key) !== 'selection' || !v || known.has(key)) continue
+      let src = digest('selection', v)
+      let e = same(src)
+      if (!e) continue
+      free.delete(e)
+      known.set(key, { by: name, at, id: e.id, on: v.on, seen: src, src, ...(me ? { v } : {}) })
+    }
+  }
+  return free.size < before
+}
+
+/**
  * Tropy may close while something is being made in it, before its id is written
  * down. Taken for new, it would get no later change of its author's, or go out
  * as this person's own work. So: look what became of it.
  */
 function arrived(known, local) {
+  if (![...known.values()].some(k => k.coming)) return known
   let ids = new Map([...known].map(([key, k]) => [`${kindOf(key)} ${k.id}`, key]))
+  let position = new Map(local.owned.map((e, i) => [`${e.kind} ${e.id}`, i]))
+  let free = new Set(local.owned.filter(e => !ids.has(`${e.kind} ${e.id}`)))
+  let bySource = finder([...free].filter(e => e.source), free, e => `${e.kind} ${e.source}`)
+  let byPlace = finder(free, free, e => `${e.kind} ${e.v.on}`)
+  let sameThing = comparer()
   let result = new Map()
   for (let [key, { coming, ...k }] of known) {
     let kind = kindOf(key)
-    let isIts = e => e.kind === kind && (ids.get(`${kind} ${e.id}`) || key) === key
-    if (!coming || local.owned.some(e => isIts(e) && e.id === k.id)) { result.set(key, k); continue } // not begun
-    let made = local.owned.find(e => isIts(e) && (e.source === key.slice(kind.length + 1) || sameThing(kind, e.v, coming, k.by)))
+    let at = `${kind} ${k.id}`
+    if (!coming || (position.has(at) && ids.get(at) === key)) { result.set(key, k); continue } // not begun
+    let [made] = [bySource(key), byPlace(`${kind} ${coming.on}`, e => sameThing(kind, e.v, coming, k.by))].filter(Boolean)
+      .sort((a, b) => position.get(`${kind} ${a.id}`) - position.get(`${kind} ${b.id}`)) // the first in Tropy
     if (made) {
-      ids.set(`${kind} ${made.id}`, key)
+      free.delete(made)
       result.set(key, { ...k, id: made.id, on: coming.on, seen: digest(kind, made.v), src: digest(kind, coming) })
     } // else the old one is gone and the new one was not made: make it
   }
@@ -148,7 +200,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     if (!known.has(c) || known.get(c).at < k.at) known.set(c, k)
   }
   /** Mine, and not in this Tropy: it must stay in my file, or others would delete it. */
-  let park = (key, r) => { if (r && r.by === me && !known.has(key)) known.set(key, { by: me, at: r.at, v: r.v, parked: true }) }
+  let park = (key, r) => { if (r && r.by === me && !known.has(key)) known.set(key, { by: me, at: r.at, v: r.v, on: r.v ? r.v.on : undefined, parked: true }) }
 
   let mine = (key, at, v, more) => {
     let d = digest(kindOf(key), v)
@@ -214,22 +266,36 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
 
     let kept = known.get(key)
     if (kind === 'field' && r && r.by !== me && kept && kept.by === me && r.at === kept.at && digest(kind, r.v) !== kept.src) {
-      differences.push({ key, mine: v && v.text, theirs: r.v && r.v.text, by: r.by, at: r.at })
+      differences.push({ key, mine: v && v.text, theirs: r.v && r.v.text, v: r.v, by: r.by, at: r.at })
     }
   }
 
   // --- What only its author changes
-  let unclaimed = local.owned.filter(e => !knownIds.has(`${e.kind} ${e.id}`))
+  // A joining project may hold tens of thousands of these, and Tropy's window
+  // waits for this: look things up, never search through all of them.
+  let unclaimed = new Set(local.owned.filter(e => !knownIds.has(`${e.kind} ${e.id}`)))
+  let bySource = finder([...unclaimed].filter(e => e.source), unclaimed, e => `${e.kind} ${e.source}`)
+  let byPlace = finder(unclaimed, unclaimed, e => `${e.kind} ${e.v.on}`)
+  let sameThing = comparer()
+  let created = new Set() // the selections this round creates
+  let create = (key, r) => {
+    ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
+    if (kindOf(key) === 'selection') created.add(`s:${key.slice(10)}`)
+  }
+  let places = null // where my notes and transcriptions sit; most rounds never ask
+  let holdsMine = place => {
+    if (!places) places = new Set([...known.values()].filter(k => k.by === me).map(k => k.on))
+    return places.has(place)
+  }
   for (let kind of OWNED) {
     for (let [key, r] of theirs) {
       if (kindOf(key) !== kind || r.v == null) continue
       let k = known.get(key)
-      let uuid = key.slice(kind.length + 1)
       if (k && k.by !== me && !here.has(`${kind} ${k.id}`)) {
         // Replaced here, and closed before that was written down: this is it.
-        let i = unclaimed.findIndex(e => e.kind === kind && e.source === uuid)
-        if (i >= 0) {
-          let [e] = unclaimed.splice(i, 1)
+        let e = bySource(key)
+        if (e) {
+          unclaimed.delete(e)
           here.set(`${kind} ${e.id}`, e)
           known.set(key, k = { ...k, gone: undefined, id: e.id, seen: digest(kind, e.v), src: null })
         }
@@ -245,21 +311,19 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
       let state = placeState(r.v.on)
       if (state === 'absent') {
         // It may sit on a selection that this same round creates
-        if (r.v.on.startsWith('s:') && ops.some(o => o.do === 'create' && o.key === `selection ${r.v.on.slice(2)}`)) {
-          ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
-        } else { waiting.add(r.v.on); park(key, r) }
+        if (created.has(r.v.on)) create(key, r)
+        else { waiting.add(r.v.on); park(key, r) }
         continue
       }
       if (state === 'gone') continue
-      let i = unclaimed.findIndex(e => e.kind === kind && e.source === uuid)
-      if (i < 0) i = unclaimed.findIndex(e => e.kind === kind && sameThing(kind, e.v, r.v, r.by))
-      if (i >= 0) {
-        let [e] = unclaimed.splice(i, 1)
+      let e = bySource(key) || byPlace(`${kind} ${r.v.on}`, e => sameThing(kind, e.v, r.v, r.by))
+      if (e) {
+        unclaimed.delete(e)
         known.set(key, {
           by: r.by, at: r.at, id: e.id, on: r.v.on, seen: digest(kind, e.v), src: digest(kind, r.v), ...(r.by === me ? { v: r.v } : {})
         })
         if (old && !sameThing(kind, e.v, r.v, r.by)) ops.push({ do: 'replace', key, id: e.id, v: r.v, by: r.by, at: r.at })
-      } else ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
+      } else create(key, r)
     }
 
     for (let [key, k] of [...known]) {
@@ -271,13 +335,13 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
         else if (!e && shareDeletions && placeState(k.on) !== 'absent') known.delete(key)
       } else if (!theirs.has(key) && authors.has(k.by)) {
         // Its author's file no longer holds it: they deleted it.
-        let mineOnIt = kind === 'selection' && [...known].some(([, o]) => o.by === me && o.on === `s:${key.slice(10)}`)
+        let mineOnIt = kind === 'selection' && holdsMine(`s:${key.slice(10)}`)
         if (!e) known.delete(key)
         else if (digest(kind, e.v) === k.seen && !mineOnIt) ops.push({ do: 'delete', key, id: k.id, by: k.by })
       }
     }
 
-    for (let e of unclaimed.filter(e => e.kind === kind && !e.source)) {
+    for (let e of [...unclaimed].filter(e => e.kind === kind && !e.source)) {
       if (kind === 'note' && !plain(e.v.html)) continue
       if (kind === 'transcription' && !e.v.text && !e.v.data) continue
       // `on` names a local selection until that selection has its uuid
@@ -296,4 +360,4 @@ function fileOf(me, known) {
   return entries
 }
 
-module.exports = { plan, recognise, MAX_AT, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf }
+module.exports = { plan, recognise, findSelections, MAX_AT, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf }

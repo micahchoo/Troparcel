@@ -32,8 +32,8 @@ class Record {
     this.left = this.stamps()
     let saved
     try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')) } catch { /* first time here */ }
-    if (!saved) return null
-    let { id = null, known, ...rest } = saved // no id: from before there was a log
+    if (!saved || !saved.id) return null
+    let { id, known, ...rest } = saved
     this.end = id
     this.known = new Map(known)
     let text = ''
