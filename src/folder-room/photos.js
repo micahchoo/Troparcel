@@ -224,9 +224,9 @@ class Photos {
     return done
   }
 
-  /** The first item here with one of these photos. */
+  /** The first item here with one of these photos. Not one in the trash: nobody sees it, and Tropy 1.18 joins nothing to it. */
   find(names) {
-    return this.adapter.getAllItemsFull().find(i => i.photo.some(p => names.includes(photoName(p))))
+    return this.adapter.getAllItemsFull().find(i => !i.deleted && i.photo.some(p => names.includes(photoName(p))))
   }
 
   /** Put imported photos in the item they were added to. Photos this person moved since stay where they are. */

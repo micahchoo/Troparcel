@@ -1,6 +1,6 @@
 'use strict'
 
-const { plan, recognise, findSelections, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { plan, recognise, findSelections, after, HIDDEN, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { isDue } = require('./due')
 const { Drive } = require('./drive')
@@ -156,8 +156,14 @@ class Sync {
     let early = !isDue(this.tryAt, this.now(), LONGEST)
     let failed = await this.applyFields(ops.filter(isField), local, settled, early)
     let read = new Map(ops.some(op => op.id != null) ? local.owned.map(e => [`${e.kind} ${e.id}`, e]) : [])
+    let stuck = false // the database takes nothing: other notes stay in the window, and wait
     for (let op of ops.filter(op => !isField(op))) {
       let kind = kindOf(op.key)
+      if (stuck && kind === 'note' && op.id != null) {
+        if (op.do === 'replace') failed.push([op.key, null])
+        this.trouble = this.missed = true
+        continue
+      }
       try {
         if (op.id != null && !this.isUntouched(op, read)) { this.leave(op, local); continue }
         this.copy(op, local) // no await from the check to the command: nothing can be typed in between
@@ -194,6 +200,10 @@ class Sync {
       } catch (err) {
         if (op.do === 'create' || op.do === 'replace') failed.push([op.key, null])
         else this.missed = true
+        if (err.hidden) {
+          stuck = true
+          this.known.set(op.key, { ...this.known.get(op.key), gone: HIDDEN })
+        }
         this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
       }
     }
@@ -216,6 +226,8 @@ class Sync {
       let e = read.get(`${kind} ${id}`)
       return !!e && this.tropy.digestNow(kind, id) === digest(kind, e.v)
     }
+    let k = this.known.get(op.key)
+    if (k && k.gone === HIDDEN && !read.has(`${kindOf(op.key)} ${op.id}`)) return this.tropy.digestNow(kindOf(op.key), op.id) === null
     return isSame(kindOf(op.key), op.id) &&
       (kindOf(op.key) !== 'selection' || op.do !== 'delete' || this.tropy.whatIsOn(op.id).every(([kind, id]) => isSame(kind, id)))
   }

@@ -31,8 +31,8 @@ function group(t, { roomKey = null } = {}) {
     return { name, bytes, file, md5, shared: path.join(folder, 'photos', rk ? rk.photoName(md5) : md5) }
   }
   /** A member whose items hold these photos; rounds only when told. */
-  let join = (userId, items = [], options = {}) => {
-    let tropy = fakeTropy()
+  let join = (userId, items = [], { version, ...options } = {}) => {
+    let tropy = fakeTropy({}, { version })
     items.forEach((photos, i) => {
       let { photos: ids } = seedItem(tropy, { id: i + 1, photos: photos.map(p => p.md5) })
       let s = tropy.state()
@@ -816,9 +816,9 @@ async function add(m, photos) {
   }
 }
 /** Each item a member sees: its photos, each with what is written on it. */
-function itemsOf(m) {
+function itemsOf(m, which = () => true) {
   let { items, photos, notes } = m.tropy.state()
-  return Object.entries(items).map(([id, i]) => i.photos.filter(p => photos[p].item === Number(id)).map(p => [photos[p].checksum.slice(0, 4) + (photos[p].page || ''), ...photos[p].notes.map(n => notes[n].text)].join(' '))).filter(i => i.length)
+  return Object.entries(items).filter(([, i]) => which(i)).map(([id, i]) => i.photos.filter(p => photos[p].item === Number(id)).map(p => [photos[p].checksum.slice(0, 4) + (photos[p].page || ''), ...photos[p].notes.map(n => notes[n].text)].join(' '))).filter(i => i.length)
 }
 const rounds = async (...members) => { for (let i = 0; i < 3; i++) for (let m of members) await m.sync() }
 
@@ -866,6 +866,40 @@ test('a photo added to an item I deleted does not come', async t => {
   await add(ada, [c]); await rounds(ada, ben)
   assert.deepEqual(itemsOf(ben), [[b.md5.slice(0, 4)]])
 })
+
+for (let version of ['1.17', '1.18']) {
+  test(`Tropy ${version}: a photo added to an item in my trash waits until I put the item back`, async t => {
+    let g = group(t)
+    let [a, b, c] = ['a', 'b', 'c'].map(g.photo)
+    let ada = g.join('ada', [[a], [b]]), ben = g.join('ben', [], { version })
+    await ada.start(); await ben.start(); await rounds(ada, ben)
+    let item = Number(Object.keys(ben.tropy.state().items)[0])
+    let command = (type, payload) => { ben.tropy.store.dispatch({ type, payload, meta: { cmd: 'project' } }); return isDone(() => ben.tropy.state().items[item].deleted === (type === 'item.delete')) }
+    let live = () => itemsOf(ben, i => !i.deleted)
+    await command('item.delete', [item])
+    await add(ada, [c]); await rounds(ada, ben)
+    let sent = []
+    let { dispatch } = ben.tropy.store
+    ben.tropy.store.dispatch = a => { sent.push(a.type); return dispatch(a) }
+    await ben.room.receive()
+    assert.deepEqual(live(), [[b.md5.slice(0, 4)]])
+    assert.deepEqual(sent, [])
+    await command('item.restore', [item])
+    await rounds(ben)
+    assert.deepEqual(live(), [[a.md5.slice(0, 4), `${c.md5.slice(0, 4)} on c— ada`], [b.md5.slice(0, 4)]])
+  })
+
+  test(`Tropy ${version}: an added photo goes into the item I kept, not into its twin in my trash`, async t => {
+    let g = group(t)
+    let [a, c] = ['a', 'c'].map(g.photo)
+    let ada = g.join('ada', [[a]]), ben = g.join('ben', [[a], [a]], { version })
+    await ada.start(); await ben.start(); await rounds(ada, ben)
+    ben.tropy.store.dispatch({ type: 'item.delete', payload: [1], meta: { cmd: 'project' } })
+    await isDone(() => ben.tropy.state().items[1].deleted)
+    await add(ada, [c]); await rounds(ada, ben)
+    assert.deepEqual(itemsOf(ben, i => !i.deleted).map(i => i.length), [2])
+  })
+}
 
 test('Tropy killed while an added photo arrives: the next start puts it in its item', async t => {
   let g = group(t)

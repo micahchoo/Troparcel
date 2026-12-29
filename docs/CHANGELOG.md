@@ -21,6 +21,9 @@
   Your old values then went out as your own edits and replaced your colleagues'
   newer ones, for everyone. A field now counts as received only once it is
   saved, and one that could not be saved is tried again.
+- Fixed: when Tropy's database could not delete a note that its author had deleted
+  or changed, the old note came back when the project was opened again, and
+  stayed. It is now tried again until it is gone.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
@@ -56,6 +59,9 @@
   colleague's newer version of that note arrived just then. Your words now stay.
 - Fixed: in a project room, a photo added to an item that was shared already
   reached nobody. It now goes into everyone's copy of the item.
+- Fixed: a photo added to an item that you had deleted went into the trash, also
+  when you had a second item with the same photo. It now goes into that second
+  item, or waits until you take the deleted one out of the trash.
 - Fixed: a PDF split into an item per page arrived as its first page alone.
 - Fixed: an item whose import took longer than 15 seconds could arrive twice.
 - Fixed: when the list of shared photos took over 2 seconds to read, no photo was
