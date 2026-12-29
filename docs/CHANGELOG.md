@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On a slow network drive, Tropy no longer stands still when a project opens, or
+  when you or a colleague changed something, while Troparcel waits for the drive.
+  A drive that stops answering in the middle of this still holds up closing.
 - Fixed: Tropy stopped for seconds when a colleague put a tag you already have on
   thousands of items. This was a known limit of 7.0.0.
 - Fixed: a tag or list you took an item off, while a colleague had just put it

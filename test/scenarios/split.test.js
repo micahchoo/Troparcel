@@ -593,3 +593,35 @@ for (let [what, come] of Object.entries({
     assert.deepEqual(ends[1], ends[0])
   })
 }
+
+test('a title is typed and items are merged while my file is written: the next round sends the title, once, as mine', async t => {
+  let g = group(t)
+  let [ada, ben] = ['ada', 'ben'].map(me => g.join(me, [['a'], ['b'], ['c']]))
+  await g.settle()
+  let said = m => Object.entries(unpack(fs.readFileSync(m.file())).data.entries).filter(([key]) => key.endsWith(TITLE)).map(([key, { v }]) => [key.split(' ')[1], v.text]).sort()
+  let place = name => `i:${ada.tropy.state().photos[ada.item(name).photos[0]].checksum}`
+  let [ab, c] = ['a', 'c'].map(place)
+  await ben.tag('b', 'bens'); await ben.round() // arrives in the same round: it is decided again
+  await ada.title('c', 'Before')
+  let { rename } = fs.promises, writes = 0
+  t.mock.method(fs.promises, 'rename', async (...args) => {
+    await rename(...args)
+    if (args[1] !== ada.file() || ++writes > 1) return
+    await ada.title('c', 'Typed')
+    await ada.merge('a', 'b')
+    await ada.title('a', 'Typed on both')
+  })
+  await ada.round()
+  assert.deepEqual([writes, said(ada)], [1, [[c, 'Before']]])
+  await ada.round()
+  assert.deepEqual([writes, said(ada)], [2, [[ab, 'Typed on both'], [c, 'Typed']].sort()])
+  await ada.round()
+  assert.equal(writes, 2, 'said once')
+
+  await ben.round()
+  assert.equal(ben.says('c'), 'Typed')
+  await ben.merge('a', 'b'); await g.settle()
+  assert.deepEqual([ada.see(), ben.see()], Array(2).fill({ 'a+b': 'Typed on both | bens', c: 'Typed' }))
+  assert.deepEqual(said(ben), [], 'ben claims none of it')
+  assert.deepEqual(g.warnings, [])
+})

@@ -82,13 +82,14 @@ class Tropy {
   /** These ids now name something new, which needs a name of its own. */
   rename(things) { for (let at of things) this.uuids.delete(at) }
 
+  /** The state's own object: another one means that something about the items changed. */
+  items() { return this.adapter._getState().items }
+
   /**
    * How many items assign() should take. Tropy shows a tag it already has on one
    * item after another, and does nothing else until all have it: 10,000 items
    * stopped it for 6 s. A new tag, or a list, it shows on all of them at once.
    */
-  items() { return this.adapter._getState().items }
-
   mostAtOnce(kind, name) { return kind === 'tag' && this.adapter.findTag(name) ? TAGGED : Infinity }
 
   /** Give many items one tag, or put them in one list, with one command. */
