@@ -365,6 +365,8 @@ class SyntheticPeer {
     this.seq = 0
   }
 
+  identityOf(checksum) { return SyntheticPeer.identityOf([checksum]) }
+
   connected() {
     return until('synthetic peer to connect', () => this.provider.wsconnected && this.provider.synced)
   }
@@ -385,8 +387,42 @@ class SyntheticPeer {
 }
 
 /**
- * A peer with no Tropy on a shared folder: the file transport over this
- * member's own copy of the folder, writing as SyntheticPeer does.
+ * A member with no Tropy in a shared folder: writes their one JSON file as
+ * FolderRoom does (src/folder-room/plan.js lists the entries). `schema` has
+ * SyntheticPeer's calls, so a test can write to either kind of room.
+ */
+class MemberFile {
+  constructor(folder, userId) {
+    let { Folder } = require('../../src/folder-room/folder')
+    this.userId = userId
+    this.folder = new Folder(folder, `${userId}~scripted`, userId)
+    this.entries = {}
+    let set = (key, v) => { this.entries[key] = { at: ((this.entries[key] || {}).at || 0) + 1, v } }
+    this.schema = {
+      setNote: (doc, c, uuid, { html }) => set(`note ${uuid}`, { on: `p:${c}`, html }),
+      removeNote: (doc, c, uuid) => { delete this.entries[`note ${uuid}`] },
+      setMetadata: (doc, c, prop, { text }) => set(`field i:${c} ${prop}`, { text, type: 'http://www.w3.org/2001/XMLSchema#string' }),
+      setTag: (doc, c, { name }) => set(`tag i:${c} ${name.toLowerCase()}`, { name, color: null }),
+      setTranscription: (doc, c, uuid, { text }) => set(`transcription ${uuid}`, { on: `p:${c}`, text, data: null })
+    }
+  }
+
+  /** What this room calls the item of the photo `checksum`. */
+  identityOf(checksum) { return checksum }
+
+  async connected() { this.write(() => {}) }
+
+  write(fn) {
+    fn(this.schema, this.userId)
+    this.folder.write({ entries: this.entries, items: {} })
+  }
+
+  destroy() {}
+}
+
+/**
+ * A peer with no Tropy in an ENCRYPTED shared folder: the file transport over
+ * this member's own copy of the folder, writing as SyntheticPeer does.
  */
 class FolderPeer {
   constructor(folder, room, userId) {
@@ -399,6 +435,8 @@ class FolderPeer {
     this.adapter = new FileAdapter(this.doc, { syncDir: folder, room, peerId: userId, filePollInterval: 2000 }, quiet)
     this.seq = 0
   }
+
+  identityOf(checksum) { return SyntheticPeer.identityOf([checksum]) }
 
   connected() { return this.adapter.connect() }
 
@@ -460,9 +498,9 @@ class Run {
     return p
   }
 
-  /** A FolderPeer on `folder`, this member's copy of the shared folder. */
-  folderPeer(userId, folder) {
-    let p = new FolderPeer(folder, this.room, userId)
+  /** A scripted member on `folder`, this member's copy of the shared folder. */
+  folderPeer(userId, folder, { encrypted = false } = {}) {
+    let p = encrypted ? new FolderPeer(folder, this.room, userId) : new MemberFile(folder, userId)
     this.peers = (this.peers || []).concat(p)
     return p
   }
