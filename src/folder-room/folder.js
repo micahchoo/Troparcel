@@ -161,6 +161,12 @@ class Folder {
   /** Is a write due that had to wait? */
   get due() { return this.waiting && !this.mustWait(this.now()) }
 
+  /** ms until the turn of a write that has to wait; null when none has to. */
+  get wait() {
+    let now = this.now()
+    return this.waiting && this.mustWait(now) ? this.nextWrite - now : null
+  }
+
   /** Also over when the clock was set back. */
   mustWait(now) { return now < this.nextWrite && now >= this.wroteAt }
 

@@ -3,6 +3,7 @@
 /** When a FolderRoom runs a round, and when it does not need to: every round reads the whole project. */
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -1335,3 +1336,68 @@ for (let kind of ['tag', 'list']) {
     }
   })
 }
+
+/** So many characters that make a file about as large. */
+const long = chars => [...crypto.randomBytes(chars)].map(b => String.fromCharCode(97 + b % 26)).join('')
+
+/**
+ * ada works alone, with a clock that only `pass` moves. `ada.says(text)`: is
+ * it in her file? Her window is hidden: Chromium hardly runs its own timers.
+ */
+async function working(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
+  for (let name of ['setTimeout', 'setInterval']) t.mock.method(globalThis, name, () => 0)
+  let g = group(t)
+  let ada = await g.join('ada', { autoSync: true, photos: ['c1', 'c2'] })
+  let pass = async ms => {
+    for (; ms > 0; ms -= 50) {
+      t.mock.timers.tick(Math.min(ms, 50))
+      for (let i = 0; i < 3; i++) { await tick(); await ada.room.looking; await ada.room.queue }
+    }
+  }
+  ada.says = text => JSON.stringify(unpack(fs.readFileSync(ada.file()), null).data.entries).includes(text)
+  await ada.note('<p>word 0</p>'); await ada.title('Title 0'); await pass(20000)
+  assert.ok(ada.says('word 0') && ada.says('Title 0'))
+  ada.rounds()
+  return Object.assign(g, { ada, pass })
+}
+
+/** ada's file has to rest for 2.6 to 3 s, and `text` waits for that. The next poll is 1 s after the rest. */
+async function resting(t, text) {
+  let g = await working(t), { ada, pass } = g
+  await ada.note(`<p>${long(110000)}</p>`); await pass(20000)
+  let { size } = fs.statSync(ada.file())
+  assert.ok(size > 65000 && size < 75000, `${size} bytes`)
+  await pass(4000)
+  await ada.title('One'); await pass(2000)
+  assert.ok(ada.says('One'))
+  await ada.title(text); await pass(2200)
+  assert.ok(!ada.says(text), 'every write is a whole upload')
+  ada.rounds()
+  return g
+}
+
+test('a file that has to rest after a write is written again when the rest is over, not at a later poll', async t => {
+  let { ada, pass } = await resting(t, 'Two')
+  await pass(800)
+  assert.ok(ada.says('Two'))
+  await pass(20000)
+  assert.equal(ada.rounds(), 1)
+})
+
+test('whoever types when that rest is over is not cut short', async t => {
+  let { ada, pass } = await resting(t, 'Two')
+  for (let i = 0; i < 2; i++) { await ada.type(`word ${i}`); await pass(400) }
+  assert.equal(ada.rounds(), 0)
+  await pass(1600)
+  assert.ok(ada.says('Two') && ada.says('word 1'))
+})
+
+test('Tropy closes while a file rests: what waits is sent, and nothing runs afterwards', async t => {
+  let { ada, pass } = await resting(t, 'Two')
+  await ada.room.stop()
+  assert.ok(ada.says('Two'))
+  let looks = t.mock.method(fs.promises, 'readdir')
+  await pass(20000)
+  assert.equal(looks.mock.callCount(), 0)
+})
