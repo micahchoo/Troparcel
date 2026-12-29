@@ -162,25 +162,11 @@ test('a record deleted while Tropy runs is written again', t => {
   assert.deepEqual(read(file), states.at(-1).saved)
 })
 
-test('a record from before there was a log is read, whatever log lies beside it', t => {
-  let { file, log } = place(t)
-  let { states } = history(file)
-  let { known, ...rest } = states.at(-1).saved
-  put(file, JSON.stringify({ ...rest, known: Object.entries(known), latest: 9 }))
-  let record = new Record(file)
-  let saved = record.load()
-  assert.deepEqual(plain(saved), { ...states.at(-1).saved, latest: 9 })
-  saved.known.delete('note a')
-  record.save(saved.known, { ...rest, latest: 9 })
-  assert.deepEqual(read(file), plain(saved))
-  assert.ok(bytes(log))
-})
-
 test('no record, or one that cannot be read, is the first time here', t => {
   let { file } = place(t)
   assert.equal(new Record(file).load(), null)
   fs.mkdirSync(path.dirname(file))
-  for (let body of ['', '{"known":[', 'null']) {
+  for (let body of ['', '{"known":[', 'null', '{"known":[]}']) {
     put(file, body)
     assert.equal(new Record(file).load(), null)
   }
