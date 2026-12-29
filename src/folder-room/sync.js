@@ -35,7 +35,7 @@ class Sync {
     this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange() + SLACK)
     this.known = saved ? saved.known : new Map()
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
-    this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had })
+    this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
     this.copies = new Copies(copiesFile)
     this.warned = new Set()
     this.now = now
@@ -81,7 +81,7 @@ class Sync {
     this.old = false
     // Photos last: a large one takes longer than everything above
     if (send && this.photos) await this.photos.copy({ urgent })
-    if (receive && this.photos) done.push(...await this.photos.importMissing(files))
+    if (receive && this.photos) done.push(...await this.photos.importMissing(files, () => this.save()))
     if (this.photos && this.photos.failing) this.trouble = true
     this.save()
     return done
@@ -338,7 +338,7 @@ class Sync {
 
   save(state) {
     this.record.save(this.known, {
-      ...this.folder.state(), latest: this.tropy.adapter.latestChange(state), old: this.old, ...(this.photos ? { had: [...this.photos.had] } : {})
+      ...this.folder.state(), latest: this.tropy.adapter.latestChange(state), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
 }

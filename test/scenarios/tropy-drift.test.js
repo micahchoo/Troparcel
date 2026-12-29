@@ -38,6 +38,7 @@ test('every mirrored constant matches Tropy', async () => {
   let pairs = [
     [MIRROR.TAG.CREATE, (await upstream('tag.js')).CREATE],
     [MIRROR.ITEM.IMPORT, (await upstream('item.js')).IMPORT],
+    [MIRROR.ITEM.MERGE, (await upstream('item.js')).MERGE],
     [MIRROR.ITEM.TAG.CREATE, (await upstream('item.js')).TAG.CREATE],
     [MIRROR.ITEM.TAG.DELETE, (await upstream('item.js')).TAG.DELETE],
     [MIRROR.METADATA.RESTORE, (await upstream('metadata.js')).RESTORE],

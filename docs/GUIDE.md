@@ -56,6 +56,7 @@ In a project room:
 
 - each member's Troparcel copies each photo once to the folder `photos` in the room, named by its checksum;
 - a member who lacks an item gets it imported into their project, with its photos; its notes, tags and metadata follow by ordinary sync;
+- a photo you add to an item later goes to the end of everyone's copy of that item, unless they deleted the item;
 - a new member can start from an **empty** project and receive everything;
 - received photos are kept in `~/.troparcel/photos/<room>/`. Do not delete that folder: the imported photos point there.
 
