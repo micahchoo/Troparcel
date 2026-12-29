@@ -1,28 +1,15 @@
 'use strict'
 
 /**
- * HTML sanitizer v2 — state-machine tokenizer that strips everything
- * except safe formatting tags that ProseMirror / Tropy's note editor understand.
- *
- * Replaces the regex-based approach (v3.0) with a proper character-by-character
- * parser that handles HTML entities, nested quotes, and other edge cases
- * that regex cannot safely handle.
- *
- * This prevents stored XSS from remote CRDT note content being
- * injected into Tropy's Electron renderer (which has Node.js access).
+ * Cleans the HTML of a collaborator's note before it reaches Tropy, whose
+ * window has Node.js access: only what Tropy's note editor writes gets
+ * through. A parser that goes character by character, because regular
+ * expressions miss entities and nested quotes.
  */
 
-// Tags Tropy's ProseMirror editor schema accepts (checked 2026-05-08).
-// SUBSET of tropy/src/editor/serialize.js — anything outside this is silently
-// dropped by Tropy's `fromHTML` on round-trip, so accepting it here just
-// produces formatting that vanishes on the receiving instance.
-//
-// Notably stripped (vs. naive ProseMirror defaults):
-//   u, s          → Tropy uses span+text-decoration (canonical hard_break form)
-//   h1..h6        → no heading nodes in Tropy's note schema
-//   code, pre     → no code-block / inline-code nodes
-//   div           → not a node type (use p / blockquote)
-// Stripped wrappers leave their text-children intact (sanitizer's text pass).
+// The tags of Tropy's note schema (src/editor/schema.js, serialize.js). Any
+// other would vanish in Tropy anyway. Its underline and strike-through are
+// spans with a text-decoration, not <u> and <s>.
 const SAFE_TAGS = new Set([
   'p', 'br', 'em', 'i', 'strong', 'b',
   'a', 'ul', 'ol', 'li', 'blockquote', 'hr',
@@ -100,7 +87,6 @@ function sanitizeHtml(html) {
 
     // Dangerous tags — skip their content entirely
     if (DANGEROUS_TAGS.has(tagName) && !isClosing) {
-      let closePattern = '</' + tagName
       let searchFrom = end
       let closeIdx = -1
 
@@ -170,7 +156,6 @@ function parseTag(html, start) {
   if (i - nameStart > 32) return null  // guard against absurdly long tag names
 
   let tagName = html.slice(nameStart, i).toLowerCase()
-  if (!tagName) return null
 
   // Parse attributes (for opening tags only)
   let attrs = []
@@ -246,18 +231,10 @@ function parseTag(html, start) {
  * Sanitize parsed attributes for a tag.
  */
 function sanitizeTagAttributes(attrs, tagName) {
-  let allowedForTag = SAFE_ATTRS[tagName] || new Set()
-  let allowedGlobal = SAFE_ATTRS['*'] || new Set()
   let result = ''
 
   for (let { name, value } of attrs) {
-    // Block all event handlers (onclick, onload, onerror, etc.)
-    if (name.startsWith('on')) continue
-
-    // Block data- attributes (potential attack vector)
-    if (name.startsWith('data-')) continue
-
-    if (!allowedForTag.has(name) && !allowedGlobal.has(name)) continue
+    if (!SAFE_ATTRS['*'].has(name) && !SAFE_ATTRS[tagName]?.has(name)) continue
 
     // Decode HTML entities in value BEFORE validation
     // This defeats entity-encoded bypasses like &#x6A;avascript:
