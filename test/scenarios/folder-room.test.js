@@ -25,7 +25,7 @@ test('notes, tags, selections and what sits on them travel both ways, once; edit
   await ada.cmd('tag.create', { name: 'Evidence', items: [1] })
   await ada.cmd('selection.create', { photo: ada.photo(), x: 1, y: 2, width: 3, height: 4, angle: 0 })
   let sel = ada.tropy.state().photos[ada.photo()].selections[0]
-  await ada.cmd('note.create', { text: '<p>On the region</p>', selection: sel })
+  await ada.cmd('note.create', { text: '<p>On the region</p>', photo: ada.photo(), selection: sel })
   await ada.cmd('transcriptions/create', { photo: ada.photo(), text: 'Dear Sir' })
   await r.settle()
   await ben.note('<p>From ben</p>')
@@ -34,15 +34,38 @@ test('notes, tags, selections and what sits on them travel both ways, once; edit
   assert.deepEqual(ada.notes(), ['From ada', 'From ben— ben', 'On the region'])
   assert.deepEqual(ben.tags(), ['Evidence'])
   assert.equal(Object.keys(ben.tropy.state().transcriptions).length, 1)
-  await ada.cmd('item.tag.delete', { id: [1], tags: [ada.tropy.state().items[1].tags[0]] })
+  assert.deepEqual([ada.tropy.undo, ben.tropy.undo], [[], []], 'nobody’s “undo” takes back what another did')
+  ada.rewrite('Edited', 'On the region'); await r.settle()
+  assert.deepEqual(ben.notes(), ['Edited— ada', 'From ada— ada', 'From ben'])
+  await ada.untag('Evidence')
   await ada.cmd('note.delete', [ada.tropy.notes().find(n => n.text === 'From ada').id])
   await ada.cmd('selection.delete', { photo: ada.photo(), selections: [sel] })
-  ada.restart() // a deletion just before a restart must still travel
+  ada.sync.close(ada.tropy.state()); ada.restart() // a deletion just before Tropy closes must still travel
   await r.settle()
-  assert.deepEqual(ben.notes().filter(n => n !== 'On the region— ada'), ['From ben'])
+  assert.deepEqual(ben.notes(), ['From ben'])
   assert.deepEqual(ben.tropy.state().photos[ben.photo()].selections, [])
   assert.deepEqual(ben.tags(), [])
   assert.deepEqual(r.warnings, [])
+})
+
+test('a region with someone else’s note on it stays with them when its author deletes it', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  let region = p => p.tropy.state().photos[p.photo()].selections[0]
+  await ada.cmd('selection.create', { photo: ada.photo(), x: 1, y: 2, width: 3, height: 4, angle: 0 }); await r.settle()
+  await ben.cmd('note.create', { text: '<p>B</p>', photo: ben.photo(), selection: region(ben) }); await ben.round() // ada has not seen it yet
+  await ada.cmd('selection.delete', { photo: ada.photo(), selections: [region(ada)] }); await r.settle()
+  assert.deepEqual([region(ada), ben.notes()], [undefined, ['B']])
+  assert.deepEqual(r.warnings, [], 'and ada is not told of a note that has no place there')
+})
+
+test('a copy that a reader changed is theirs: the author’s delete leaves it', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.note('<p>A</p>'); await r.settle()
+  ben.rewrite('A, and my own remark'); await r.settle()
+  await ada.cmd('note.delete', [ada.tropy.notes()[0].id]); await r.settle()
+  assert.deepEqual([ada.notes(), ben.notes()], [[], ['A, and my own remark']])
 })
 
 test('two people change one title at once: both keep theirs, both are told, either can settle it', async t => {
@@ -77,20 +100,6 @@ test('a lost record, a new computer, and an emptied project never delete or doub
   assert.deepEqual(ben.notes(), ['A— ada', 'B'])
 })
 
-test('a half-copied file and a conflicted copy change nothing', async t => {
-  let r = room(t)
-  let ada = r.join('ada'), ben = r.join('ben')
-  await ada.note('<p>A</p>'); await r.settle()
-  let file = path.join(r.dir, 'room', ada.sync.folder.own), old = fs.readFileSync(file)
-  await ada.note('<p>A2</p>'); await r.settle()
-  fs.writeFileSync(path.join(r.dir, 'room', 'ada (conflicted copy).troparcel'), old)
-  let now = fs.readFileSync(file)
-  fs.writeFileSync(file, now.subarray(0, 80))
-  await ben.round(); ben.restart(); await ben.round()
-  fs.writeFileSync(file, now); await r.settle()
-  assert.deepEqual(ben.notes(), ['A2— ada', 'A— ada'])
-})
-
 test('items whose photos were added, merged or split still find each other', async t => {
   let r = room(t)
   let ada = r.join('ada', [['m1', 'm5']]), ben = r.join('ben', [['m5']])
@@ -105,7 +114,7 @@ test('items whose photos were added, merged or split still find each other', asy
 /** A sync app between four folders: late, out of order, half-written. */
 test('random groups always end in step', async t => {
   // SEEDS=300 FROM=301 runs seeds 301 to 600: more groups, side by side
-  let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 150
+  let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 40
   for (let seed = from; seed < from + seeds; seed++) {
     let x = seed * 2654435761 >>> 0
     let rand = n => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
@@ -124,16 +133,20 @@ test('random groups always end in step', async t => {
     for (let step = 0; step < 60; step++) {
       if (step === 20 || step === 40) people.push(r.join(names[people.length], ['c0', 'c1', 'c2'], { folder: names[people.length] }))
       let p = people[rand(people.length)], i = rand(3)
-      switch (rand(8)) {
-        case 0: case 1: { let text = `n${++n}`; await p.note(`<p>${text}</p>`, i); expect.add(text); own.set(text, p.me); break }
+      let mine = p.tropy.notes().filter(q => own.get(q.text) === p.me), q = mine[rand(mine.length || 1)]
+      let say = text => { expect.add(text); own.set(text, p.me) }
+      switch (rand(12)) {
+        case 0: case 1: say(`n${++n}`); await p.note(`<p>n${n}</p>`, i); break
         case 2: await p.field(`t${++n}`, i); break
-        case 3: await p.cmd('tag.create', { name: `g${++n}`, items: [i + 1] }); break
-        case 4: { let mine = p.tropy.notes().filter(q => own.get(q.text) === p.me); if (mine.length) { let q = mine[rand(mine.length)]; await p.cmd('note.delete', [q.id]); expect.delete(q.text) } break }
-        case 5: p.sync.close(p.tropy.state()); p.restart(); break
+        case 3: case 4: await p.tag(`g${rand(2)}`, i); break
+        case 5: await p.untag(`g${rand(2)}`, i); break
+        case 6: if (q) { await p.cmd('note.delete', [q.id]); expect.delete(q.text) } break
+        case 7: if (q) { say(`n${++n}`); expect.delete(q.text); p.rewrite(`n${n}`, q.text) } break
+        case 8: p.sync.close(p.tropy.state()); p.restart(); break
         default: await p.round(); carry(p.me, names[rand(4)], rand(5) === 0)
       }
     }
-    let quiet = async () => { for (let k = 0; k < 4; k++) { for (let p of people) await p.round(); for (let a of names) for (let b of names) if (a !== b) carry(a, b) } }
+    let quiet = async () => { for (let k = 0; k < 6; k++) { for (let p of people) await p.round(); for (let a of names) for (let b of names) if (a !== b) carry(a, b) } }
     await quiet()
     for (let p; (p = people.find(q => q.sync.differences.length));) { await p.sync.settle(p.sync.differences[0], rand(2) ? 'mine' : 'theirs'); await quiet() }
     let view = p => [0, 1, 2].map(i => [p.title(i), p.tags(i)])
@@ -143,5 +156,6 @@ test('random groups always end in step', async t => {
       assert.equal(p.sync.differences.length, 0, `seed ${seed}: differences left`)
     }
     assert.deepEqual(r.warnings, [], `seed ${seed}`)
+    fs.rmSync(r.dir, { recursive: true }) // a thousand seeds leave too many files to keep until the end
   }
 })

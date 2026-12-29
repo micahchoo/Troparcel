@@ -13,7 +13,8 @@
 - a command runs only with `meta.cmd` set and `meta.done` unset;
 - a payload of the wrong shape throws, and the command's effect never appears;
 - a command with `meta.history` adds an undo entry (`tropy.undo`);
-- `note.create` selects the new note (moves `nav`).
+- `note.create` selects the new note (moves `nav`);
+- a note is kept as the editor's document (`state.doc`), not as the HTML it came from.
 
 If Tropy surprises you, encode the surprise in `fake-tropy.js` and add the e2e check that proves it.
 
