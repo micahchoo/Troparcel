@@ -364,6 +364,137 @@ test('a project put back from before a split: what my file held of the parts is 
   assert.deepEqual(ada.copies().filter(c => c.kind === 'field').map(c => c.was.text).sort(), ['Part a', 'Part b', 'Part c'])
 })
 
+test('a tag goes on for one and off for another while each reads an older file of the other: on or off for both', async t => {
+  let r = group(t)
+  for (let n of ['ada', 'ben']) fs.mkdirSync(path.join(r.dir, n))
+  let [ada, ben] = ['ada', 'ben'].map(n => r.join(n, [['a'], ['b', 'c']], { folder: n }))
+  let send = (p, to) => fs.copyFileSync(p.file(), path.join(r.dir, to.me, path.basename(p.file())))
+  await ada.round(); send(ada, ben)
+  await ben.split('b'); await ben.tag('b', 'g'); await ben.round(); send(ben, ada)
+  await ben.untag('b', 'g'); await ben.round()
+  await ada.tag('b', 'g'); await ada.round(); await ada.split('b'); await ada.round(); send(ada, ben)
+  send(ben, ada); await ben.round() // ben takes ada's “on”, and says his “off” no more
+  await ada.merge('a', 'b'); await ada.round(); await ada.split('a'); await ada.round() // and ada takes his “off”
+  for (let k = 0; k < 4; k++) for (let [p, to] of [[ada, ben], [ben, ada]]) { await p.round(); send(p, to) }
+  assert.deepEqual(ben.see(), ada.see())
+})
+
+// What it can mean that a member's file does not say what I know from them
+const REGROUPED = {
+  'an item of two photos': async () => {},
+  'items that were split': async (r, people) => { for (let p of people) await p.split('a'); await r.settle() },
+  'items that were merged': async (r, people) => { for (let p of people) { await p.split('a'); await p.merge('a', 'b') } await r.settle() }
+}
+for (let [what, regroup] of Object.entries(REGROUPED)) {
+  let start = async (t, ...names) => {
+    let r = group(t)
+    let people = names.map(n => r.join(n, [['a', 'b']]))
+    await regroup(r, people)
+    return [r, ...people]
+  }
+
+  test(`${what}: an author’s file is missing, damaged or older for a while, and nothing changes`, async t => {
+    let [r, ada, ben, cyn] = await start(t, 'ada', 'ben', 'cyn')
+    await ada.title('a', 'First'); await ada.tag('a', 'g0'); await ada.note('a', 'Mine'); await r.settle()
+    let older = fs.readFileSync(ada.file())
+    await ada.title('a', 'Second'); await ada.untag('a', 'g0'); await ada.tag('a', 'g1'); await r.settle()
+    let file = fs.readFileSync(ada.file()), before = ada.see()
+    assert.equal(ada.says('a'), 'Second | g1')
+    let states = { missing: null, 'half copied': file.subarray(0, file.length / 2), damaged: Buffer.from('not a file'), older }
+    for (let [state, bytes] of Object.entries(states)) {
+      if (bytes) fs.writeFileSync(ada.file(), bytes)
+      else fs.rmSync(ada.file())
+      for (let k = 0; k < 3; k++) for (let p of [ben, cyn]) await p.round()
+      for (let p of [ben, cyn]) p.restart()
+      for (let p of [ben, cyn]) await p.round()
+      assert.deepEqual([ben.see(), cyn.see()], [before, before], state)
+      fs.writeFileSync(ada.file(), file); await r.settle()
+      for (let p of [ada, ben, cyn]) assert.deepEqual([p.see(), p.notes().length, p.sync.differences], [before, 1, []], `after ${state}: ${p.me}`)
+    }
+  })
+
+  for (let shareDeletions of [true, false]) {
+    test(`${what}: what is taken off on purpose stays off, also for who was away (deletions are ${shareDeletions ? '' : 'not '}shared)`, async t => {
+      for (let first of ['ada', 'ben']) { // whose file reaches cyn first
+        let r = group(t), names = ['ada', 'ben', 'cyn']
+        for (let n of names) fs.mkdirSync(path.join(r.dir, n))
+        let [ada, ben, cyn] = names.map(n => r.join(n, [['a', 'b']], { folder: n })), all = [ada, ben, cyn]
+        ben.sync.shareDeletions = shareDeletions
+        let send = (p, to) => fs.copyFileSync(p.file(), path.join(r.dir, to.me, path.basename(p.file())))
+        let quiet = async (people = all) => { for (let k = 0; k < 4; k++) for (let p of people) { await p.round(); for (let to of people) if (to !== p) send(p, to) } }
+        await quiet(); await regroup({ settle: quiet }, all)
+        await ada.title('a', 'Old'); await ada.tag('a', 'g'); await quiet()
+        await ben.title('a', ''); await ben.untag('a', 'g'); await quiet([ada, ben])
+        for (let p of first === 'ada' ? [ada, ben] : [ben, ada]) { send(p, cyn); await cyn.round(); send(cyn, ada); send(cyn, ben); await ada.round(); await ben.round() }
+        await quiet()
+        let others = shareDeletions ? '' : ' | g'
+        assert.deepEqual(all.map(p => p.says('a')), [others, '', others], `${first} first`)
+        assert.deepEqual(all.flatMap(p => p.sync.differences), [])
+        fs.rmSync(r.dir, { recursive: true })
+      }
+    })
+  }
+
+  for (let lost of [false, true]) {
+    test(`${what}: a project put back from a backup${lost ? ', its record lost,' : ''} replaces nothing newer`, async t => {
+      let [r, ada, ben, cyn] = await start(t, 'ada', 'ben', 'cyn')
+      await ada.title('a', 'Old'); await ada.tag('a', 'g0'); await r.settle()
+      let backup = structuredClone(ada.tropy.state())
+      for (let slice of ['items', 'photos', 'selections', 'notes']) {
+        for (let x of Object.values(backup[slice])) for (let when of ['created', 'modified']) if (x[when]) x[when] = new Date(Date.now() - 3600000)
+      }
+      await ben.title('a', 'New'); await ben.untag('a', 'g0'); await ben.tag('a', 'g1'); await r.settle()
+      ada.sync.close(); ada.tropy.replace(backup)
+      if (lost) for (let f of fs.readdirSync(r.dir)) if (f.startsWith('ada.state')) fs.rmSync(path.join(r.dir, f))
+      ada.restart()
+      assert.ok(lost ? ada.sync.fresh : ada.sync.old)
+      await r.settle(4)
+      // Without its record nobody can tell what she typed later: her title is asked about, and a tag that was taken off is back
+      assert.deepEqual([ben, cyn].map(p => p.says('a')), lost ? ['New | g0 g1', 'New | g0 g1'] : ['New | g1', 'New | g1'])
+      assert.deepEqual([ada, ben, cyn].map(p => p.sync.differences.length), lost ? [1, 1, 0] : [0, 0, 0])
+      if (!lost) assert.equal(ada.says('a'), 'New | g1')
+    })
+  }
+
+  test(`${what}: four who hold the same value end alike, and soon write no more`, async t => {
+    let [r, ...people] = await start(t, 'ada', 'ben', 'cyn', 'dov')
+    let [ada, ben] = people
+    await ada.title('a', 'One'); await ada.tag('a', 'g'); await r.settle()
+    for (let p of people) await p.split('a')
+    await r.settle(1)
+    for (let p of people) await p.merge('a', 'b')
+    await ben.title('a', 'Two')
+    let writes = people.map(() => 0), last = 0
+    for (let k = 1; k <= 12; k++) {
+      for (let [i, p] of people.entries()) {
+        let was = fs.readFileSync(p.file())
+        await p.round()
+        if (!was.equals(fs.readFileSync(p.file()))) { writes[i]++; last = k }
+      }
+    }
+    assert.ok(Math.max(...writes) <= 3 && last <= 3, `${writes} writes, the last in round ${last}`)
+    assert.deepEqual(people.map(p => p.see()), people.map(() => ada.see()))
+    assert.deepEqual(people.flatMap(p => p.sync.differences), [])
+    assert.match(ada.says('a'), /^Two/)
+  })
+
+  test(`${what}: a note, a region and a transcription are said by their author only`, async t => {
+    let [r, ada, ben, cyn] = await start(t, 'ada', 'ben', 'cyn')
+    let photo = Number(Object.keys(ada.tropy.state().photos)[0])
+    await ada.note('a', 'Mine'); await ada.title('a', 'Hers')
+    await ada.cmd('selection.create', { photo, x: 1, y: 2, width: 3, height: 4, angle: 0 })
+    await ada.cmd('transcriptions/create', { photo, text: 'Read' })
+    await r.settle()
+    let { data } = unpack(fs.readFileSync(ada.file()))
+    let owned = p => Object.keys(unpack(fs.readFileSync(p.file())).data.entries).filter(k => /^(note|selection|transcription) /.test(k)).length
+    assert.deepEqual([ada, ben, cyn].map(owned), [3, 0, 0])
+    let { bytes } = await pack({ ...data, rev: data.rev + 1, entries: {} }, Signer.load(path.join(r.dir, 'keys'), 'ada'))
+    fs.writeFileSync(ada.file(), bytes)
+    for (let k = 0; k < 3; k++) for (let p of [ben, cyn]) await p.round()
+    assert.deepEqual([ben, cyn].map(owned), [0, 0])
+  })
+}
+
 /** A sync app between their folders, late and out of order, as in folder-room.test.js. */
 test('random groups that split, merge and undo: nothing typed on one grouping shows on another, and once all group alike, all agree', async t => {
   // SEEDS=400 FROM=401 runs seeds 401 to 800

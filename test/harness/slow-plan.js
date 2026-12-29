@@ -177,6 +177,13 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     }
   }
 
+  /** Does a file of theirs name exactly the photos of my item as an item? */
+  let isNamed = (name, place) => {
+    let mine = [...local.items.keys()].filter(p => `i:${local.items.get(p)}` === place).sort()
+    let file = files.find(f => f.name === name)
+    return Object.values((file && file.items) || {}).some(photos => mine.length && String([...photos].sort()) === String(mine))
+  }
+
   let knownIds = new Map()
   for (let [key, k] of known) if (k.id != null) knownIds.set(`${kindOf(key)} ${k.id}`, key)
 
@@ -214,7 +221,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
       let mine = [...local.items.keys()].filter(p => `i:${local.items.get(p)}` === placeOf(key))
       isSaid = new Set(mine.map(p => groups[p])).size === 1 && mine.every(p => p in groups)
     }
-    let isDropped = k && k.by !== me && (isJoined(placeOf(key)) || regrouped.some(([what, by]) => by === k.by && what === key)) && !isSaid
+    let isDropped = k && k.by !== me && (isJoined(placeOf(key)) || regrouped.some(([what, by]) => by === k.by && what === key) || isNamed(k.by, placeOf(key))) && !isSaid
     if (isDropped && now === k.seen) {
       k = { ...k, by: me, v: v && { ...v, auto: undefined }, src: k.seen }
       known.set(key, k)

@@ -343,6 +343,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   let skipped = {}
   let highest = new Map() // key → the highest number that was skipped
   let groupsOf = new Map() // member → how they group the photos
+  let itemsBy = new Map(files.map(f => [f.name, f.items || {}]))
   let lowered = new Set() // what its author now says with a lower number: they split or merged the item meanwhile
   for (let { name, entries, items = {} } of [...said, { name: me, entries: parked }]) {
     authors.add(name)
@@ -394,6 +395,12 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     return groups.has(rep) && local.groups[rep].every(p => groups.get(p) === groups.get(rep))
   }
 
+  /** Does their file name my item, with the same photos? Then it says all they say of it. */
+  let isNamedAlike = (name, rep) => {
+    let photos = (itemsBy.get(name) || {})[rep]
+    return !!photos && photos.join() === (local.groups[rep] || [rep]).join()
+  }
+
   // --- What anyone may change: the latest change wins; a tie is shown, not settled
   let shared = new Set([...known.keys(), ...local.shared.keys(), ...theirs.keys()].filter(k => !OWNED.includes(kindOf(k)) && kindOf(k) !== 'item'))
   for (let key of shared) {
@@ -411,7 +418,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     // Its author left what they said, or will when they merge as I did. If nobody said it, they and I would differ, and never be told
     let isJoined = joined.size > 0 && joined.has(itemPhoto(key))
     let isSaid = r && k && (r.at > k.at || (r.at === k.at && !(isJoined && digest(kind, r.v) === k.src && !hasWhole(r.by, itemPhoto(key)))))
-    if (k && k.by !== me && (lowered.has(key) || isJoined) && now === k.seen && !isSaid) {
+    if (k && k.by !== me && now === k.seen && !isSaid && (lowered.has(key) || isJoined || isNamedAlike(k.by, itemPhoto(key)))) {
       known.set(key, k = { ...k, by: me, v: v && { ...v, auto: undefined }, src: k.seen })
     }
     let edited = k ? now !== k.seen : v !== null && !(old && r)
