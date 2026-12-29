@@ -36,7 +36,7 @@ function group(t, { roomKey = null } = {}) {
     items.forEach((photos, i) => {
       let { photos: ids } = seedItem(tropy, { id: i + 1, photos: photos.map(p => p.md5) })
       let s = tropy.state()
-      tropy.replace({ ...s, photos: { ...s.photos, ...Object.fromEntries(ids.map((id, j) => [id, { ...s.photos[id], path: photos[j].file, filename: `${photos[j].name}.jpg`, protocol: 'file' }])) } })
+      tropy.replace({ ...s, photos: { ...s.photos, ...Object.fromEntries(ids.map((id, j) => [id, { ...s.photos[id], path: photos[j].file, filename: `${photos[j].name}.jpg`, protocol: 'file', page: photos[j].page ?? s.photos[id].page }])) } })
     })
     let open = () => new FolderRoom({ syncDir: folder, roomKey, sharePhotos: true, userId, dataDir: path.join(dir, `home-${userId}`), syncMode: 'auto', autoSync: false, syncNotes: true, syncMetadata: true, ...options }, logger, tropy.store)
     let m = {
@@ -292,6 +292,60 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
     assert.deepEqual(fs.readdirSync(path.join(g.folder, 'photos')).length, 3)
   })
 }
+
+/** Each page a member has: its item's number, its title, and what is written on it. */
+function pagesOf(m) {
+  let { items, photos, notes, metadata } = m.tropy.state()
+  return Object.values(photos).sort((a, b) => a.page - b.page || a.item - b.item)
+    .map(p => [p.page, Object.keys(items).indexOf(String(p.item)), (metadata[p.item] || {})[TITLE]?.text, ...p.notes.map(n => notes[n].text)])
+}
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
+const split = pdf => [0, 1, 2].map(page => [{ ...pdf, page }])
+async function describe(m, photoOf) {
+  for (let n of [0, 1, 2]) {
+    let photo = photoOf(n)
+    m.tropy.store.dispatch({ type: 'note.create', payload: { text: `<p>on page ${n}</p>`, photo }, meta: { cmd: 'project' } })
+    await isDone(() => m.tropy.notes().length === n + 1)
+  }
+}
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
+  test(`${kind} room: a PDF split into an item per page arrives as those items`, async t => {
+    let g = group(t, { roomKey })
+    let pdf = g.photo('pdf')
+    let ada = g.join('ada', split(pdf))
+    await describe(ada, n => (n + 1) * 100 + 1)
+    let titles = Object.fromEntries([1, 2, 3].map(id => [id, { id, [TITLE]: { text: `Letter ${id}`, type: 'http://www.w3.org/2001/XMLSchema#string' } }]))
+    ada.tropy.replace({ ...ada.tropy.state(), metadata: { ...ada.tropy.state().metadata, ...titles } })
+    await ada.start()
+    let ben = g.join('ben')
+    await ben.start(); await ben.sync(); await ben.sync()
+    let all = by => [0, 1, 2].map(n => [n, n, `Letter ${n + 1}`, `on page ${n}${by}`])
+    assert.deepEqual(pagesOf(ben), all('— ada'))
+    assert.equal(ben.waiting(), 0)
+    // And nobody gets them twice, or another's back
+    await ada.sync(); await ben.restart(); await ben.sync(); await ada.sync()
+    assert.deepEqual([pagesOf(ada), pagesOf(ben)], [all(''), all('— ada')])
+    assert.equal(fs.readdirSync(path.join(g.folder, 'photos')).length, 1)
+  })
+}
+
+test('one member split a PDF and another did not: each keeps their items, and notes find their page', async t => {
+  for (let first of ['split', 'whole']) {
+    let g = group(t)
+    let pdf = g.photo('pdf')
+    let ada = g.join('ada', split(pdf))
+    let ben = g.join('ben', [[pdf, pdf, pdf]])
+    await describe(ada, n => (n + 1) * 100 + 1)
+    for (let m of first === 'split' ? [ada, ben] : [ben, ada]) await m.start()
+    ben.tropy.store.dispatch({ type: 'note.create', payload: { text: '<p>an answer</p>', photo: 103 }, meta: { cmd: 'project' } })
+    await isDone(() => ben.tropy.notes().some(n => n.text === 'an answer'))
+    for (let i = 0; i < 3; i++) { await ben.sync(); await ada.sync() }
+    let notes = m => pagesOf(m).map(([page, item, , ...texts]) => [page, item, ...texts.sort()])
+    assert.deepEqual(notes(ada), [[0, 0, 'on page 0'], [1, 1, 'on page 1'], [2, 2, 'an answer— ben', 'on page 2']], first)
+    assert.deepEqual(notes(ben), [[0, 0, 'on page 0— ada'], [1, 0, 'on page 1— ada'], [2, 0, 'an answer', 'on page 2— ada']], first)
+  }
+})
 
 test('a new member whose Tropy is still loading its templates gets the first item with the first round', async t => {
   let g = group(t)

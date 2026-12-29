@@ -32,6 +32,7 @@
   them. It now stops and changes nothing.
 - Fixed: in a PDF, notes, selections and fields on any page arrived on the last
   page.
+- Fixed: a PDF split into an item per page arrived as its first page alone.
 - Fixed: "Use theirs" could delete a note you had just written on another
   computer, failed when the item had other photos there, and exchanged the two
   values when both of you chose it.

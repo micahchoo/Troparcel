@@ -5,6 +5,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { nameOf } = require('./plan')
 const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
+const photoName = require('../photo-name')
 
 const BATCH = 20
 const PAUSE = 500 // ms between two imports: an item is not kept waiting for a full batch
@@ -23,7 +24,7 @@ const isShipped = uri => !uri || SHIPPED.has(uri)
 
 /**
  * Photos that travel with the room, so that a member who lacks an item gets
- * it. One member's file describes each item, in an entry `item <checksum>`;
+ * it. One member's file describes each item, in an entry `item <photo>`;
  * the photo itself is `photos/<md5>`, named as Tropy names it, or sealed
  * under a name that says nothing in a private room. The item's
  * notes, tags and fields follow by the ordinary rounds.
@@ -58,24 +59,24 @@ class Photos {
       for (let [key, e] of Object.entries(f.entries)) {
         if (!key.startsWith('item ')) continue
         if (f.name === me && restore) known.set(key, { by: me, at: e.at, v: e.v })
-        if (f.name !== me || restore) for (let p of e.v.photos) described.add(p.checksum)
+        if (f.name !== me || restore) for (let p of e.v.photos) described.add(photoName(p))
       }
     }
-    for (let [key, k] of known) if (key.startsWith('item ')) for (let p of k.v.photos) described.add(p.checksum)
+    for (let [key, k] of known) if (key.startsWith('item ')) for (let p of k.v.photos) described.add(photoName(p))
 
     let templates = this.adapter.readTemplates()
     for (let { '@id': id } of this.adapter.getAllItemsFull()) {
       let { photos: ids, template } = this.adapter.getItem(id)
       let photos = ids.map(p => this.adapter.getPhoto(p)).filter(p => p && p.checksum)
-      for (let p of photos) this.had.add(p.checksum)
-      if (!photos.length || photos.some(p => described.has(p.checksum))) continue
+      for (let p of photos) this.had.add(photoName(p))
+      if (!photos.length || photos.some(p => described.has(photoName(p)))) continue
       let v = { template, photos: photos.map(p => ({ ...pickPhotoFields(p), title: this.adapter.getPhotoTitle(p.id) })) }
       // The title Tropy made from a file name is no field anyone wrote, so
       // no field entry carries it. A title someone wrote has one.
       let title = this.adapter.getPhotoTitle(id)
       if (photos.some(p => p.filename && [p.filename, path.parse(p.filename).name].includes(title))) v.title = title
       if (!isShipped(template) && templates[template]) v.definition = templates[template]
-      known.set(`item ${photos.map(p => p.checksum).sort()[0]}`, { by: me, at: 1, v })
+      known.set(`item ${photos.map(photoName).sort()[0]}`, { by: me, at: 1, v })
     }
 
     let mine = new Set()
@@ -132,13 +133,13 @@ class Photos {
 
   /** Import the items this project lacks and never had, for one turn. Returns what arrived. */
   async importMissing(files) {
-    let here = new Set(this.adapter.getAllChecksums())
-    for (let c of here) this.had.add(c)
+    let here = new Set(this.adapter.getPhotoNames())
+    for (let name of here) this.had.add(name)
     this.lacking = []
     this.toFetch = false
     // A new Tropy loads its templates after the project; an import before fails
     if (!Object.keys(this.adapter.readTemplates()).length) return []
-    let isMissing = ({ photos }) => !photos.some(p => here.has(p.checksum) || this.had.has(p.checksum))
+    let isMissing = ({ photos }) => !photos.some(p => here.has(photoName(p)) || this.had.has(photoName(p)))
     let missing = files.flatMap(f => Object.entries(f.entries)
       .filter(([key, { v }]) => key.startsWith('item ') && isMissing(v))
       .map(([key, { v }]) => ({ key, by: f.name, record: v, files: v.photos.map(p => this.local(p)) })))
@@ -162,7 +163,7 @@ class Photos {
       }
       let lacks = await this.fetch(photos, there)
       if (lacks.length) { this.lacking.push(lacks); continue }
-      for (let p of photos) here.add(p.checksum)
+      for (let p of photos) here.add(photoName(p))
       batch.push(item)
       if (batch.length < BATCH && Date.now() < next) continue
       done.push(...await this.import(batch))
@@ -180,7 +181,7 @@ class Photos {
     }
     if (!batch.length) return []
     try {
-      await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(p => p.checksum)))
+      await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(photoName)))
       return batch.map(({ key, by }) => ({ do: 'create', key, by }))
     } catch (err) {
       this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)

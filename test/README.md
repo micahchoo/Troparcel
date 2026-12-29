@@ -4,7 +4,7 @@
 |---|---|---|
 | `npm test` | `*.test.js` (one module each), `scenarios/` (whole groups over fake Tropys and a real folder) | Node 24 |
 | `TROPY_SRC=<tropy checkout> npm test` | also `scenarios/tropy-drift.test.js` | a Tropy source checkout |
-| `npm run e2e` | `e2e/` (real Tropy instances, four files side by side) | Flatpak `org.tropy.Tropy`, `xvfb-run`, `dbus-run-session` |
+| `npm run e2e` | `e2e/` (real Tropy instances, files side by side) | Flatpak `org.tropy.Tropy`, `xvfb-run`, `dbus-run-session` |
 
 ## The fakes, and why they are trustworthy
 
