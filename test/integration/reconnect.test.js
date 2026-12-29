@@ -17,14 +17,13 @@ const Y = require('yjs')
 const { WebSocketAdapter } = require('../../src/adapters/websocket')
 const { startServer, until } = require('../harness/server')
 
-const throwing = { info() {}, debug() {}, warn() { throw new Error('a broken logger') } }
-
 test('after an outage a peer reconnects, and its writes arrive', { timeout: 60000 }, async (t) => {
   let server = await startServer(t)
   let peer = (logger) => new WebSocketAdapter(new Y.Doc(),
     { serverUrl: `ws://127.0.0.1:${server.port}`, room: 'letters' }, logger)
-  let carol = peer(throwing)
-  let alice = peer({ info() {}, warn() {}, debug() {} })
+  let refused = { carol: 0, alice: 0 } // the adapter warns once per refused connection
+  let carol = peer({ info() {}, debug() {}, warn() { refused.carol++; throw new Error('a broken logger') } })
+  let alice = peer({ info() {}, debug() {}, warn() { refused.alice++ } })
   t.after(async () => {
     for (let peer of [carol, alice]) {
       await peer.destroy()
@@ -34,8 +33,11 @@ test('after an outage a peer reconnects, and its writes arrive', { timeout: 6000
   await carol.connect()
   await alice.connect()
 
-  await server.outage(3000)
-  carol.doc.getMap('notes').set('n1', 'written during the outage')
+  await server.outage(async () => {
+    // A second refusal proves the peer tried again after the first.
+    await until(() => refused.carol >= 2 && refused.alice >= 2)
+    carol.doc.getMap('notes').set('n1', 'written during the outage')
+  })
 
   await until(() => carol.isConnected() && alice.isConnected(), 30000)
   await until(() => alice.doc.getMap('notes').get('n1') === 'written during the outage', 10000)

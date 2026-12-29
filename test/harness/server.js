@@ -31,7 +31,7 @@ async function until(fn, ms = 10000) {
   let end = Date.now() + ms
   while (Date.now() < end) {
     if (await fn()) return
-    await sleep(50)
+    await sleep(10)
   }
   throw new Error('timed out')
 }
@@ -50,27 +50,44 @@ async function startServer(t, env = {}) {
     }, 30000) // a loaded machine starts node slowly; startup is not what these tests measure
   }
   process.on('exit', () => { if (proc.exitCode === null) proc.kill('SIGKILL') })
+  let end = async (signal) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return
+    let dead = new Promise(r => proc.once('exit', r))
+    proc.kill(signal)
+    await dead
+  }
+  /** Stop the server as its owner would. Its database is then complete on disk. */
+  let stop = () => end('SIGTERM')
+
   t.after(async () => {
     // The server may still be writing its database: wait for it to exit,
     // or rmSync meets a file it just created (ENOTEMPTY, seen on CI).
-    if (proc.exitCode === null && proc.signalCode === null) {
-      let dead = new Promise(r => proc.once('exit', r))
-      proc.kill('SIGTERM')
-      await dead
-    }
+    await stop()
     fs.rmSync(dataDir, { recursive: true, force: true })
   })
   await spawnServer()
 
-  /** Kill the server as a crash would, then start it again on the same port and data. */
-  let outage = async (ms) => {
-    let dead = new Promise(r => proc.once('exit', r))
-    proc.kill('SIGKILL')
-    await dead
-    await sleep(ms)
+  /**
+   * Kill the server as a crash would, run `during` while it is down, then
+   * start it again on the same port and data.
+   */
+  let outage = async (during) => {
+    await end('SIGKILL')
+    await during()
     await spawnServer()
   }
-  return { port, dataDir, outage }
+  return { port, dataDir, stop, start: spawnServer, outage }
 }
 
-module.exports = { startServer, until, sleep }
+/**
+ * Wait until the server has seen the last peer leave `room`. By then it has
+ * handled everything they sent, and the room lives only in its database.
+ */
+async function roomClosed(port, room) {
+  await until(async () => {
+    let { rooms } = await (await fetch(`http://127.0.0.1:${port}/api/rooms`)).json()
+    return rooms.some(r => r.name === room && r.connections === 0)
+  })
+}
+
+module.exports = { startServer, until, roomClosed }

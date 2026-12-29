@@ -13,7 +13,7 @@ const WS = require('ws')
 const { WebsocketProvider } = require('y-websocket')
 const schema = require('../../src/crdt-schema')
 
-const { startServer, until, sleep } = require('../harness/server')
+const { startServer, until, roomClosed } = require('../harness/server')
 
 function peer(port, room) {
   let doc = new Y.Doc()
@@ -38,8 +38,11 @@ test('compaction purges old tombstones from an open room, and peers see it', asy
   let alice = peer(port, 'open-room')
   t.after(() => alice.provider.destroy())
   await until(() => alice.provider.synced)
+  let bob = peer(port, 'open-room')
+  t.after(() => bob.provider.destroy())
   writeOldTombstone(alice.doc)
-  await sleep(300)
+  // bob has it only from the server, so the server has it
+  await until(() => bob.doc.getMap('notes').get('item1|n_old')?.deleted)
 
   let result = await compact(port, 'open-room')
   assert.equal(result.purged, 1)
@@ -52,9 +55,8 @@ test('compaction purges old tombstones from a closed room, durably', async (t) =
   let alice = peer(port, 'closed-room')
   await until(() => alice.provider.synced)
   writeOldTombstone(alice.doc)
-  await sleep(500)
   alice.provider.destroy()
-  await sleep(1000)
+  await roomClosed(port, 'closed-room')
 
   let result = await compact(port, 'closed-room')
   assert.equal(result.purged, 1)
