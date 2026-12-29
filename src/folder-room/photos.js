@@ -116,11 +116,11 @@ class Photos {
     if (!queue.length || this.stopped || (!isDue(this.tryAt, now, PATIENCE) && !urgent)) return
     let there = await this.names()
     let end = Date.now() + COPY_TURN // after that question: on a slow drive it may take longer than a turn
-    this.hasFolder = there.size > 0
+    let isListed = this.hasFolder = there.size > 0 // else there is no folder yet, or it could not be listed
     let refused = false // the folder takes nothing: no more in this turn
     let send = async (checksum, p) => {
       let to = this.shared(checksum)
-      let isThere = there.has(path.basename(to)) // another member may have shared it
+      let isThere = there.has(path.basename(to)) || (!isListed && await exists(to)) // another member may have shared it
       try {
         if (!isThere) await this.put(p.path, to)
         this.copied.add(checksum)

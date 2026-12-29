@@ -58,6 +58,8 @@
 - Fixed: a photo added to an item that you had deleted went into the trash, also
   when you had a second item with the same photo. It now goes into that second
   item, or waits until you take the deleted one out of the trash.
+- Photos travel faster to and from a drive that answers late, such as a network
+  drive: fewer questions for each photo, and two photos at once while each is quick.
 - Photos added to shared items no longer make Tropy hang in a large project, and
   a new member gets an item together with what was added to it.
 - Fixed: a PDF split into an item per page arrived as its first page alone.

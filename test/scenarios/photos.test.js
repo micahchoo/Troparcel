@@ -983,7 +983,7 @@ test('an added photo joins its item also when Tropy imports it late, and not whe
 })
 
 for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let speed of ['answers late', 'is slow']) {
-  test(`${kind} room on a drive that ${speed}: ${speed === 'is slow' ? 'one photo at a time' : 'at most three photos at once'}, sent and received, and each arrives once`, async t => {
+  test(`${kind} room on a drive that ${speed}: ${speed === 'is slow' ? 'one photo at a time' : 'at most two photos at once'}, sent and received, and each arrives once`, async t => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     let g = group(t, { roomKey })
     let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`))
@@ -996,16 +996,16 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let sp
         copies++
         most = Math.max(most, ++now)
         await new Promise(r => setTimeout(r, 5))
-        if (speed === 'is slow') t.mock.timers.tick(600)
+        if (speed === 'is slow') t.mock.timers.tick(1200)
         try { return await real.apply(fs.promises, args) } finally { now-- }
       })
     }
     let travel = async (m, done) => { await m.start(); for (let i = 0; i < 9 && !done(); i++) await m.sync() }
     await travel(ada, () => photos.every(p => fs.existsSync(p.shared)))
-    assert.deepEqual([most, copies], [speed === 'is slow' ? 1 : 3, 12])
+    assert.deepEqual([most, copies], [speed === 'is slow' ? 1 : 2, 12])
     most = copies = 0
     await travel(ben, () => ben.items() === 12)
-    assert.deepEqual([most, copies, ben.items()], [speed === 'is slow' ? 1 : 3, 12, 12])
+    assert.deepEqual([most, copies, ben.items()], [speed === 'is slow' ? 1 : 2, 12, 12])
     assert.deepEqual(fs.readdirSync(path.join(g.folder, 'photos')).length, 12)
   })
 }
@@ -1042,7 +1042,7 @@ test('closing Tropy waits for the photos in hand, and no more', async t => {
   assert.equal(ben.items(), 12)
 })
 
-test('three photos that a full folder refuses at once count as one failure', async t => {
+test('two photos that a full folder refuses at once count as one failure', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   let g = group(t)
   let photos = Array.from({ length: 9 }, (_, i) => g.photo(`p${i}`))
@@ -1064,5 +1064,41 @@ test('three photos that a full folder refuses at once count as one failure', asy
   assert.ok(tries > before)
   room = Infinity
   t.mock.timers.tick(20000); await ada.sync()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+})
+
+test('photos that are in the shared folder are not sent again when it cannot be listed', async t => {
+  let g = group(t)
+  let photos = ['a', 'b', 'c'].map(g.photo)
+  let ada = g.join('ada', photos.map(p => [p]))
+  await ada.start(); await ada.sync()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+  let { readdir } = fs.promises, sent = 0
+  t.mock.method(fs.promises, 'readdir', async (dir, ...rest) => {
+    if (path.basename(dir) === 'photos') throw Object.assign(new Error('EIO'), { code: 'EIO' })
+    return readdir(dir, ...rest)
+  })
+  g.beforeCopy(() => { sent++ })
+  await ada.restart(); await ada.sync()
+  assert.equal(sent, 0)
+})
+
+test('a drive that no longer answers keeps at most two copies, and another room still copies', async t => {
+  let g = group(t), other = group(t)
+  let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`)), others = ['x', 'y', 'z'].map(other.photo)
+  let ada = g.join('ada', photos.map(p => [p])), ben = other.join('ben', others.map(p => [p]))
+  let real = fs.promises.copyFile, begun = 0, answer = []
+  t.mock.method(fs.promises, 'copyFile', async (from, to) => {
+    if (to.startsWith(g.folder) && ++begun > 4) await new Promise(r => answer.push(r))
+    return real.call(fs.promises, from, to)
+  })
+  let started = ada.start()
+  await isDone(() => answer.length === 2)
+  await ben.start(); await ben.sync()
+  assert.ok(others.every(p => fs.existsSync(p.shared)))
+  assert.equal(answer.length, 2)
+  t.mock.restoreAll()
+  for (let go of answer) go()
+  await started; await ada.sync()
   assert.ok(photos.every(p => fs.existsSync(p.shared)))
 })
