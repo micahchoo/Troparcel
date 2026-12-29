@@ -14,7 +14,7 @@ const { Changed, Known } = require('../../src/folder-room/changed')
 const { StoreAdapter } = require('../../src/store-adapter')
 
 Changed.MOST = Infinity // the projects of tests are small
-const count = { rounds: 0, parts: 0, partsWithWork: 0, partsApart: 0, checks: 0, stopped: 0 }
+const count = { rounds: 0, parts: 0, partsWithWork: 0, partsApart: 0, again: 0, checks: 0, stopped: 0 }
 
 /** Uuids made since Tropy started are random. Call them by the thing they were made for. */
 const namer = tropy => {

@@ -112,6 +112,16 @@ async function group(t, seed) {
     if (name !== 'round') { await acts[name](); continue }
     let half = rand(8), how = half === 0 ? { receive: false } : half === 1 ? { send: false } : {}
     if (!rand(6)) how.whole = true
+    if (!rand(4)) { // the drive is slow, and someone groups or edits items while the file is written: the round plans again
+      let { sync } = p, { folder, tropy } = sync, act = pick(step > 34 ? ['title', 'tag'] : ['merge', 'explode', 'undo', 'title', 'tag'])
+      folder.write = async (...args) => {
+        delete folder.write
+        await folder.write(...args)
+        let before = tropy.items(), { parts } = sync
+        await acts[act]()
+        if (tropy.items() !== before && how.receive !== false) setImmediate(() => { if (sync.parts > parts) count.again++ })
+      }
+    }
     let round = p.sync.round(how).catch(err => { if (!err.left && !/still saving|ENOENT/.test(err.message)) throw err })
     if (!rand(5)) { // someone types while it runs
       for (let i = rand(4); i > 0; i--) await new Promise(resolve => setImmediate(resolve))
@@ -144,7 +154,7 @@ test('planning only what changed decides what planning everything does', async t
     process.env.SEED = seed // both-ways.js names it
     await group(t, seed)
   }
-  assert.ok(count.parts > count.rounds / 2 && count.partsWithWork > seeds && count.partsApart > seeds, JSON.stringify(count))
+  assert.ok(count.parts > count.rounds / 2 && count.partsWithWork > seeds && count.partsApart > seeds && count.again > seeds / 2, JSON.stringify(count))
 })
 
 test('a received note that was copied to another item is found there when the first one is deleted', async t => {

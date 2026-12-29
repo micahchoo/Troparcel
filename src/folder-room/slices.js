@@ -1,5 +1,7 @@
 'use strict'
 
+const timers = require('timers') // Node's: see room.js
+
 /**
  * Long work that need not hold up Tropy's window: a generator does it, and
  * may be stopped at each `yield`. finish() does all of it at once,
@@ -22,7 +24,7 @@ function finish(steps) {
   }
 }
 
-const wait = (ms = REST) => new Promise(resolve => setTimeout(resolve, ms))
+const wait = (ms = REST) => new Promise(resolve => timers.setTimeout(resolve, ms))
 
 /** The same, without holding up the window. null once `goOn`, asked before each slice, says no. */
 async function inSlices(steps, goOn, { work = WORK, rest = REST } = {}) {

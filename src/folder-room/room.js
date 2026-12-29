@@ -3,6 +3,7 @@
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
+const timers = require('timers') // Node's: Chromium runs a hidden window's own as rarely as once a minute
 const { StoreAdapter, LEFT } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
@@ -19,9 +20,13 @@ const SETTING = {
 const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
+const SETTLE = 200 // ms: a sync app may write a file in pieces
+const QUIET = 4000 // ms without a click or a key: less than from one poll to the next
 const SPARE = 20 // checking what earlier rounds did takes at most one part in so many of the time
 const LONGEST_REST = 10 * 60 * 1000 // ms: between two such checks
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
+const SOON = 250 // ms: the shortest wait after one act, such as a tag, before it is sent
+const SHARE = 10 // and at least so many times as long as the last round, which stops Tropy
 
 /**
  * A room in a shared folder: runs rounds (sync.js) while Tropy is open, and
@@ -44,8 +49,9 @@ class FolderRoom {
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
-    this.asked = 0 // rounds, ever
-    this.checkAt = 0 // from when overlooked() may work again
+    this.asked = 0 // looks and rounds, ever
+    this.checkAt = 0 // from when check() may work again
+    this.checking = false
     this.arrived = [] // while photos are still coming: what to say at the end
   }
 
@@ -64,16 +70,48 @@ class FolderRoom {
     if (skipInitialSync || this.stopping) return
     await this.background()
     if (!this.options.autoSync || this.stopping) return
+    this.unsubscribe = this.adapter.subscribe(change => this.sendLater(change))
+    this.poll = timers.setInterval(() => {
+      if (this.checking) return // it would never end in a project where it takes longer than this
+      this.mayHurry = true
+      this.background({ polled: true })
+    }, this.options.filePollInterval)
+  }
+
+  /**
+   * Something changed in Tropy: send it after a pause in the changes, because
+   * what is typed comes key by key. One act after a pause goes out soon,
+   * unless `more` of it is to come. Acts that follow within `localDebounce`
+   * wait for a pause, too: a round for each would hold up someone who tags
+   * item after item.
+   */
+  sendLater({ more }) {
+    let { localDebounce } = this.options
+    let isFirst = !this.busy
+    timers.clearTimeout(this.busy)
+    this.busy = timers.setTimeout(() => { this.busy = null }, localDebounce)
     let pause = () => {
       this.forgetTimers()
       this.background()
     }
-    this.unsubscribe = this.adapter.subscribe(() => {
-      clearTimeout(this.debounce)
-      this.debounce = setTimeout(pause, this.options.localDebounce)
-      this.limit = this.limit || setTimeout(pause, LONGEST_WAIT)
-    })
-    this.poll = setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
+    this.limit = this.limit || timers.setTimeout(pause, LONGEST_WAIT)
+    if (this.soon && !more) return // goes out with the act before it
+    let wait = this.sync ? Math.max(SOON, SHARE * this.sync.took) : localDebounce // no room is open just after a project closed
+    // What changes during a round is mostly what Troparcel puts there itself.
+    // A large file rests after a write: sent soon, one act would hold up the next ones.
+    this.soon = isFirst && !more && !this.running && wait < localDebounce && this.sync.folder.rest <= 2 * localDebounce
+    timers.clearTimeout(this.debounce)
+    this.debounce = timers.setTimeout(pause, this.soon ? wait : localDebounce)
+  }
+
+  /** What had to wait for its turn (Folder.write) is sent when that comes, not at the next poll after it. */
+  sendWaiting() {
+    timers.clearTimeout(this.turn)
+    let { wait } = this.sync.folder
+    if (this.stopping || wait === null) return
+    this.turn = timers.setTimeout(() => {
+      if (!this.debounce) this.background({ polled: true }) // else the pause that is waited for sends it
+    }, wait + 1) // a timer may be 1 ms early
   }
 
   /**
@@ -86,10 +124,14 @@ class FolderRoom {
     if (this.photos) this.photos.stop()
     if (this.sync && this.sync.folder.waiting && await this.answers()) await this.run({ send: true, receive: false, urgent: true }).catch(() => {})
     this.stopping = true
-    clearTimeout(this.next)
+    timers.clearTimeout(this.next)
+    timers.clearTimeout(this.turn)
+    timers.clearTimeout(this.busy)
     this.forgetTimers()
-    clearInterval(this.poll)
-    clearTimeout(this.silence)
+    timers.clearInterval(this.poll)
+    timers.clearTimeout(this.silence)
+    if (this.sync) this.sync.folder.unwatch()
+    timers.clearTimeout(this.hurry)
     if (this.unsubscribe) this.unsubscribe()
     await this.queue
     if (this.sync) this.sync.close()
@@ -101,16 +143,17 @@ class FolderRoom {
   async answers() {
     if (!this.looking) return true
     let timer
-    let late = new Promise(resolve => { timer = setTimeout(resolve, PATIENCE, false) })
+    let late = new Promise(resolve => { timer = timers.setTimeout(resolve, PATIENCE, false) })
     let answer = await Promise.race([this.looking.then(() => true), late])
-    clearTimeout(timer)
+    timers.clearTimeout(timer)
     return answer
   }
 
   forgetTimers() {
-    clearTimeout(this.debounce)
-    clearTimeout(this.limit)
+    timers.clearTimeout(this.debounce)
+    timers.clearTimeout(this.limit)
     this.debounce = this.limit = null
+    this.soon = false
   }
 
   /** While Tropy opens or closes a project, what is missing is not deleted. */
@@ -127,14 +170,16 @@ class FolderRoom {
    */
   background({ polled = false } = {}) {
     if (!this.looking) {
+      this.asked++
       this.looking = this.queue.then(() => this.look()).catch(err => err).then(async news => {
         this.looking = null
         let { syncMode, autoSync } = this.options
         let what = { send: syncMode !== 'pull', receive: syncMode === 'auto' }
         await this.run(what, { news, polled: this.polled })
+        if (!this.hasMore(what)) this.check()
         if (!autoSync || !this.hasMore(what)) return
-        clearTimeout(this.next)
-        this.next = setTimeout(() => this.background({ polled: true }), 0)
+        timers.clearTimeout(this.next)
+        this.next = timers.setTimeout(() => this.background({ polled: true }), 0)
       }).catch(() => {})
       this.polled = true
     }
@@ -146,13 +191,36 @@ class FolderRoom {
   async look() {
     if (this.stopping || !this.sync) return true
     let { folder, photos } = this.sync
-    this.silence = setTimeout(() => {
+    let { syncMode, autoSync } = this.options
+    let changed = await this.hear(folder.changed())
+    let isOurs = !this.stopping && !!this.sync && this.sync.folder === folder // still, after that wait
+    if (autoSync && syncMode === 'auto' && isOurs) folder.watch(() => this.lookSoon())
+    return changed || (syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+  }
+
+  /** The answer to `work`, which asks the shared folder. If it takes very long, the page tells. */
+  hear(work) {
+    let { dir } = this.sync.folder
+    let silence = this.silence = timers.setTimeout(() => {
       this.state = 'offline'
       this.seen = null // in step again only after a whole round
-      this.journal.problem(`The shared folder “${folder.dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
+      this.journal.problem(`The shared folder “${dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
     }, SILENCE)
-    let changed = await folder.changed().finally(() => clearTimeout(this.silence))
-    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+    return work.finally(() => timers.clearTimeout(silence))
+  }
+
+  /**
+   * The folder says that a file changed: do not wait for the poll. But only
+   * once between two polls, or a sync app that touches a file all the time
+   * would keep Tropy busy.
+   */
+  lookSoon() {
+    timers.clearTimeout(this.hurry)
+    if (!this.mayHurry) return
+    this.hurry = timers.setTimeout(() => {
+      this.mayHurry = false
+      this.background({ polled: true })
+    }, SETTLE)
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true, whole: true }) }
@@ -189,7 +257,7 @@ class FolderRoom {
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || news
       let retry = this.again || (what.receive && (this.sync.due || (!!this.photos && this.photos.due))) || this.sync.unfinished
-      if (ifChanged && !changed && !retry && !(polled && !typing && await this.overlooked(now))) {
+      if (ifChanged && !changed && !retry) {
         if (what.send && this.photos) await this.photos.copy()
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
@@ -199,7 +267,12 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
-      let done = await this.sync.round(what)
+      await this.hear(this.sync.folder.ready(ifChanged))
+      let began = Date.now()
+      this.running = true
+      let done = await this.sync.round(what).finally(() => { this.running = false })
+      this.sync.took = Date.now() - began
+      this.sendWaiting()
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
@@ -221,7 +294,10 @@ class FolderRoom {
     } catch (err) {
       this.seen = null
       if (err.left) { // cut short, not failed: the record says how far it came
-        if (this.sync) this.say(this.arrived.splice(0))
+        if (this.sync) {
+          this.say(this.arrived.splice(0))
+          this.sync.folder.unwatch()
+        }
         this.sync = null
         return []
       }
@@ -233,18 +309,27 @@ class FolderRoom {
   }
 
   /**
-   * Nothing to do. If nothing at all happened in Tropy since the last look,
-   * check what the rounds that planned only a part did (sync.js). A click, a key
-   * or another round ends the check, and a later look begins it again.
+   * If nothing at all has happened in Tropy for some seconds, check what the
+   * rounds that planned only a part did (sync.js). It has a turn of its own, and
+   * gives way to all else: a click, a key, a look at the folder, a round. A
+   * later look then begins it again.
    */
-  async overlooked(now) {
-    let quiet = this.still === now
-    this.still = now
-    if (!quiet || !this.sync.parts || !isDue(this.checkAt, Date.now(), LONGEST_REST)) return false
-    let { asked } = this, from = performance.now()
-    let ended = await this.sync.check(() => !this.stopping && this.asked === asked && this.store.getState() === now)
-    this.checkAt = Date.now() + Math.min(SPARE * (performance.now() - from), LONGEST_REST)
-    return ended && this.sync.distrust
+  check() {
+    let turn = this.queue.then(async () => {
+      let now = this.store.getState()
+      if (this.still !== now) Object.assign(this, { still: now, stillSince: Date.now() })
+      let isQuiet = Date.now() - this.stillSince >= QUIET && !this.debounce
+      if (!isQuiet || this.stopping || !this.isOpen() || !this.sync || !this.sync.parts || !isDue(this.checkAt, Date.now(), LONGEST_REST)) return
+      let { asked, sync } = this, from = performance.now()
+      this.checking = true
+      let ended = await sync.check(() => !this.stopping && this.asked === asked && this.store.getState() === now)
+      this.checking = false
+      this.checkAt = Date.now() + Math.min(SPARE * (performance.now() - from), LONGEST_REST)
+      if (!ended || !sync.distrust || this.stopping) return
+      this.again = true
+      this.background()
+    })
+    this.queue = turn.catch(() => { this.checking = false })
   }
 
   /** Did the last round leave photos that can travel at once? */
@@ -264,11 +349,13 @@ class FolderRoom {
     if (this.sync) { // another project's, or an earlier opening of this one
       this.say(this.arrived.splice(0))
       this.sync.close()
+      this.sync.folder.unwatch()
     }
     this.sync = null
     this.sync = new Sync({
       adapter: this.adapter,
       logger: this.logger,
+      hear: work => this.hear(work),
       dir,
       me,
       signer: Signer.load(path.join(this.dataDir, 'keys'), me),
