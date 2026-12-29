@@ -13,6 +13,9 @@
   minute to arrive. It now takes a few seconds, as with the window open.
 - Fixed: when your file was too large to be written again at once, your next edit
   went out up to 5 seconds later than it could.
+- One tag, field, region or deletion reaches the shared folder in under a second in
+  projects up to some thousand items; before, it took 2. Typing, new items, and
+  many changes one after the other wait for a pause of 2 seconds, as before.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

@@ -755,7 +755,9 @@ class StoreAdapter {
   // ------------------------------------------------------- Change detection
 
   /**
-   * Call `callback()` when any synced slice changes.
+   * Call `callback({ more })` when any synced slice changes. `more`: this is
+   * likely not all of it yet. Tropy changes a note or a transcription at every
+   * key, and an import or a merge puts photos in items one step at a time.
    * Returns an unsubscribe function.
    */
   subscribe(callback) {
@@ -766,11 +768,12 @@ class StoreAdapter {
     ]
     return this.store.subscribe(() => {
       let state = this.store.getState()
-      let changed = slices.some(s => state[s] !== this._prevState[s])
+      let before = this._prevState
       this._prevState = state
-      if (!changed) return
+      let changed = slices.filter(s => state[s] !== before[s])
+      if (!changed.length) return
       try {
-        callback()
+        callback({ more: changed.includes('notes') || changed.includes('transcriptions') || isRegrouped(before.items, state.items) })
       } catch (err) {
         this.logger.warn(`subscribe callback error: ${String(err.message || err)}`)
       }
@@ -894,6 +897,13 @@ function liveNote(state, id) {
   if (!note) return null
   let parent = note.selection ? state.selections[note.selection] : state.photos[note.photo]
   return parent && (parent.notes || []).includes(Number(id)) ? note : null
+}
+
+/** Does an item hold other photos than before, or is it new? */
+function isRegrouped(before, now) {
+  if (before === now) return false
+  for (let id in now) if (now[id] !== before[id] && now[id].photos !== before[id]?.photos) return true
+  return false
 }
 
 /** The selected note's id, in Tropy 1.18 (`nav.select`) and before. */

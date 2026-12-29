@@ -28,7 +28,7 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  */
 class Sync {
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
+    Object.assign(this, { logger, me, shares, shareDeletions, took: Infinity, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
     adapter.stay() // this record is of the project open now
     this.tropy = new Tropy(adapter, tagOf(me))
     this.record = new Record(stateFile)
