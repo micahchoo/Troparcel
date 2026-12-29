@@ -32,6 +32,8 @@
   them. It now stops and changes nothing.
 - Fixed: in a PDF, notes, selections and fields on any page arrived on the last
   page.
+- Fixed: words you typed in a note while Troparcel was syncing were lost if a
+  colleague's newer version of that note arrived just then. Your words now stay.
 - Fixed: in a project room, a photo added to an item that was shared already
   reached nobody. It now goes into everyone's copy of the item.
 - Fixed: a PDF split into an item per page arrived as its first page alone.
