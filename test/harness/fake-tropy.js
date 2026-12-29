@@ -157,7 +157,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
 
     // Tropy's JSON-LD import, for the shape item-jsonld.js writes: full
     // IRIs, one tropy#photo list per item. Like Tropy, it needs each photo's
-    // file to exist, takes the checksum from the JSON, and resets the view.
+    // file to exist, takes the checksum from the JSON.
     'item.import'({ data }) {
       need(Array.isArray(data), 'item.import: payload.data must be JSON-LD nodes')
       need(Object.keys(state.ontology.template).length, 'item.import: templates not loaded yet')
@@ -174,7 +174,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
           let pid = nextId++
           s.photos[pid] = {
             id: pid, item: id, checksum: val('checksum'), path: val('path'),
-            mimetype: val('mimetype'), filename: val('filename'),
+            mimetype: val('mimetype'), filename: val('filename'), page: val('page') || 0,
             notes: [], selections: [], transcriptions: []
           }
           // Tropy's import keeps keys it does not know as photo metadata
@@ -187,7 +187,6 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         let itemTitle = node['http://purl.org/dc/elements/1.1/title']
         if (itemTitle) s.metadata = { ...s.metadata, [id]: { id, 'http://purl.org/dc/elements/1.1/title': { text: itemTitle[0]['@value'], type: 'http://www.w3.org/2001/XMLSchema#string' } } }
       }
-      if (!modern) s.nav = { ...s.nav, mode: 'project', query: '' }
       return s
     },
 
@@ -351,6 +350,9 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       let withRunning = (s, r) => ({ ...s, activities: modern ? { ...s.activities, busy: r } : r })
       set(withRunning(state, { ...running, [meta.seq]: modern ? { id: meta.seq, type: action.type } : action.type }))
 
+      // Tropy 1.17 leaves item view and clears the search as an import starts
+      if (!modern && action.type === 'item.import') set({ ...state, nav: { ...state.nav, mode: 'project', query: '' } })
+
       let fields = fieldsOf(action)
       let original = {}
       for (let [id, data] of Object.entries(fields || {})) {
@@ -358,13 +360,21 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       }
       if (fields) merge(fields)
 
-      setImmediate(() => {
+      // Tropy imports one item after another, and skips one that fails
+      let imports = action.type === 'item.import' && handler && !tropy.fails(action) ? [].concat(action.payload.data) : null
+      let importNext = () => {
+        if (!imports.length) return land()
+        try { set(handler({ data: [imports.shift()] })) } catch { /* skipped */ }
+        setImmediate(importNext)
+      }
+
+      let land = () => {
         let next = state
         try {
           let error = tropy.fails(action)
           if (error) throw new Error(error)
           if (!handler) throw new Error(`fake Tropy: no command ${action.type}`)
-          next = handler(action.payload)
+          if (!imports) next = handler(action.payload)
           if (meta.history) tropy.undo.push(action.type)
         } catch { // as in Tropy: the command fails, and its effect never comes
           if (fields) merge(original) // back, also over what was typed since
@@ -373,7 +383,8 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         let left = { ...(modern ? next.activities.busy : next.activities) }
         delete left[meta.seq]
         set(withRunning(next, left))
-      })
+      }
+      setImmediate(imports ? importNext : land)
       return action
     }
   }

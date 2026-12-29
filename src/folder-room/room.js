@@ -40,9 +40,11 @@ class FolderRoom {
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
+    this.arrived = [] // while photos are still coming: what to say at the end
   }
 
   get name() { return this.options.syncFolder || path.basename(this.options.syncDir || '') }
+  get photos() { return this.sync && this.sync.photos }
   get ready() { return this.state !== 'idle' }
 
   async start({ skipInitialSync = false } = {}) {
@@ -52,6 +54,7 @@ class FolderRoom {
     }
     this.state = 'connecting'
     await this.adapter.whenLoaded()
+    if (this.options.sharePhotos) await this.adapter.whenTemplates()
     if (skipInitialSync || this.stopping) return
     await this.background()
     if (!this.options.autoSync || this.stopping) return
@@ -70,8 +73,10 @@ class FolderRoom {
 
   /** Finishes the round in progress, and sends what waited for its turn. */
   async stop() {
+    if (this.photos) this.photos.stop()
     if (this.sync && this.sync.folder.waiting && await this.answers()) await this.share().catch(() => {})
     this.stopping = true
+    clearTimeout(this.next)
     this.forgetTimers()
     clearInterval(this.poll)
     if (this.unsubscribe) this.unsubscribe()
@@ -111,10 +116,14 @@ class FolderRoom {
    */
   background({ polled = false } = {}) {
     if (!this.looking) {
-      this.looking = this.queue.then(() => this.look()).catch(err => err).then(news => {
+      this.looking = this.queue.then(() => this.look()).catch(err => err).then(async news => {
         this.looking = null
-        let { syncMode } = this.options
-        return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, { news, polled: this.polled })
+        let { syncMode, autoSync } = this.options
+        let what = { send: syncMode !== 'pull', receive: syncMode === 'auto' }
+        await this.run(what, { news, polled: this.polled })
+        if (!autoSync || !this.hasMore(what)) return
+        clearTimeout(this.next)
+        this.next = setTimeout(() => this.background({ polled: true }), 0)
       }).catch(() => {})
       this.polled = true
     }
@@ -126,15 +135,16 @@ class FolderRoom {
   async look() {
     if (this.stopping || !this.sync) return true
     let { folder, photos } = this.sync
-    return await folder.changed() || (this.options.syncMode === 'auto' && !!photos && await photos.arrived())
+    return await folder.changed() || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
   receive() { return this.now({ send: false, receive: true }) }
 
-  /** A round someone asked for: say so if it could not run. */
+  /** Rounds someone asked for, until the photos have travelled too. Say so if they could not run. */
   async now(what) {
     let done = await this.run(what)
+    while (this.hasMore(what)) done.push(...await this.run(what))
     if (!this.sync || this.notNow) throw new Error('This project is still opening, or closing. Try again in a moment.')
     if (this.sync.hold) throw new Error('Your sync app is still copying the others’ files. Nothing was shared or received yet. Troparcel does it by itself when they are here.')
     return done
@@ -162,6 +172,7 @@ class FolderRoom {
       let changed = edited || this.sync.hold || this.sync.folder.due || news
       let retry = this.again || (what.receive && this.sync.due) || this.sync.unfinished
       if (ifChanged && !changed && !retry) {
+        if (what.send && this.photos) await this.photos.copy()
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
         // before it would not look older if Tropy crashes.
@@ -175,7 +186,8 @@ class FolderRoom {
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
       this.again = changed && this.sync.trouble // once: then it waits for a change
-      this.say(done)
+      this.arrived.push(...done)
+      if (!this.photos || !this.photos.toFetch) this.say(this.arrived.splice(0)) // one line, however many turns it took
       if (this.sync.elsewhere && !this.saidElsewhere) {
         this.saidElsewhere = true
         this.journal.problem(`Your file in the shared folder was newer than what this computer knew: you also use this project on another computer, or it was put back from a backup. The two were joined. What you deleted on one of them may be back.`)
@@ -195,6 +207,12 @@ class FolderRoom {
       this.journal.problem(err.message)
       throw err
     }
+  }
+
+  /** Did the last round leave photos that can travel at once? */
+  hasMore({ send, receive }) {
+    if (!this.photos || this.stopping || this.notNow || this.sync.hold || this.state === 'offline') return false
+    return (send && this.photos.toSend) || (receive && this.photos.toFetch)
   }
 
   open(project) {
