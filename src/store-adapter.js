@@ -114,32 +114,38 @@ class StoreAdapter {
    * cycle over a large project where little changed costs reference
    * comparisons, not a rebuild of every item.
    */
-  getAllItemsFull() {
-    let state = this._getState()
+  getAllItemsFull() { return this._look(this._getState()).items }
+
+  /** { items, latest } of a state: every item, nested, and when anything in the project last changed. */
+  _look(state) {
+    let last = this._looked
+    if (last && ITEM_SLICES.every(s => last.state[s] === state[s])) return last
     let cache = this._itemCache || (this._itemCache = new Map())
-    let result = []
+    let items = []
+    let latest = 0
     let seen = new Set()
     for (let key of Object.keys(state.items)) {
       let id = Number(key)
       seen.add(id)
       let deps = this._itemInputs(state, id)
       let hit = cache.get(id)
-      if (hit && sameRefs(hit.deps, deps)) {
-        result.push(hit.value)
-        continue
+      if (!hit || !sameRefs(hit.deps, deps)) {
+        hit = { deps, value: this._buildItemFull(state, id), latest: latestIn(state, state.items[key]) }
+        cache.set(id, hit)
       }
-      let value = this._buildItemFull(state, id)
-      cache.set(id, { deps, value })
-      if (value) result.push(value)
+      if (hit.value) items.push(hit.value)
+      if (hit.latest > latest) latest = hit.latest
     }
     for (let id of cache.keys()) if (!seen.has(id)) cache.delete(id)
-    return result
+    this._looked = { state, items: Object.freeze(items), latest } // given out again
+    return this._looked
   }
 
   /** The state objects an item's nested form is built from. */
   _itemInputs(state, id) {
     let item = state.items[id]
-    let deps = [item, state.metadata[id], state.tags]
+    let deps = [item, state.metadata[id]]
+    for (let tid of (item && item.tags) || []) deps.push(state.tags[tid]) // only its own: one new tag is no change to every item
     for (let pid of (item && item.photos) || []) {
       let photo = state.photos[pid]
       deps.push(photo, state.metadata[pid])
@@ -562,27 +568,7 @@ class StoreAdapter {
    * It goes back only when the project is put back from a backup, or when
    * the thing changed last is deleted.
    */
-  latestChange(s) {
-    let latest = 0
-    let see = (...things) => {
-      for (let { created, modified } of things.filter(Boolean)) {
-        latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
-      }
-    }
-    // Only what is listed: Tropy keeps a deleted note in its state until it closes.
-    let written = thing => {
-      see(thing, ...(thing.notes || []).map(id => s.notes[id]), ...(thing.transcriptions || []).map(id => s.transcriptions[id]))
-    }
-    for (let item of Object.values(s.items)) {
-      if (item.deleted) continue
-      see(item)
-      for (let photo of (item.photos || []).map(id => s.photos[id]).filter(Boolean)) {
-        written(photo)
-        for (let id of photo.selections || []) if (s.selections[id]) written(s.selections[id])
-      }
-    }
-    return latest
-  }
+  latestChange(state) { return this._look(state).latest }
 
   /**
    * Save fields of items, photos or selections, all or none of them.
@@ -853,6 +839,30 @@ class StoreAdapter {
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#x27;')
   }
+}
+
+/** What a project's items are made of. */
+const ITEM_SLICES = ['items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags']
+
+/** When an item, or something on it, last changed, in ms. */
+function latestIn(s, item) {
+  let latest = 0
+  let see = (...things) => {
+    for (let { created, modified } of things.filter(Boolean)) {
+      latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
+    }
+  }
+  // Only what is listed: Tropy keeps a deleted note in its state until it closes.
+  let written = thing => {
+    see(thing, ...(thing.notes || []).map(id => s.notes[id]), ...(thing.transcriptions || []).map(id => s.transcriptions[id]))
+  }
+  if (item.deleted) return 0
+  see(item)
+  for (let photo of (item.photos || []).map(id => s.photos[id]).filter(Boolean)) {
+    written(photo)
+    for (let id of photo.selections || []) if (s.selections[id]) written(s.selections[id])
+  }
+  return latest
 }
 
 function sameRefs(a, b) {

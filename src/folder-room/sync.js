@@ -1,6 +1,6 @@
 'use strict'
 
-const { plan, recognise, findSelections, after, HIDDEN, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { plan, recognise, findSelections, after, HIDDEN, OWNED, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { isDue } = require('./due')
 const { Record } = require('./record')
@@ -8,6 +8,7 @@ const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
 const { Photos } = require('./photos')
 const { Copies } = require('./copies')
+const { Mine } = require('./mine')
 
 const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
@@ -41,6 +42,7 @@ class Sync {
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
     this.copies = new Copies(copiesFile)
     this.warned = new Set()
+    this.mine = new Mine(me)
     this.now = now
     this.failed = new Map() // what Tropy could not save or make: key → for a field, the digest already copied
     this.failures = 0 // rounds in a row
@@ -79,7 +81,7 @@ class Sync {
     if (send) {
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
-      await this.folder.write({ entries: fileOf(this.me, known), items: local.groups }, { urgent, save: () => this.save() })
+      await this.folder.write({ entries: this.mine.from(known), items: local.groups }, { urgent, save: () => this.save() })
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })

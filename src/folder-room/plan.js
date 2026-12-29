@@ -370,11 +370,4 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
   return { known, ops, differences, waiting }
 }
 
-/** The file this member publishes: the entries they were the last to change. */
-function fileOf(me, known) {
-  let entries = {}
-  for (let [key, k] of [...known].sort(([a], [b]) => a < b ? -1 : 1)) if (k.by === me) entries[key] = { at: k.at, v: k.v }
-  return entries
-}
-
-module.exports = { plan, recognise, findSelections, MAX_AT, after, HIDDEN, OWNED, fileOf, digest, kindOf, placeOf, nameOf }
+module.exports = { plan, recognise, findSelections, MAX_AT, after, HIDDEN, OWNED, digest, kindOf, placeOf, nameOf }

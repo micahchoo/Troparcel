@@ -10,7 +10,7 @@ const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
 const { unpack } = require('../../src/folder-room/member-file')
-const { fileOf } = require('../../src/folder-room/plan')
+const { Mine } = require('../../src/folder-room/mine')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
@@ -523,9 +523,9 @@ function stuck(t, folder) {
 function nothingLeft({ room: { sync } }, message) {
   if (sync.trouble || sync.hold || sync.failed.size) return // tried again, now or later
   let { known, local } = sync
-  let sent = fileOf(sync.me, known)
+  let sent = new Mine(sync.me).from(known)
   let { ops } = sync.plan(sync.files)
-  let now = fileOf(sync.me, sync.known)
+  let now = new Mine(sync.me).from(sync.known)
   Object.assign(sync, { known, local })
   assert.deepEqual([ops.filter(op => !(op.do === 'delete' && known.get(op.key).gone)), now], [[], sent], message)
 }
