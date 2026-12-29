@@ -40,6 +40,7 @@ test('every mirrored constant matches Tropy', async () => {
     [MIRROR.ITEM.IMPORT, (await upstream('item.js')).IMPORT],
     [MIRROR.ITEM.TAG.CREATE, (await upstream('item.js')).TAG.CREATE],
     [MIRROR.ITEM.TAG.DELETE, (await upstream('item.js')).TAG.DELETE],
+    [MIRROR.METADATA.RESTORE, (await upstream('metadata.js')).RESTORE],
     [MIRROR.METADATA.SAVE, (await upstream('metadata.js')).SAVE],
     [MIRROR.NOTE.CREATE, (await upstream('note.js')).CREATE],
     [MIRROR.NOTE.DELETE, (await upstream('note.js')).DELETE],
@@ -106,6 +107,14 @@ test('Tropy still selects a new note in the turn its command ends (_newNote)', (
   assert.match(after, /yield put\(act\.(note\.select|nav\.select\.note)\(/)
   assert.doesNotMatch(after, /yield (call|delay|take|race|select)/, 'React would draw the note before the view goes back')
   assert.match(read('reducers', 'notes.js'), /case NOTE\.CREATE:[^}]*?meta\.done && !error/)
+})
+
+test('Tropy still saves fields of many subjects in one metadata.restore, and takes them back if it fails', () => {
+  let [, restore] = read('commands', 'metadata', 'save.js').split('class Restore')
+  assert.match(restore, /Restore\.register\(METADATA\.RESTORE\)/)
+  assert.match(restore, /let ids = Object\.keys\(payload\)/)
+  // Shown first, saved after: why saveMetadata waits for the command to end
+  assert.match(restore, /act\.merge\(payload\)[\s\S]*db\.transaction[\s\S]*\*abort ?\(\)[\s\S]*act\.merge\(this\.original\)/)
 })
 
 test('Tropy still moves a selection in place from { id, data }', () => {

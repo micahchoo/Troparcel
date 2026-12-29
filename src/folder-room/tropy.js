@@ -7,6 +7,7 @@ const { nameOf } = require('./plan')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const STRING = 'http://www.w3.org/2001/XMLSchema#string'
+const EMPTY = { text: '', type: STRING }
 const stem = name => String(name || '').replace(/\.[^.]*$/, '')
 
 /** One Tropy project, read and written as the entries plan.js works on. */
@@ -93,15 +94,21 @@ class Tropy {
     return this.adapter.removeItemsFromList(this.adapter.getAllLists().find(l => l.name === name).id, [itemId])
   }
 
-  /** Does the field still hold what read() found (`v`, or nothing)? */
+  /** Is the thing still here, its field as read() found it (`v`, or nothing)? */
   isStill(id, prop, v) {
-    let now = (this.adapter._getState().metadata[id] || {})[prop]
-    return String((now && now.text) || '') === (v ? v.text : '')
+    let { items, photos, selections, metadata } = this.adapter._getState()
+    let now = (metadata[id] || {})[prop]
+    return !!(items[id] || photos[id] || selections[id]) && String((now && now.text) || '') === (v ? v.text : '')
   }
 
-  setField(id, prop, v) {
-    return this.adapter.saveMetadata(id, { [prop]: v || { text: '', type: STRING } })
+  /** `fields`: [{ id, prop, v }], in one command. Rejects when not all of them are saved. */
+  setFields(fields) {
+    let changes = {}
+    for (let { id, prop, v } of fields) (changes[id] = changes[id] || {})[prop] = v || EMPTY
+    return this.adapter.saveMetadata(changes)
   }
+
+  isSet({ id, prop, v }) { return this.adapter.holds(id, prop, v || EMPTY) }
 
   /** Make a note, selection or transcription; returns its id. `by`: who wrote it, if not us. */
   async create(kind, uuid, v, placeId, by) {
