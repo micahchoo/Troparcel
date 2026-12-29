@@ -4,6 +4,9 @@
 
 - Fixed: Tropy stopped for seconds when a colleague put a tag you already have on
   thousands of items. This was a known limit of 7.0.0.
+- Fixed: a tag or list you took an item off, while a colleague had just put it
+  on again, stayed off for you alone until something else changed. This was a
+  known limit of 7.0.0.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

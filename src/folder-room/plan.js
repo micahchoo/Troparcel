@@ -264,7 +264,12 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
 
     if (ahead && now === digest(kind, r.v)) known.set(key, { by: r.by, at: r.at, seen: now, src: now, ...(r.by === me ? { v: r.v } : {}) })
     else if (ahead && !edited) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
-    else if (edited) mine(key, ahead || tie ? (r.by === me ? after(r.at) : r.at) : after(k ? k.at : 0), v && { ...v, auto: undefined })
+    else if (edited) {
+      let at = ahead || tie ? (r.by === me ? after(r.at) : r.at) : after(k ? k.at : 0)
+      // I took it off, and someone put it on with the same number: adding beats removing. Now, for no other round may come
+      if (kind !== 'field' && !v && r && r.v && r.by !== me && r.at === at) ops.push({ do: 'set', key, v: r.v, by: r.by, at })
+      else mine(key, at, v && { ...v, auto: undefined })
+    }
     // The two who tie each keep their own; everyone else follows the same one of them.
     // A tie with my own file is another computer of mine: follow it.
     else if (tie && (k.by !== me || r.by === me)) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })

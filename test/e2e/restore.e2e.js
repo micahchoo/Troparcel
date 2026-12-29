@@ -62,6 +62,8 @@ test('a region moves under its notes, and a project put back from a copy catches
 
   await alice.start()
   await bob.api.saveData(b.item, { [TITLE]: 'Corrected' })
+  // A copy less than 2 s older than the last change passes for the project itself (SLACK in sync.js)
+  await new Promise(r => setTimeout(r, 2500))
   await note(alice, { photo: a.photo }, 'After the copy')
   await shows(bob, ['After the copy — alice', 'Bob on it', 'On the region — alice'])
   await until('the correction', async () => (await look(alice)).title === 'Corrected')
