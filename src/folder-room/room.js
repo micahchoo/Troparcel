@@ -21,6 +21,8 @@ const PATIENCE = 2000 // ms: how long closing waits for a folder that does not a
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
 const SETTLE = 200 // ms: a sync app may write a file in pieces
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
+const SOON = 250 // ms: the shortest wait after one act, such as a tag, before it is sent
+const SHARE = 10 // and at least so many times as long as the last round, which stops Tropy
 
 /**
  * A room in a shared folder: runs rounds (sync.js) while Tropy is open, and
@@ -61,19 +63,37 @@ class FolderRoom {
     if (skipInitialSync || this.stopping) return
     await this.background()
     if (!this.options.autoSync || this.stopping) return
-    let pause = () => {
-      this.forgetTimers()
-      this.background()
-    }
-    this.unsubscribe = this.adapter.subscribe(() => {
-      timers.clearTimeout(this.debounce)
-      this.debounce = timers.setTimeout(pause, this.options.localDebounce)
-      this.limit = this.limit || timers.setTimeout(pause, LONGEST_WAIT)
-    })
+    this.unsubscribe = this.adapter.subscribe(change => this.sendLater(change))
     this.poll = timers.setInterval(() => {
       this.mayHurry = true
       this.background({ polled: true })
     }, this.options.filePollInterval)
+  }
+
+  /**
+   * Something changed in Tropy: send it after a pause in the changes, because
+   * what is typed comes key by key. One act after a pause goes out soon,
+   * unless `more` of it is to come. Acts that follow within `localDebounce`
+   * wait for a pause, too: a round for each would hold up someone who tags
+   * item after item.
+   */
+  sendLater({ more }) {
+    let { localDebounce } = this.options
+    let isFirst = !this.busy
+    timers.clearTimeout(this.busy)
+    this.busy = timers.setTimeout(() => { this.busy = null }, localDebounce)
+    let pause = () => {
+      this.forgetTimers()
+      this.background()
+    }
+    this.limit = this.limit || timers.setTimeout(pause, LONGEST_WAIT)
+    if (this.soon && !more) return // goes out with the act before it
+    let wait = this.sync ? Math.max(SOON, SHARE * this.sync.took) : localDebounce // no room is open just after a project closed
+    // What changes during a round is mostly what Troparcel puts there itself.
+    // A large file rests after a write: sent soon, one act would hold up the next ones.
+    this.soon = isFirst && !more && !this.running && wait < localDebounce && this.sync.folder.rest <= 2 * localDebounce
+    timers.clearTimeout(this.debounce)
+    this.debounce = timers.setTimeout(pause, this.soon ? wait : localDebounce)
   }
 
   /** What had to wait for its turn (Folder.write) is sent when that comes, not at the next poll after it. */
@@ -98,6 +118,7 @@ class FolderRoom {
     this.stopping = true
     timers.clearTimeout(this.next)
     timers.clearTimeout(this.turn)
+    timers.clearTimeout(this.busy)
     this.forgetTimers()
     timers.clearInterval(this.poll)
     timers.clearTimeout(this.silence)
@@ -124,6 +145,7 @@ class FolderRoom {
     timers.clearTimeout(this.debounce)
     timers.clearTimeout(this.limit)
     this.debounce = this.limit = null
+    this.soon = false
   }
 
   /** While Tropy opens or closes a project, what is missing is not deleted. */
@@ -235,7 +257,10 @@ class FolderRoom {
         return []
       }
       await this.hear(this.sync.folder.ready(ifChanged))
-      let done = await this.sync.round(what)
+      let began = Date.now()
+      this.running = true
+      let done = await this.sync.round(what).finally(() => { this.running = false })
+      this.sync.took = Date.now() - began
       this.sendWaiting()
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.

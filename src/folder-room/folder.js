@@ -167,6 +167,9 @@ class Folder {
     return this.waiting && this.mustWait(now) ? this.nextWrite - now : null
   }
 
+  /** ms that my file, as large as it is now, rests after a write. */
+  get rest() { return restOf(sizeIn(this.seen.get(this.own))) }
+
   /** Also over when the clock was set back. */
   mustWait(now) { return now < this.nextWrite && now >= this.wroteAt }
 
@@ -359,7 +362,7 @@ class Folder {
     this.waiting = false
     // Small files need no pause: rounds are seconds apart already.
     this.wroteAt = now
-    this.nextWrite = bytes.length / PACE > 2000 ? now + bytes.length / PACE : 0
+    this.nextWrite = now + restOf(bytes.length)
   }
 
   /** Make `bytes` my file, whole or not at all. Returns its stamp. */
@@ -398,9 +401,12 @@ const revOf = f => f.data ? f.data.rev : f.rev
 /** Of two versions with one number, everyone must choose the same. */
 const isLater = (a, b) => revOf(a) > revOf(b) || (revOf(a) === revOf(b) && a.sig > b.sig)
 
+const restOf = bytes => bytes / PACE > 2000 ? bytes / PACE : 0
+
 const isMemberFile = name => name.endsWith(OPEN) || name.endsWith(SEALED)
 
 const stampOf = file => stampFrom(fs.statSync(file))
 const stampFrom = ({ mtimeMs, size, ino }) => `${mtimeMs}:${size}:${ino}`
+const sizeIn = (stamp = '') => Number(stamp.split(':')[1]) || 0
 
 module.exports = { Folder }

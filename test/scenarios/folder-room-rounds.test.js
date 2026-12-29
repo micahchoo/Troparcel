@@ -1343,6 +1343,7 @@ const long = chars => [...crypto.randomBytes(chars)].map(b => String.fromCharCod
 /**
  * ada works alone, with a clock that only `pass` moves. `ada.says(text)`: is
  * it in her file? Her window is hidden: Chromium hardly runs its own timers.
+ * `g.slow`: how many ms each round takes.
  */
 async function working(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
@@ -1355,6 +1356,9 @@ async function working(t) {
       for (let i = 0; i < 3; i++) { await tick(); await ada.room.looking; await ada.room.queue }
     }
   }
+  let { sync } = ada.room, { round } = sync
+  sync.round = (...args) => { t.mock.timers.setTime(Date.now() + (g.slow || 0)); return round.apply(sync, args) }
+  ada.tag = (name, item = 1) => ada.cmd('tag.create', { name, color: null, items: [item] })
   ada.says = text => JSON.stringify(unpack(fs.readFileSync(ada.file()), null).data.entries).includes(text)
   await ada.note('<p>word 0</p>'); await ada.title('Title 0'); await pass(20000)
   assert.ok(ada.says('word 0') && ada.says('Title 0'))
@@ -1362,14 +1366,13 @@ async function working(t) {
   return Object.assign(g, { ada, pass })
 }
 
-/** ada's file has to rest for 2.6 to 3 s, and `text` waits for that. The next poll is 1 s after the rest. */
+/** ada's file has to rest for 2.6 to 3 s, and `text` waits for that. The next poll is well after the rest. */
 async function resting(t, text) {
   let g = await working(t), { ada, pass } = g
   await ada.note(`<p>${long(110000)}</p>`); await pass(20000)
   let { size } = fs.statSync(ada.file())
   assert.ok(size > 65000 && size < 75000, `${size} bytes`)
-  await pass(4000)
-  await ada.title('One'); await pass(2000)
+  await ada.title('One'); await pass(300)
   assert.ok(ada.says('One'))
   await ada.title(text); await pass(2200)
   assert.ok(!ada.says(text), 'every write is a whole upload')
@@ -1400,4 +1403,168 @@ test('Tropy closes while a file rests: what waits is sent, and nothing runs afte
   let looks = t.mock.method(fs.promises, 'readdir')
   await pass(20000)
   assert.equal(looks.mock.callCount(), 0)
+})
+
+test('one act after a pause is shared at once: a tag, a field, a region, a deletion', async t => {
+  let g = await working(t), { ada, pass } = g
+  let acts = {
+    'a tag': [() => ada.tag('seal'), () => ada.says('seal')],
+    'a field': [() => ada.title('Letter'), () => ada.says('Letter')],
+    'a region': [() => ada.cmd('selection.create', { photo: 101, x: 1, y: 2, width: 3, height: 4, angle: 0 }), () => ada.says('"selection ')],
+    'a deleted note': [() => ada.cmd('note.delete', [ada.tropy.notes()[0].id]), () => !ada.says('word 0')]
+  }
+  for (let [what, [act, isShared]] of Object.entries(acts)) {
+    await act()
+    await pass(300)
+    assert.ok(isShared(), what)
+    await pass(20000)
+    assert.equal(ada.rounds(), 1, `${what}: one round`)
+  }
+})
+
+test('someone who tags item after item: the first tag at once, the others in one round after a pause, or after 30 s', async t => {
+  let { ada, pass } = await working(t)
+  for (let i = 0; i < 20; i++) { await ada.tag(`tag ${i}`, 1 + i % 2); await pass(400) }
+  assert.equal(ada.rounds(), 1)
+  await pass(2000)
+  assert.equal(ada.rounds(), 1)
+  assert.ok(ada.says('tag 19'))
+  await pass(20000)
+  for (let i = 0; i < 32; i++) { await ada.tag(`more ${i}`); await pass(1000) }
+  assert.equal(ada.rounds(), 2)
+  assert.ok(ada.says('more 29'))
+})
+
+test('photos that are grouped into items wait for a pause of 2 s: a split may follow an import', async t => {
+  let { ada, pass } = await working(t)
+  let { items, metadata } = ada.tropy.state()
+  let regroup = {
+    merge: () => ada.cmd('item.merge', [1, 2]),
+    'its undo': () => ada.cmd('item.split', { item: items[1], items: [items[2]], data: metadata[1] }),
+    'a new item': async () => { seedItem(ada.tropy, { id: 9, photos: ['c9'] }); await tick() }
+  }
+  for (let [what, act] of Object.entries(regroup)) {
+    await act()
+    await pass(1900)
+    assert.equal(ada.rounds(), 0, what)
+    await pass(100)
+    assert.equal(ada.rounds(), 1, what)
+    await pass(20000)
+    ada.rounds()
+  }
+})
+
+test('writing in a transcription is typing', async t => {
+  let { ada, pass } = await working(t)
+  await ada.cmd('transcriptions/create', { photo: 101, text: 'S' }); await pass(20000); ada.rounds()
+  let [id] = Object.keys(ada.tropy.state().transcriptions)
+  for (let text of ['SI', 'SIG', 'SIGI']) {
+    let s = ada.tropy.state()
+    ada.tropy.replace({ ...s, transcriptions: { ...s.transcriptions, [id]: { ...s.transcriptions[id], text } } })
+    await pass(1900)
+  }
+  assert.equal(ada.rounds(), 0)
+  await pass(100)
+  assert.ok(ada.says('SIGI'))
+})
+
+test('acts that come together go out together', async t => {
+  let { ada, pass } = await working(t)
+  await ada.tag('seal'); await pass(100)
+  await ada.title('Letter'); await pass(200)
+  assert.ok(ada.says('seal') && ada.says('Letter'))
+  await pass(20000)
+  assert.equal(ada.rounds(), 1)
+})
+
+test('what is typed waits for a pause of 2 s, whatever is done just before or meanwhile', async t => {
+  for (let act of ['nothing', 'a tag just before', 'a tag meanwhile', 'a new note']) {
+    let { ada, pass } = await working(t)
+    if (act === 'a tag just before') { await ada.tag('seal'); await pass(100) }
+    if (act === 'a new note') await ada.note('<p>word</p>')
+    for (let i = 1; i <= 20; i++) {
+      await ada.type(`word ${i}`, ada.tropy.notes().at(-1).id)
+      if (act === 'a tag meanwhile' && i === 10) { await pass(200); await ada.tag('seal') }
+      await pass(500)
+    }
+    await pass(1400)
+    assert.equal(ada.rounds(), 0, act)
+    await pass(100)
+    assert.equal(ada.rounds(), 1, act)
+    assert.ok(ada.says('word 20'), act)
+    await ada.room.stop()
+    t.mock.restoreAll(); t.mock.timers.reset()
+  }
+})
+
+test('what a colleague changed here is not an act of mine: no sooner round', async t => {
+  let g = await working(t), { ada, pass } = g
+  let ben = await g.join('ben')
+  await ben.title('From ben'); await ben.sync(); await ben.sync()
+  while (ada.titled() !== 'From ben') await pass(50)
+  assert.equal(ada.rounds(), 1)
+  await pass(1800)
+  assert.equal(ada.rounds(), 0)
+  await pass(20000)
+  assert.equal(ada.rounds(), 1, 'a look at what the first one did')
+})
+
+test('the longer the last round took, the longer an act waits, up to 2 s', async t => {
+  for (let [took, wait] of [[50, 500], [120, 1200], [700, 2000]]) {
+    let g = await working(t), { ada, pass } = g
+    g.slow = took
+    await ada.tag('seal'); await pass(20000); ada.rounds()
+    await ada.tag('wax'); await pass(wait - 50)
+    assert.equal(ada.rounds(), 0, `${took} ms`)
+    await pass(50)
+    assert.equal(ada.rounds(), 1, `${took} ms`)
+    await ada.room.stop()
+    t.mock.restoreAll(); t.mock.timers.reset()
+  }
+})
+
+test('rounds that take long: as many as if no act were sent soon', async t => {
+  let g = await working(t), { ada, pass } = g
+  g.slow = 300
+  await ada.tag('seal'); await pass(20000); ada.rounds()
+  for (let i = 0; i < 10; i++) { await ada.tag(`tag ${i}`); await pass(1000) }
+  await pass(20000)
+  assert.equal(ada.rounds(), 1)
+})
+
+test('a file that rests long is not sent soon: the acts after it would wait for that rest', async t => {
+  let { ada, pass } = await working(t)
+  await ada.note(`<p>${long(300000)}</p>`); await pass(30000) // about 8 s of rest
+  ada.rounds()
+  await ada.tag('one'); await pass(1000)
+  await ada.tag('two'); await pass(1900)
+  assert.equal(ada.rounds(), 0)
+  await pass(100)
+  assert.ok(ada.says('"one"') && ada.says('"two"'))
+})
+
+test('an act made just before Tropy closes is shared at the next start', async t => {
+  let g = await working(t), { ada } = g
+  await ada.title('last')
+  await ada.room.stop()
+  assert.ok(!ada.says('last'))
+  await g.join('ada', { tropy: ada.tropy })
+  assert.ok(ada.says('last'))
+})
+
+test('an act just after a round was cut short by the project closing is shared, with no error in the log', async t => {
+  let g = await working(t), { ada, pass } = g
+  let warned = t.mock.method(ada.room.logger, 'warn')
+  let project = ada.tropy.state().project, set = more => ada.tropy.replace({ ...ada.tropy.state(), project: { ...project, ...more } })
+  let ben = await g.join('ben')
+  await ben.title('From ben'); await ben.sync(); await ben.sync()
+  let { sync } = ada.room, { round } = sync
+  sync.round = async (...args) => { set({ isClosing: true }); await round.apply(sync, args); throw Object.assign(new Error('left'), { left: true }) }
+  await pass(5000)
+  assert.equal(ada.room.sync, null)
+  set({})
+  await ada.tag('seal')
+  await pass(2000)
+  assert.ok(ada.says('seal'))
+  assert.deepEqual(warned.mock.calls.map(c => c.arguments[0]), [])
 })
