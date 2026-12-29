@@ -1,7 +1,7 @@
 'use strict'
 
 /**
- * End-to-end harness: real Tropy instances (Flatpak, under Xvfb), each with
+ * End-to-end harness: real Tropy instances (Flatpak or TROPY_BIN, under Xvfb), each with
  * its own data folder and project, sharing a real folder.
  *
  * Nothing here touches the owner's own Tropy profile: every instance gets
@@ -10,7 +10,8 @@
  *
  * Observation goes through Tropy's HTTP API, the only window into a running
  * Tropy from outside. Legacy `/project/<collection>` URLs work on 1.17 and
- * are redirected (308, method kept) on 1.18.
+ * are redirected (308, method kept) on 1.18, but some take other fields
+ * there: see Api.
  */
 
 const fs = require('node:fs')
@@ -106,8 +107,10 @@ function killMatching(marker, signal = 'SIGTERM') {
   return killed
 }
 
+/** Tropy's own HTTP API: that of 1.17, or the one 1.18 replaced it with. */
 class Api {
   constructor(port) {
+    this.isNew = false // known when the project is open
     this.base = `http://localhost:${port}`
   }
 
@@ -117,30 +120,35 @@ class Api {
     return res.json()
   }
 
-  async post(url, body, form = false) {
+  async post(url, body, form = false, method = 'POST') {
     let res = await fetch(this.base + url, {
-      method: 'POST',
+      method,
       headers: { 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json' },
       body: form ? new URLSearchParams(body).toString() : JSON.stringify(body)
     })
-    if (!res.ok) throw new Error(`POST ${url} → ${res.status} ${await res.text()}`)
+    if (!res.ok) throw new Error(`${method} ${url} → ${res.status} ${await res.text()}`)
     let text = await res.text()
     return text ? JSON.parse(text) : null
   }
 
-  status() { return this.get('/') }
+  /** The open project. Tropy 1.17 names it in its status; 1.18 has a list. */
+  async openProject() {
+    let { project, apiVersion } = await this.get('/')
+    this.isNew = !!apiVersion
+    return this.isNew ? (await this.get('/projects?open=true'))[0] : project
+  }
   items() { return this.get('/project/items') }
   item(id) { return this.get(`/project/items/${id}`) }
   photos(item) { return this.get(`/project/items/${item}/photos`) }
   photo(id) { return this.get(`/project/photos/${id}`) }
   tags(item) { return this.get(`/project/items/${item}/tags`) }
-  lists() { return this.get('/project/lists') }
+  lists() { return this.get(this.isNew ? '/project/lists/0' : '/project/lists') }
   allTags() { return this.get('/project/tags') }
   data(id) { return this.get(`/project/data/${id}`) }
-  note(id) { return this.get(`/project/notes/${id}?format=text`) }
   transcriptions(item) { return this.get(`/project/items/${item}/transcriptions`) }
 
   importFiles(files) {
+    if (this.isNew) return this.post('/project/import', { files })
     let body = new URLSearchParams()
     for (let f of files) body.append('file', f)
     return fetch(this.base + '/project/import', {
@@ -150,8 +158,8 @@ class Api {
     }).then(r => r.json())
   }
 
-  createTag(name, items) { return this.post('/project/tags', { name, item: items }) }
-  saveData(id, data) { return this.post(`/project/data/${id}`, data) }
+  createTag(name, items) { return this.post('/project/tags', { name, [this.isNew ? 'items' : 'item']: items }) }
+  saveData(id, data) { return this.post(`/project/data/${id}`, data, false, this.isNew ? 'PATCH' : 'POST') }
   createNote(photo, html) { return this.post('/project/notes', { photo, html }) }
   // Tropy 1.17's POST /project/transcriptions reads act.transcriptions from
   // actions/api, which has none, so it always answers 500. Use
@@ -162,7 +170,7 @@ class Api {
     let texts = []
     for (let pid of (await this.item(item)).photos) {
       for (let nid of ((await this.photo(pid)).notes || [])) {
-        let res = await fetch(`${this.base}/project/notes/${nid}?format=text`)
+        let res = await fetch(`${this.base}/project/notes/${nid}?format=text`, { headers: { accept: 'text/plain' } })
         if (res.ok) texts.push(await res.text())
       }
     }
@@ -232,14 +240,25 @@ class TropyInstance {
     // launcher asks Electron for Wayland when XDG_SESSION_TYPE says so.
     let env = { ...process.env, XDG_SESSION_TYPE: 'x11' }
     delete env.WAYLAND_DISPLAY
-    let tropy = [
-      'dbus-run-session', '--',
+    let app = [
       // No document portal: every session mounts its own at one shared path,
       // so one that starts or ends takes it from a Tropy that is starting
       // ("bwrap: Can't find source path /run/user/.../doc/by-app/..."). Tropy
       // needs it only for files outside its sandbox, and no test opens one.
       'flatpak', 'run', '--no-documents-portal', '--nosocket=wayland', '--socket=x11', '--env=TROPARCEL_NO_BROWSER=1',
-      'org.tropy.Tropy',
+      'org.tropy.Tropy'
+    ]
+    // TROPY_BIN: an unpacked Tropy, such as a beta. Outside Flatpak's sandbox,
+    // a home of its own keeps it from the owner's files.
+    if (process.env.TROPY_BIN) {
+      app = [process.env.TROPY_BIN]
+      env.TROPARCEL_NO_BROWSER = '1'
+      env.HOME = path.join(this.dir, 'home')
+      for (let name of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME']) delete env[name]
+      fs.mkdirSync(env.HOME, { recursive: true })
+    }
+    let tropy = [
+      'dbus-run-session', '--', ...app,
       `--data=${this.dataDir}`, `--logs=${this.logDir}`,
       `--port=${this.port}`, this.project
     ]
@@ -256,8 +275,7 @@ class TropyInstance {
     })
 
     await until(`${this.name} to open its project`, async () => {
-      let s = await this.api.status()
-      return s.project ? s : null
+      return await this.api.openProject()
     }, { timeout: 60000, every: 500 })
 
     // A fresh data folder seeds its ontology after the project opens; an
@@ -313,7 +331,7 @@ class TropyInstance {
       for (let line of fs.readFileSync(path.join(this.logDir, f), 'utf8').split('\n')) {
         try {
           let j = JSON.parse(line)
-          if (j.level >= 40 && !/^SLOW|gio set|custom-icon/.test(`${j.msg || ''}${j.stack || ''}`)) {
+          if (j.level >= 40 && !/^SLOW|^slow db query|gio set|custom-icon/.test(`${j.msg || ''}${j.stack || ''}`)) {
             out.push(`${j.level} ${j.msg || ''} ${String(j.stack || (j.err && j.err.stack) || '').split('\n')[0]}`)
           }
         } catch { /* not JSON */ }

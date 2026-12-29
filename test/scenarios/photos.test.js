@@ -45,7 +45,16 @@ function group(t, { roomKey = null } = {}) {
       restart() { m.reopen(); return m.start() },
       items: () => Object.keys(tropy.state().items).length,
       note: html => tropy.store.dispatch({ type: 'note.create', payload: { text: html, photo: 101 }, meta: { cmd: 'project' } }),
-      waiting: () => m.room.dashboardStatus().photosWaiting
+      waiting: () => m.room.dashboardStatus().photosWaiting,
+      /** How many whole rounds the looks of so many seconds take, one every 5 seconds. */
+      async looks(seconds) {
+        let ran = 0
+        let { sync } = m.room, { round } = sync
+        sync.round = (...args) => { ran++; return round.apply(sync, args) }
+        for (let s = 0; s < seconds; s += 5) { t.mock.timers.tick(5000); await m.room.background({ polled: true }) }
+        sync.round = round
+        return ran
+      }
     }
     return m
   }
@@ -450,6 +459,67 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let wh
     assert.ok(moments > 15, `${moments} moments`)
   })
 }
+
+test('photos that wait need no whole rounds, and are not forgotten though nobody edits anything', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let [a, b, c, d] = ['a', 'b', 'c', 'd'].map(g.photo)
+  let ada = g.join('ada', [[a], [b]])
+  fs.renameSync(a.file, `${a.file}.away`) // an original on a disk that is not here
+  await ada.start()
+  assert.deepEqual([fs.existsSync(a.shared), fs.existsSync(b.shared)], [false, true])
+  assert.ok(await ada.looks(3600) < 3)
+  assert.equal(g.warnings.length, 1, g.warnings.join())
+  fs.renameSync(`${a.file}.away`, a.file)
+  assert.equal(await ada.looks(60), 0)
+  assert.deepEqual(fs.readFileSync(a.shared), a.bytes)
+
+  let cyn = g.join('cyn', [[c], [d]])
+  let full = true
+  let real = fs.promises.copyFile
+  t.mock.method(fs.promises, 'copyFile', async (...args) => {
+    if (full) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    return real(...args)
+  })
+  await cyn.start()
+  assert.ok(await cyn.looks(3600) < 4)
+  full = false
+  assert.equal(await cyn.looks(300), 0)
+  assert.ok(fs.existsSync(c.shared) && fs.existsSync(d.shared))
+})
+
+test('turns go on by themselves: every photo is sent, and every item arrives, though nobody edits anything', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let photos = ['a', 'b', 'c', 'd'].map(g.photo)
+  let turns = { autoSync: true, filePollInterval: 1e6, localDebounce: 1e6 } // no look but the one a turn asks for
+  g.beforeCopy(() => t.mock.timers.tick(11000)) // one photo ends any turn
+  let ada = g.join('ada', photos.map(p => [p]), turns)
+  await ada.start()
+  await isDone(() => photos.every(p => fs.existsSync(p.shared)))
+  let ben = g.join('ben', [], turns)
+  await ben.start()
+  await isDone(() => ben.items() === 4)
+  await ada.room.stop(); await ben.room.stop()
+})
+
+test('templates that load only after the first round: the items arrive with the next look', async t => {
+  let g = group(t)
+  await g.join('ada', [[g.photo('a')]]).start()
+  let ben = g.join('ben')
+  let { ontology } = ben.tropy.state()
+  ben.tropy.replace({ ...ben.tropy.state(), ontology: { template: {} } })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let started = ben.start()
+  await new Promise(r => setImmediate(r))
+  t.mock.timers.tick(5000)
+  t.mock.timers.reset()
+  await started
+  assert.equal(ben.items(), 0)
+  ben.tropy.replace({ ...ben.tropy.state(), ontology })
+  await ben.sync()
+  assert.equal(ben.items(), 1)
+})
 
 test('a full folder is tried less and less often, and leaves no half file', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })

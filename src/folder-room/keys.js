@@ -33,6 +33,18 @@ function verify(key, bytes, sig) {
   } catch { return false }
 }
 
+/** Make a secret file, whole or not at all, unless another window made it first. */
+function writeOnce(file, text) {
+  let part = `${file}.${crypto.randomUUID()}.part`
+  try {
+    fs.writeFileSync(part, text, { mode: 0o600, flag: 'wx', flush: true })
+    try { fs.linkSync(part, file) } catch (err) { // unlike a rename, a link never replaces a file
+      if (err.code === 'EEXIST') return
+      if (!fs.existsSync(file)) fs.renameSync(part, file) // this disk has no links
+    }
+  } finally { fs.rmSync(part, { force: true }) }
+}
+
 /**
  * One person's ed25519 key: it proves that a file is theirs. All their
  * projects use it, and a second computer needs a copy of its file.
@@ -52,9 +64,7 @@ class Signer {
     if (!fs.existsSync(file)) {
       let { privateKey } = crypto.generateKeyPairSync('ed25519')
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-      try {
-        fs.writeFileSync(file, JSON.stringify({ name: person, privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }) }), { mode: 0o600, flag: 'wx' })
-      } catch (err) { if (err.code !== 'EEXIST') throw err } // another window was first
+      writeOnce(file, JSON.stringify({ name: person, privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }) }))
     }
     // A new key here would shut this person out of their own work.
     try { return new Signer(file, crypto.createPrivateKey(JSON.parse(fs.readFileSync(file, 'utf8')).privateKey)) } catch (err) {

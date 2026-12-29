@@ -10,7 +10,7 @@ const { Copies } = require('./copies')
 
 const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
-const LONGEST = 5 * 60000 // between two tries at a field that Tropy cannot save
+const LONGEST = 5 * 60000 // between two tries at what Tropy cannot save
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -39,7 +39,7 @@ class Sync {
     this.copies = new Copies(copiesFile)
     this.warned = new Set()
     this.now = now
-    this.failed = new Map() // fields Tropy could not save: key → the digest already copied
+    this.failed = new Map() // what Tropy could not save or make: key → for a field, the digest already copied
     this.failures = 0 // rounds in a row
     this.tryAt = 0
   }
@@ -50,6 +50,8 @@ class Sync {
    * large the file. Returns what changed here: [{ do, key, by }].
    */
   async round({ send = true, receive = true, urgent = false } = {}) {
+    this.trouble = false // did something fail that the next round may do?
+    if (this.photos) this.photos.failing = false
     let { files, newer, hold } = this.folder.read({ joining: this.fresh })
     this.files = files
     this.hold = hold
@@ -80,6 +82,7 @@ class Sync {
     // Photos last: a large one takes longer than everything above
     if (send && this.photos) await this.photos.copy({ urgent })
     if (receive && this.photos) done.push(...await this.photos.importMissing(files))
+    if (this.photos && this.photos.failing) this.trouble = true
     this.save()
     return done
   }
@@ -138,7 +141,8 @@ class Sync {
       done.push(op)
     }
     let isField = op => kindOf(op.key) === 'field'
-    await this.applyFields(ops.filter(isField), local, settled)
+    let early = this.now() < this.tryAt
+    let failed = await this.applyFields(ops.filter(isField), local, settled, early)
     for (let op of ops.filter(op => !isField(op))) {
       let kind = kindOf(op.key)
       try {
@@ -171,8 +175,12 @@ class Sync {
           if (kind === 'selection') local.ids.set(`s:${uuid}`, id)
           settled(op, { id, on: op.v.on, seen: null })
         }
-      } catch (err) { this.warn(op.key, `${op.do} ${op.key}: ${err.message}`) }
+      } catch (err) {
+        if (op.do === 'create' || op.do === 'replace') failed.push([op.key, null])
+        this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
+      }
     }
+    this.retryLater(failed, early)
     for (let [name, { kind, v, ids, ops }] of assign) {
       try {
         await this.tropy.assign(kind, v, ids)
@@ -197,9 +205,9 @@ class Sync {
    * saved, and each item goes alone. A field is settled only once it is saved:
    * settled sooner and then taken back by Tropy, the old value would look like
    * this person's own edit, and replace the author's for everyone.
+   * `early`: those that failed before still wait. Returns those to try again.
    */
-  async applyFields(ops, local, settled) {
-    let early = this.now() < this.tryAt
+  async applyFields(ops, local, settled, early) {
     if (early) ops = ops.filter(op => !this.failed.has(op.key))
     let fields = ops.map(op => {
       let place = placeOf(op.key)
@@ -256,15 +264,29 @@ class Sync {
       if (batched.size) await this.tropy.adapter.sortAgain(batched)
     } catch (err) { this.warn('fields', `fields: ${err.message}`) }
 
-    // At once the first time: the database was busy. Then less and less often.
-    let failed = fields.filter(f => !f.uncopied && isStill(f)).map(f => [f.op.key, f.copied ? digest('field', f.was) : null])
-    this.failed = new Map([...(early ? this.failed : []), ...failed])
-    if (early) return
+    return fields.filter(f => !f.uncopied && isStill(f)).map(f => [f.op.key, f.copied ? digest('field', f.was) : null])
+  }
+
+  /**
+   * At once the first time: the database was busy. Then less and less often.
+   * A round that runs `early`, for another reason, tries what must be made too,
+   * but not the fields: many of them hold Tropy up.
+   */
+  retryLater(failed, early) {
+    let waiting = early ? [...this.failed].filter(([key]) => kindOf(key) === 'field') : []
+    this.failed = new Map([...waiting, ...failed])
+    if (early && this.failed.size) return
     this.failures = failed.length ? this.failures + 1 : 0
     this.tryAt = this.failures < 2 ? 0 : this.now() + Math.min(1000 * 2 ** this.failures, LONGEST)
   }
 
-  /** Fields that failed can be tried again, though nothing changed. */
+  /**
+   * A restore, or something being made in Tropy, that no round has finished:
+   * never skip the next one. What Tropy refused to make waits until it is `due`.
+   */
+  get unfinished() { return this.old || [...this.known].some(([key, k]) => k.coming && !this.failed.has(key)) }
+
+  /** What failed can be tried again, though nothing changed. */
   get due() { return this.failed.size > 0 && this.now() >= this.tryAt }
 
   /** Before `op` replaces or removes something here, copy what is here. */
@@ -282,6 +304,7 @@ class Sync {
 
   /** An entry that fails is tried every round; it is reported once. */
   warn(key, text) {
+    this.trouble = true
     if (this.warned.has(key)) return
     this.warned.add(key)
     this.logger.warn(`Troparcel: ${text}`)
