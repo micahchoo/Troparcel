@@ -27,6 +27,7 @@
  *   new StoreAdapter(tropy.store, logger)
  *   tropy.undo       // undo entries commands added
  *   tropy.fails = action => 'SQLITE_BUSY'   // asked as each one commits
+ *   tropy.open(project), tropy.close()      // File > Open, and quitting
  *
  * fakeTropy(initial, { version: '1.18' }) keeps the view, the search result
  * and the running commands where Tropy 1.18 keeps them. `without: [type]`: a
@@ -78,8 +79,13 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   let nextId = 1000
   let tropy = { undo: [], fails: () => null }
 
+  let flying = new Map() // the commands that run: seq → end it
+  let quiet = false
+  let isListening = () => state.project.id != null && !state.project.isClosing && !state.project.closed
+
   let set = (next) => {
     state = next
+    if (quiet) return
     for (let fn of listeners.slice()) fn()
   }
 
@@ -412,15 +418,18 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       // Tropy imports one item after another, and skips one that fails
       let imports = action.type === 'item.import' && handler && !tropy.fails(action) ? [].concat(action.payload.data) : null
       let importNext = () => {
+        if (!flying.has(meta.seq)) return
         if (!imports.length) return land()
         try { set(handler({ data: [imports.shift()] })) } catch { /* skipped */ }
         setImmediate(importNext)
       }
 
-      let land = () => {
+      if (!isListening()) return action // nobody runs it, now or later
+      let land = ({ lost = false } = {}) => {
+        if (!flying.delete(meta.seq)) return // the project was closed
         let next = state
         try {
-          let error = tropy.fails(action)
+          let error = lost || tropy.fails(action)
           if (error) throw new Error(error)
           if (!handler) throw new Error(`fake Tropy: no command ${action.type}`)
           if (!imports && !deletes) next = handler(action.payload)
@@ -434,6 +443,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         delete left[meta.seq]
         set(withRunning(next, left))
       }
+      flying.set(meta.seq, land)
       setImmediate(imports ? importNext : land)
       return action
     }
@@ -443,6 +453,52 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   /** Close and open the project: the window shows what the database has. */
   tropy.reopen = () => { if (kept.size) set(handlers['note.restore']([...kept])) }
   tropy.state = () => state
+
+  /** The project closes under the commands that run. `saved`: the database has what they did. The window never hears of it. */
+  let drop = saved => {
+    let { activities } = state
+    quiet = true
+    for (let land of [...flying.values()]) land({ lost: !saved })
+    if (kept.size) state = handlers['note.restore']([...kept])
+    quiet = false
+    let whole = state
+    state = { ...state, activities }
+    return whole
+  }
+
+  /** The window closes: Tropy runs no command from now on. Returns the project, for open(). */
+  tropy.close = ({ saved = false } = {}) => {
+    let whole = drop(saved)
+    set({ ...state, project: { ...state.project, isClosing: true, isReadOnly: true } })
+    return whole
+  }
+
+  /**
+   * File > Open: `next` is a state such as close() and open() return, of
+   * another project or of this one. As sagas/project.js and the reducers do:
+   * first a project with a path and no id, and nothing in it, while the search
+   * result (1.17), the fields and the transcriptions are still the old ones;
+   * then the id; then what is in it. Returns the project that was open;
+   * `opened` resolves when the next one is loaded.
+   */
+  tropy.open = (next, { saved = false } = {}) => {
+    let whole = drop(saved)
+    let { id, name, path } = next.project
+    let tick = () => new Promise(resolve => setImmediate(resolve))
+    set({ ...state, project: { name: '', path }, items: {}, photos: {}, selections: {}, notes: {}, tags: {}, lists: {} })
+    let opened = (async () => {
+      await tick()
+      let load = modern ? {} : { load: 'item.load' }
+      set({ ...state, project: { id, name, path }, metadata: {}, activities: modern ? { ...state.activities, busy: load } : load })
+      await tick()
+      let { items, photos, selections, notes, transcriptions, metadata, tags, lists } = next
+      // Every project counts its own ids.
+      nextId = Math.max(999, ...[items, photos, selections, notes, transcriptions, tags, lists].flatMap(Object.keys).map(Number)) + 1
+      set({ ...state, items, photos, selections, notes, transcriptions, metadata, tags, lists })
+      set({ ...state, qr: { ...state.qr, items: Object.freeze([]) }, activities: modern ? { ...state.activities, busy: {} } : {}, project: { ...state.project, ...(modern ? { isReady: true } : {}) } })
+    })()
+    return { ...whole, opened }
+  }
   /** The notes a person sees: those their photo or selection still lists. */
   tropy.notes = () => Object.values(state.notes).filter(n => {
     let sel = n.selection && state.selections[n.selection]
