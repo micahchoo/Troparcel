@@ -6,9 +6,21 @@
   for less long: Troparcel looks only at what changed, not at the whole project.
   It looks at the whole project at every start, when you click "Share now" or
   "Receive now", and, in small steps, at moments when nothing happens in Tropy.
+
+## v7.1.1 (2026-12-29) — Regrouped twice in a row
+
+Members with 7.0.1, 7.1.0 and 7.1.1 can share one room.
+
 - Fixed: when you merged or split an item, and did so again before your file was
   written, a tag you took off could come back for everyone, and a title could go to
-  the wrong part.
+  the wrong part. 7.0.1 did this only while a large file waited for its turn.
+
+### Known limits
+
+- What 7.0.1 or 7.1.0 already put on the wrong part stays there.
+- A project put back from a backup, or without its record, that is regrouped during
+  its very first write can still end with a title Tropy shows instead of the group's.
+- The limits of 7.1.0 below stay.
 
 ## v7.1.0 (2026-12-29) — Work arrives sooner
 
