@@ -88,3 +88,22 @@ test('writeIIIF publishes the collection, manifests and image copies', async () 
   assert.equal(fs.readdirSync(path.join(out, 'manifests')).length, 1)
   assert.equal(fs.readFileSync(path.join(out, 'images', 'aaa.jpg'), 'utf8'), 'jpeg one')
 })
+
+test('publishing again copies only new images, and does not ask the folder for each one that is there', async t => {
+  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iiif-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  let out = path.join(dir, 'site')
+  let doc = fixture(dir)
+  let [{ photo: [first, second] }] = doc['@graph']
+  await writeIIIF({ '@graph': [{ title: 'Letter', photo: [first] }] }, out, { baseUrl: 'https://ex.edu/letters' })
+  let asked = [], copied = []
+  for (let name of ['existsSync', 'statSync', 'accessSync']) {
+    let real = fs[name]
+    t.mock.method(fs, name, (p, ...rest) => { if (String(p).startsWith(out)) asked.push(p); return real.call(fs, p, ...rest) })
+  }
+  let { copyFile } = fs.promises
+  t.mock.method(fs.promises, 'copyFile', (from, to) => { copied.push(path.basename(to)); return copyFile(from, to) })
+  await writeIIIF({ '@graph': [{ title: 'Letter', photo: [first, second] }] }, out, { baseUrl: 'https://ex.edu/letters' })
+  assert.deepEqual([asked, copied], [[], ['bbb.jpg']])
+  assert.equal(fs.readFileSync(path.join(out, 'images', 'bbb.jpg'), 'utf8'), 'jpeg two')
+})
