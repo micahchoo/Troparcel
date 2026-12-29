@@ -22,6 +22,9 @@
  *   new StoreAdapter(tropy.store, logger)
  *   tropy.commands   // every command action, in order
  *   tropy.undo       // undo entries commands added
+ *
+ * fakeTropy(initial, { version: '1.18' }) keeps the view, the search result
+ * and the running commands where Tropy 1.18 keeps them.
  */
 
 const GENERIC = 'https://tropy.org/v1/templates/generic'
@@ -48,8 +51,22 @@ function defaultState() {
   }
 }
 
-function fakeTropy(initial = {}) {
-  let state = { ...defaultState(), ...initial }
+/** What Tropy 1.18 (src/slices/{qr,activities,nav}) keeps elsewhere. */
+function state118() {
+  let none = { selected: {}, anchor: null, cursor: null, past: [] }
+  return {
+    project: { ...defaultState().project, isReady: true },
+    activities: { busy: {}, past: {} },
+    qr: { items: Object.freeze([]), matches: {}, order: [], sort: null },
+    nav: { mode: 'project', search: { view: { name: 'project' }, query: '', tags: [], sort: {} }, select: { item: none, photo: none, note: none, last: {} } }
+  }
+}
+
+const focused = id => ({ selected: id == null ? {} : { [id]: true }, anchor: id ?? null, cursor: id ?? null, past: [] })
+
+function fakeTropy(initial = {}, { version = '1.17' } = {}) {
+  let modern = version === '1.18'
+  let state = { ...defaultState(), ...(modern ? state118() : {}), ...initial }
   let listeners = []
   let seq = 0
   let nextId = 1000
@@ -81,7 +98,9 @@ function fakeTropy(initial = {}) {
         s.photos = { ...s.photos, [photo]: { ...p, notes: [...(p.notes || []), id] } }
       }
       // Tropy's command selects the new note.
-      s.nav = { ...s.nav, items: [undefined], photo, selection, note: id }
+      s.nav = modern
+        ? { ...s.nav, select: { ...s.nav.select, item: focused((s.photos[photo] || {}).item), photo: focused(selection || photo), note: focused(id) } }
+        : { ...s.nav, items: [undefined], photo, selection, note: id }
       return s
     },
 
@@ -123,6 +142,7 @@ function fakeTropy(initial = {}) {
     // file to exist, takes the checksum from the JSON, and resets the view.
     'item.import'({ data }) {
       need(Array.isArray(data), 'item.import: payload.data must be JSON-LD nodes')
+      need(Object.keys(state.ontology.template).length, 'item.import: templates not loaded yet')
       let s = { ...state, items: { ...state.items }, photos: { ...state.photos } }
       for (let node of data) {
         let list = (node[`${TROPY}photo`] || [])[0]
@@ -147,7 +167,7 @@ function fakeTropy(initial = {}) {
         let template = node[`${TROPY}template`] && node[`${TROPY}template`][0]['@id']
         s.items[id] = { id, photos: photoIds, tags: [], lists: [], template: template || GENERIC }
       }
-      s.nav = { ...s.nav, mode: 'project', query: '' }
+      if (!modern) s.nav = { ...s.nav, mode: 'project', query: '' }
       return s
     },
 
@@ -273,7 +293,12 @@ function fakeTropy(initial = {}) {
       action = { ...action, meta }
       tropy.actions.push(action)
 
-      if (action.type === 'nav.update') {
+      if (modern && action.type === 'nav/select/itemSelected') {
+        let { item, photo, note } = action.payload
+        set({ ...state, nav: { ...state.nav, select: { ...state.nav.select, item, photo: focused(photo), note: focused(note) } } })
+        return action
+      }
+      if (!modern && action.type === 'nav.update') {
         set({ ...state, nav: { ...state.nav, ...action.payload } })
         return action
       }
@@ -281,7 +306,9 @@ function fakeTropy(initial = {}) {
 
       tropy.commands.push(action)
       let handler = handlers[action.type]
-      set({ ...state, activities: { ...state.activities, [meta.seq]: action.type } })
+      let running = modern ? state.activities.busy : state.activities
+      let withRunning = (s, r) => ({ ...s, activities: modern ? { ...s.activities, busy: r } : r })
+      set(withRunning(state, { ...running, [meta.seq]: modern ? { id: meta.seq, type: action.type } : action.type }))
 
       setImmediate(() => {
         let next = state
@@ -293,9 +320,9 @@ function fakeTropy(initial = {}) {
           tropy.rejected.push({ type: action.type, error: err.message })
           next = state
         }
-        let activities = { ...next.activities }
-        delete activities[meta.seq]
-        set({ ...next, activities })
+        let left = { ...(modern ? next.activities.busy : next.activities) }
+        delete left[meta.seq]
+        set(withRunning(next, left))
       })
       return action
     }

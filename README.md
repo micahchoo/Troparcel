@@ -24,7 +24,7 @@ Troparcel is a plugin that connects the projects of a group. When you add a note
 
 **An invite.** To join, a member pastes an *invite* into Troparcel: a short line such as `troparcel://folder/tropy-letters`. It says where the room is. One invite works for the whole group.
 
-**Your name.** Each member chooses a name. Others see it on everything you add: your notes end with "— alice", and items you worked on get a tag `@alice`.
+**Your name.** Each member chooses a name. Others see it on everything you add: your notes end with "— alice". In a server or private room, items you worked on also get a tag `@alice`.
 
 **Matching items.** Troparcel knows that alice's item and bob's are the same one because they hold the same photo files. So everyone imports the same files, or, in a *project room*, Troparcel brings the photos to the members who lack them.
 
@@ -95,11 +95,11 @@ On the setup page, **Photos** chooses between shared notes and a project room, a
 
 ## What is shared
 
-Shared: titles, dates and other fields; tags; notes; marked regions (selections); transcriptions; templates you made. If you turn them on: lists, fields on photos and regions, and what you delete. In a project room, also the photo files.
+Shared: titles, dates and other fields; tags; notes; marked regions (selections); transcriptions. Templates you made are shared in a server or private room; in a shared folder they travel only with the photos of a project room. If you turn them on: lists, fields on photos and regions, and what you delete. In a project room, also the photo files.
 
 Never shared: where files are on your computer, your Tropy settings, and the marks Troparcel adds for you (`@name` tags, the **Troparcel: received** list).
 
-Before Troparcel changes anything in your project, it saves a copy of what it will change, in `~/.troparcel/backups/`.
+Troparcel never replaces a field you changed yourself: it asks (see below). In a server or private room it also saves a copy of what it will change, in `~/.troparcel/backups/`.
 
 ## When two people change the same thing
 
@@ -112,7 +112,7 @@ Before Troparcel changes anything in your project, it saves a copy of what it wi
 ## Is it safe?
 
 - **The room is closed** to anyone without the invite (a server room has a password in it).
-- **Your work is signed** with a key made on your computer: nobody can remove your notes for the group or write in your name, even with the invite.
+- **In a server or private room, your work is signed** with a key made on your computer: nobody can remove your notes for the group or write in your name, even with the invite. In a plain shared folder, anyone who can edit the folder can edit the files in it, so share it only with people you trust.
 - **A private room is encrypted** on your computer before anything leaves it, photos included.
 - **Notes from others are cleaned** before they reach Tropy: only formatting Tropy's editor knows gets through.
 - Over the internet, run the server behind HTTPS; the [Group Guide](docs/GUIDE.md) shows how.
@@ -126,6 +126,7 @@ When the work is ready to show, Troparcel can turn selected items into [IIIF](ht
 Each item below has run in real Tropy, started by the test suite:
 
 - every kind of data travels both ways, once, and Tropy saves it;
+- a shared folder works with no server: notes, tags, titles, regions, transcriptions, deletions, a restart, and photos to an empty project;
 - a newcomer sets Troparcel up from the setup page, and settings take effect without restarting Tropy;
 - an empty project receives a whole project room, encrypted or not;
 - a forged deletion is ignored and repaired;
@@ -133,7 +134,8 @@ Each item below has run in real Tropy, started by the test suite:
 
 Not yet checked:
 
-- **use by real people.** No group has used it for real work. Long automated runs stand in for that: three Tropys and two scripted members make random changes for 30 to 60 minutes, while Tropys restart and the server or the sync app goes offline, on a server and in a shared folder, in project and private rooms. They found and fixed four real bugs; every run since passes;
+- **use by real people.** No group has used it for real work. Long automated runs stand in for that: three Tropys and two scripted members make random changes for 30 to 60 minutes, while Tropys restart and the server or the sync app goes offline, on a server and in a shared folder, in project and private rooms. They found and fixed four real bugs; every run since passes. Shared folders have since been rewritten, and the long runs have not been repeated on the new version;
+- **Tropy 1.18**, not yet released. Troparcel is written for it and checked against its source, but has not run in it;
 - a published IIIF folder in an actual viewer.
 
 The current release is [6.1.0](https://github.com/micahchoo/Troparcel/releases/tag/v6.1.0). Coming from 5.x, **upgrade a whole group at once:** a room written by 6.x cannot be read by 5.x.

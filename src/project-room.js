@@ -205,4 +205,4 @@ function toJsonLd({ record, files }) {
   return node
 }
 
-module.exports = { ProjectRoom, toJsonLd }
+module.exports = { ProjectRoom, toJsonLd, pickPhotoFields, extension }

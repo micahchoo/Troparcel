@@ -1,0 +1,123 @@
+'use strict'
+
+const { randomUUID } = require('crypto')
+const { sanitizeHtml, escapeHtml } = require('../sanitize')
+const { noteFooter, footerKey, isLocalOnlyTag, isLocalOnlyList, isLocalOnlyProperty } = require('../local-only')
+const { nameOf } = require('./plan')
+
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
+const STRING = 'http://www.w3.org/2001/XMLSchema#string'
+const stem = name => String(name || '').replace(/\.[^.]*$/, '')
+
+/** One Tropy project, read and written as the entries plan.js works on. */
+class Tropy {
+  constructor(adapter) {
+    this.adapter = adapter
+    this.uuids = new Map() // local id → the uuid it gets if it is published
+  }
+
+  /** `known` tells which local selection is which `s:<uuid>`. */
+  read(known) {
+    let state = this.adapter._getState()
+    let selections = new Map()
+    for (let [key, k] of known) if (key.startsWith('selection ')) selections.set(Number(k.id), key.slice(10))
+    let uuid = (kind, id) => {
+      let at = `${kind} ${id}`
+      if (!this.uuids.has(at)) this.uuids.set(at, randomUUID())
+      return this.uuids.get(at)
+    }
+
+    let shared = new Map()
+    let owned = []
+    let items = new Map()
+    let ids = new Map()
+    let groups = {} // the photos of each item that has several
+    let fields = (place, metadata, auto) => {
+      for (let [prop, value] of Object.entries(metadata || {})) {
+        if (prop === 'id' || !value || !value.text || isLocalOnlyProperty(prop)) continue
+        shared.set(`field ${place} ${prop}`, {
+          text: String(value.text), type: value.type || STRING, ...(prop === TITLE && auto.has(value.text) ? { auto: true } : {})
+        })
+      }
+    }
+    let written = (on, thing) => {
+      for (let n of thing.note) owned.push({ kind: 'note', id: n['@id'], uuid: uuid('note', n['@id']), source: footerKey(n.html), v: { on, html: n.html } })
+      for (let t of thing.transcription) owned.push({ kind: 'transcription', id: t.id, uuid: uuid('transcription', t.id), v: { on, text: t.text || '', data: t.data || null } })
+    }
+
+    for (let item of this.adapter.getAllItemsFull()) {
+      let photos = item.photo.filter(p => p.checksum && !items.has(p.checksum))
+      if (!photos.length) continue
+      let rep = photos.map(p => p.checksum).sort()[0]
+      let place = `i:${rep}`
+      if (photos.length > 1) groups[rep] = photos.map(p => p.checksum)
+      let auto = new Set(photos.flatMap(p => { let f = (state.photos[p['@id']] || {}).filename; return [f, stem(f)] }))
+      ids.set(place, item['@id'])
+      fields(place, state.metadata[item['@id']], auto)
+      for (let tag of item.tag) if (!isLocalOnlyTag(tag.name)) shared.set(`tag ${place} ${tag.name.toLowerCase()}`, { name: tag.name, color: tag.color })
+      for (let l of item.lists) if (state.lists[l] && !isLocalOnlyList(state.lists[l].name)) shared.set(`list ${place} ${state.lists[l].name}`, { name: state.lists[l].name })
+      for (let p of photos) {
+        items.set(p.checksum, rep)
+        let on = `p:${p.checksum}`
+        ids.set(on, p['@id'])
+        fields(on, p.metadata, auto)
+        written(on, p)
+        for (let s of p.selection) {
+          let u = selections.get(s['@id']) || uuid('selection', s['@id'])
+          ids.set(`s:${u}`, s['@id'])
+          owned.push({ kind: 'selection', id: s['@id'], uuid: u, v: { on, x: s.x, y: s.y, width: s.width, height: s.height, angle: s.angle } })
+          fields(`s:${u}`, s.metadata, auto)
+          written(`s:${u}`, s)
+        }
+      }
+    }
+    return { shared, owned, items, ids, groups }
+  }
+
+  /** Give many items one tag, or put them in one list, with one command. */
+  async assign(kind, v, itemIds) {
+    if (kind === 'tag') {
+      let tag = this.adapter.findTag(v.name)
+      return tag ? this.adapter.addTags(itemIds, [tag.id]) : this.adapter.createTag({ ...v, items: itemIds })
+    }
+    let list = this.adapter.getAllLists().find(l => l.name === v.name)
+    return this.adapter.addItemsToList(list ? list.id : (await this.adapter.createList(v)).id, itemIds)
+  }
+
+  async unassign(kind, name, itemId) {
+    if (kind === 'tag') return this.adapter.removeTags(itemId, [this.adapter.findTag(name).id])
+    return this.adapter.removeItemsFromList(this.adapter.getAllLists().find(l => l.name === name).id, [itemId])
+  }
+
+  /** Does the field still hold what read() found (`v`, or nothing)? */
+  isStill(id, prop, v) {
+    let now = (this.adapter._getState().metadata[id] || {})[prop]
+    return String((now && now.text) || '') === (v ? v.text : '')
+  }
+
+  setField(id, prop, v) {
+    return this.adapter.saveMetadata(id, { [prop]: v || { text: '', type: STRING } })
+  }
+
+  /** Make a note, selection or transcription; returns its id. `by`: who wrote it, if not us. */
+  async create(kind, uuid, v, placeId, by) {
+    let parent = v.on.startsWith('s:') ? { selection: placeId, photo: this.photoOf(placeId) } : { photo: placeId }
+    switch (kind) {
+      case 'note': return (await this.adapter.createNote({ ...(parent.selection ? { selection: placeId } : parent), html: sanitizeHtml(v.html) + (by ? noteFooter(uuid, 'note', escapeHtml(nameOf(by))) : '') })).id
+      case 'selection': return (await this.adapter.createSelection({ ...v, photo: placeId })).id
+      case 'transcription': return (await this.adapter.createTranscription({ ...parent, text: v.text, data: v.data })).id
+    }
+  }
+
+  photoOf(selection) { return this.adapter._getState().selections[selection].photo }
+
+  remove(kind, id) {
+    switch (kind) {
+      case 'note': return this.adapter.deleteNote(id)
+      case 'selection': return this.adapter.deleteSelections(this.photoOf(id), [id])
+      case 'transcription': return this.adapter.removeTranscriptions([id])
+    }
+  }
+}
+
+module.exports = { Tropy }

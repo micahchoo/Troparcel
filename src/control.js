@@ -59,7 +59,7 @@ function status(plugin) {
     options: { connection: o.connectionGiven || '', userId: o.userId || '' },
     syncRoots: syncRoots(),
     invite: configured(o) ? invite(o) : null,
-    engine: plugin.engine && plugin.engine.doc ? plugin.engine.dashboardStatus() : null,
+    engine: plugin.engine && plugin.engine.ready ? plugin.engine.dashboardStatus() : null,
     problems: plugin.journal.problems()
   }
 }
@@ -151,12 +151,11 @@ async function perform(plugin, action, input) {
       return input.choice === 'theirs' ? 'Their value is in your project now.' : 'Your value is being sent to the group.'
     case 'share':
       if (!engine) throw new Error('Troparcel is not connected yet.')
-      await engine.syncOnce()
+      await engine.share()
       return 'Your changes were shared.'
     case 'receive':
       if (!engine) throw new Error('Troparcel is not connected yet.')
-      engine._remoteAnnotationsDirty = true
-      await engine.syncOnce()
+      await engine.receive()
       return 'Received what the group shared.'
     default:
       throw new Error(`Unknown action: ${action}`)

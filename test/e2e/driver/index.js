@@ -75,12 +75,12 @@ class TestDriver {
     if (!action.meta || !action.meta.cmd || !seq) return Promise.resolve({ seq })
     // Tropy adds the activity in the same dispatch that starts the command,
     // so if it is already gone, the command has already finished.
-    if (!(store.getState().activities || {})[seq]) return Promise.resolve({ seq })
+    if (!isRunning(store.getState(), seq)) return Promise.resolve({ seq })
     return new Promise((resolve, reject) => {
       let seen = false
       let timer = setTimeout(() => { unsub(); reject(new Error(`${action.type} did not finish`)) }, 60000)
       let check = () => {
-        let running = !!(store.getState().activities || {})[seq]
+        let running = isRunning(store.getState(), seq)
         if (running) seen = true
         else if (seen) { clearTimeout(timer); unsub(); resolve({ seq }) }
       }
@@ -92,6 +92,11 @@ class TestDriver {
   unload() {
     if (this.server) this.server.close()
   }
+}
+
+/** Tropy 1.18 keeps running commands in activities.busy; before, in activities. */
+function isRunning({ activities = {} }, seq) {
+  return seq in (activities.busy || activities)
 }
 
 module.exports = TestDriver

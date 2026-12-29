@@ -138,7 +138,9 @@ Then:
 1. **Share that folder** with your group in its own app (Nextcloud, Dropbox…).
 2. **Send them the invite** the page shows: `troparcel://folder/tropy-letters`. It names the folder, not a path, so it works on every computer: each member's Troparcel finds the folder in whichever sync app they have.
 
-Inside the folder, each person writes only their own file (`alice.yjs`, `bob.yjs`), so the sync app never has two people writing one file. If it still makes a "conflicted copy", Troparcel reads that too and loses nothing.
+Inside the folder, each person writes only their own file (`alice~1f3c9a2b.json`: the name, then which of their projects), so the sync app never has two people writing one file. If it still makes a "conflicted copy", Troparcel uses the newer one. Do not delete a file: it holds that person's work for the group.
+
+**From Troparcel 6.1 or older?** Those versions wrote `.yjs` files, which this one does not read. Upgrade everyone together. Nobody's project loses anything, and each Troparcel shares its owner's work again. (A private room still uses `.yjs` files.)
 
 Anyone who can read the folder can read what the group writes. Share it only with the group, or make it a [private room](#4c-private-rooms-end-to-end-encryption).
 
@@ -184,7 +186,7 @@ troparcel://wss/tropy.example.edu/letters?token=7f3k9q2mz8x1p4vw&key=Xq3…(43 c
 1. **Import the photos** the coordinator gave you into a Tropy project. Do not edit or convert them. (In a project room, skip this: the photos arrive by themselves.)
 2. **Install Troparcel.** In a terminal, run `npx github:micahchoo/Troparcel install` ([Node.js](https://nodejs.org) needed), then restart Tropy. Without Node.js, download `troparcel.zip` from the [releases page](https://github.com/micahchoo/Troparcel/releases), choose **Help › Show Plugins Folder** in Tropy, extract the zip there, and restart Tropy.
 3. **Set up.** A page opens in your browser. Choose **your name** (one nobody else in the group uses, such as your first name and last initial), paste the **invite**, and choose **Join**. No restart is needed.
-4. **Check it works.** The page says **In sync**. Within a minute, items your collaborators worked on show their notes and tags, an `@name` tag for each contributor, and the list **Troparcel: received**.
+4. **Check it works.** The page says **In sync**. Within a minute, items your collaborators worked on show their notes and tags. In a server or private room, they also get an `@name` tag for each contributor and join the list **Troparcel: received**.
 
 To open the page again: **File › Export**, then your Troparcel entry (its name is the one in **Preferences › Plugins**; usually "Troparcel"). If nothing arrives, the page says why; see also [Troubleshooting](#8-troubleshooting).
 
@@ -203,7 +205,7 @@ A reviewer who wants to read others' work without sharing their own uses `pull`.
 
 ## 6. Working together
 
-**Notes.** Everyone's notes stay side by side; no one can overwrite another person's note. A note from a collaborator ends with `[troparcel:… from alice — safe to delete, do not edit]`. Do not edit it: your changes stay on your computer only. To answer, write a new note.
+**Notes.** Everyone's notes stay side by side; no one can overwrite another person's note. A note from a collaborator ends with "— alice". Do not edit it: your changes stay on your computer only. To answer, write a new note.
 
 **Tags.** Tags match by name, and case does not matter. If two people add the same tag, it is one tag. If one adds and another removes at the same moment, the add wins.
 
@@ -213,17 +215,17 @@ A reviewer who wants to read others' work without sharing their own uses `pull`.
 
 **Lists** (with **Share lists** on). Lists match by name. Membership follows the item.
 
-**Templates** you make are shared. A template from a collaborator is added to your Tropy, for all your projects.
+**Templates** you make are shared in a server or private room. In a shared folder, they travel only with the photos of a project room. A template from a collaborator is added to your Tropy, for all your projects.
 
 **Joining later.** A new member receives everything shared so far when they first connect.
 
 ### Deleting
 
-With **Share what I delete** off (the default), nothing you delete leaves your computer. A collaborator's note or tag that you delete comes back at the next sync; that protects the group against accidents. Your own entries stay deleted.
+With **Share what I delete** off (the default), nothing you delete leaves your computer. In a server or private room, a collaborator's note or tag that you delete comes back at the next sync. In a shared folder it stays deleted, on your computer only.
 
 With **Share what I delete** on:
 
-- a note you wrote and then delete is **struck through** for everyone, not removed. Only its author can retract a note.
+- a note you wrote and then delete is removed for everyone. In a server or private room it is **struck through** instead. Only its author can retract a note; a copy someone else has edited stays.
 - a tag or list membership you remove is removed for everyone, unless someone adds it again.
 - a selection or transcription you made and then delete is deleted for everyone. A selection someone has written a note on stays on their computer.
 
@@ -235,7 +237,7 @@ A collaborator's change never enters your undo history, so **Edit › Undo** onl
 
 Agree on these before you start:
 
-1. **Every person has a different name.** Two people with one name overwrite each other's work, with no warning.
+1. **Every person has a different name.** Otherwise nobody can tell whose note is whose, and in a server room two people with one name overwrite each other's work.
 2. **Never edit the photo files.** Any change breaks matching for that photo, with no message.
 3. **Agree on tag names.** "Damaged" and "damage" are different tags.
 4. **Agree who edits which metadata fields.**
@@ -271,7 +273,7 @@ Each item becomes a manifest and each photo a canvas. Notes and transcriptions b
 
 ## 9. Maintenance and recovery
 
-**Backups.** Before applying anything, Troparcel saves a JSON copy of each item it is about to change, in `~/.troparcel/backups/<room>/`. The last 10 are kept; a large one is a folder of parts. They are plain JSON: open one to see the values before a change, and enter them again by hand.
+**Backups.** In a server or private room, before applying anything, Troparcel saves a JSON copy of each item it is about to change, in `~/.troparcel/backups/<room>/`. The last 10 are kept; a large one is a folder of parts. They are plain JSON: open one to see the values before a change, and enter them again by hand.
 
 **Starting the room again.** Stop the server, delete its data folder (`server/data`, or the Docker volume), start it again. Nobody's project is touched. Each member's Troparcel shares its annotations again at the next sync.
 
