@@ -50,6 +50,8 @@ class Folder {
     this.accepts = entryCheck(me)
     this.waiting = false // a change waits for nextWrite
     this.looked = null // file name → { stamp, bytes or err }, from a look that no read() or write() followed yet
+    this.watcher = null
+    this.told = new Set() // file names watch() told of since the last look began
   }
 
   state() { return { pins: [...this.pins], revs: [...this.revs] } }
@@ -71,7 +73,11 @@ class Folder {
   async changed() {
     let { seen } = this
     let looked = new Map()
-    let names = await fs.promises.readdir(this.dir).catch(() => { throw this.missing() })
+    this.told.clear()
+    let names = await fs.promises.readdir(this.dir).catch(() => {
+      this.unwatch() // it would watch the folder that is gone, not the one that comes back
+      throw this.missing()
+    })
     names = names.filter(isMemberFile)
     let news = names.length !== seen.size
     for (let n of names) {
@@ -85,6 +91,37 @@ class Folder {
     news = news || await this.completed(looked)
     if (this.seen === seen) this.looked = looked // else a round that ran meanwhile saw or wrote something newer
     return news
+  }
+
+  /**
+   * Call `tell` when someone else's file may have changed, until unwatch().
+   * It is a hint and may never come: a network drive tells only what this
+   * computer did, and a system may have no watches left. So keep looking, and
+   * call this after each look: it starts again when it has stopped. Only after
+   * a look that was answered: a drive that is gone would stop Tropy here.
+   *
+   * Not on Windows: libuv 1.52, which Tropy 1.18 has, can end the whole
+   * program at an event there (libuv issue 5010), and no catch stops that.
+   * Let it in once Tropy has libuv 1.53, with the fix, and someone has tried it.
+   */
+  watch(tell) {
+    if (this.watcher || process.platform === 'win32') return
+    try {
+      let dir = path.resolve(this.dir) // without a slash at its end, or its own events have no name
+      this.watcher = fs.watch(dir, { persistent: false }, (_, name) => {
+        if (name === path.basename(dir)) return this.unwatch() // the folder itself: moved or removed
+        if (name && (!isMemberFile(name) || name === this.own)) return
+        this.told.add(name)
+        if (this.unread.has(name)) this.recheckAt = 0 // it may be whole now, with the stamp it had
+        tell()
+      })
+      this.watcher.on('error', () => this.unwatch())
+    } catch { /* the next look tries again */ }
+  }
+
+  unwatch() {
+    if (this.watcher) this.watcher.close()
+    this.watcher = null
   }
 
   /** Does a file that could not be taken hold something else by now, though its stamp is the same? */
@@ -216,7 +253,7 @@ class Folder {
       bytes = bytes || fs.readFileSync(path.join(this.dir, name))
       try { hit.file = unpack(bytes, this.roomKey) } catch (err) {
         if (![...this.unread.values()].some(Boolean)) this.recheckAt = this.now() + RECHECK
-        this.unread.set(name, hash16(bytes))
+        this.unread.set(name, this.told.has(name) ? null : hash16(bytes)) // told after it was read: read it again
         if (!(err instanceof Refused)) throw err
         hit.refused = err
       }

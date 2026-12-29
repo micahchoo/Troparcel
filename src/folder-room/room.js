@@ -19,6 +19,7 @@ const SETTING = {
 const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
+const SETTLE = 200 // ms: a sync app may write a file in pieces
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
 
 /**
@@ -69,7 +70,10 @@ class FolderRoom {
       this.debounce = timers.setTimeout(pause, this.options.localDebounce)
       this.limit = this.limit || timers.setTimeout(pause, LONGEST_WAIT)
     })
-    this.poll = timers.setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
+    this.poll = timers.setInterval(() => {
+      this.mayHurry = true
+      this.background({ polled: true })
+    }, this.options.filePollInterval)
   }
 
   /**
@@ -86,6 +90,8 @@ class FolderRoom {
     this.forgetTimers()
     timers.clearInterval(this.poll)
     timers.clearTimeout(this.silence)
+    if (this.sync) this.sync.folder.unwatch()
+    timers.clearTimeout(this.hurry)
     if (this.unsubscribe) this.unsubscribe()
     await this.queue
     if (this.sync) this.sync.close()
@@ -142,8 +148,11 @@ class FolderRoom {
   async look() {
     if (this.stopping || !this.sync) return true
     let { folder, photos } = this.sync
+    let { syncMode, autoSync } = this.options
     let changed = await this.hear(folder.changed())
-    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+    let isOurs = !this.stopping && !!this.sync && this.sync.folder === folder // still, after that wait
+    if (autoSync && syncMode === 'auto' && isOurs) folder.watch(() => this.lookSoon())
+    return changed || (syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
   }
 
   /** The answer to `work`, which asks the shared folder. If it takes very long, the page tells. */
@@ -155,6 +164,20 @@ class FolderRoom {
       this.journal.problem(`The shared folder “${dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
     }, SILENCE)
     return work.finally(() => timers.clearTimeout(silence))
+  }
+
+  /**
+   * The folder says that a file changed: do not wait for the poll. But only
+   * once between two polls, or a sync app that touches a file all the time
+   * would keep Tropy busy.
+   */
+  lookSoon() {
+    timers.clearTimeout(this.hurry)
+    if (!this.mayHurry) return
+    this.hurry = timers.setTimeout(() => {
+      this.mayHurry = false
+      this.background({ polled: true })
+    }, SETTLE)
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
@@ -223,7 +246,10 @@ class FolderRoom {
     } catch (err) {
       this.seen = null
       if (err.left) { // cut short, not failed: the record says how far it came
-        if (this.sync) this.say(this.arrived.splice(0))
+        if (this.sync) {
+          this.say(this.arrived.splice(0))
+          this.sync.folder.unwatch()
+        }
         this.sync = null
         return []
       }
@@ -251,6 +277,7 @@ class FolderRoom {
     if (this.sync) { // another project's, or an earlier opening of this one
       this.say(this.arrived.splice(0))
       this.sync.close()
+      this.sync.folder.unwatch()
     }
     this.sync = null
     this.sync = new Sync({
