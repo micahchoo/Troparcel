@@ -28,13 +28,14 @@ Before a value in Tropy is replaced or deleted, it is copied to `~/.troparcel/ba
 
 ## What this does not solve
 
+- When someone splits or merges an item that is already shared, the items still find each other, but its fields, tags and lists can land on the wrong part, for everyone. A whole item takes in what was written on each of its parts, and a change to the whole goes to one part. Notes, selections and transcriptions belong to a photo and stay right. Split and merge before you share.
 - Work done in a project after a backup was put back, but before Troparcel first runs in it, hides that it was put back. An old value can then win. Start Tropy once with Troparcel on before you go on working.
 - In an open room, someone who can write to the folder can copy a member's file in from another open room. It is that member's real work, in the wrong place. A private room refuses it.
 - Letters of two alphabets can look the same: a Cyrillic "аda" is not "ada". Look at who is in the folder when you join.
 
 ## Matching items
 
-Tropy's ids differ on every computer, so an item is known by its photos: the MD5 that Tropy computes over each file. The pages of a PDF share that MD5, so a later page's name also has its number: `<md5>.<page>`. Two items are the same one when they share any photo, so adding, merging or splitting photos does not lose them. An item without photos is not shared: there is nothing to know it by.
+Tropy's ids differ on every computer, so an item is known by its photos: the MD5 that Tropy computes over each file. The pages of a PDF share that MD5, so a later page's name also has its number: `<md5>.<page>`. Two items are the same one when they share any photo, so an item is still found when someone adds photos to it, splits it or merges it. An item without photos is not shared: there is nothing to know it by.
 
 In a project room, a photo added to an item later travels by itself, with the names of the photos it belongs with. Everyone else's Troparcel imports it and merges it into the item that has one of those. If they take it out again, it stays out.
 
