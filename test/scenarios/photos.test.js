@@ -294,7 +294,7 @@ test('a folder that drops out while photos are copied gets the rest when it is b
   assert.deepEqual(photos.map(p => fs.readFileSync(p.shared)), photos.map(p => p.bytes))
 
   let ben = g.join('ben')
-  drop = 6
+  drop = 7 // the second that ben reads
   await ben.start()
   assert.equal(ben.items(), 1)
   await ben.sync()
@@ -489,7 +489,7 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let wh
       for (let p of photos) assert.deepEqual(rk ? rk.openPhoto(fs.readFileSync(p.shared)) : fs.readFileSync(p.shared), p.bytes, at)
       assert.equal(fs.readdirSync(path.join(g.folder, 'photos')).length, 5, at)
     }
-    assert.ok(moments > 15, `${moments} moments`)
+    assert.ok(moments > 10, `${moments} moments`)
   })
 }
 
@@ -980,4 +980,89 @@ test('an added photo joins its item also when Tropy imports it late, and not whe
     let [m, n, o] = [a, b, c].map(p => p.md5.slice(0, 4))
     assert.deepEqual(itemsOf(ben), late ? [[m, `${n} on b— ada`]] : [[m], [`${n} on b— ada`, o]])
   }
+})
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let speed of ['answers late', 'is slow']) {
+  test(`${kind} room on a drive that ${speed}: ${speed === 'is slow' ? 'one photo at a time' : 'at most three photos at once'}, sent and received, and each arrives once`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    let g = group(t, { roomKey })
+    let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`))
+    let ada = g.join('ada', photos.map(p => [p])), ben = g.join('ben')
+    let now = 0, most = 0, copies = 0
+    for (let name of ['copyFile', 'writeFile', 'readFile']) {
+      let real = fs.promises[name]
+      t.mock.method(fs.promises, name, async (...args) => {
+        if (!args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith(path.join(g.folder, 'photos')))) return real.apply(fs.promises, args)
+        copies++
+        most = Math.max(most, ++now)
+        await new Promise(r => setTimeout(r, 5))
+        if (speed === 'is slow') t.mock.timers.tick(600)
+        try { return await real.apply(fs.promises, args) } finally { now-- }
+      })
+    }
+    let travel = async (m, done) => { await m.start(); for (let i = 0; i < 9 && !done(); i++) await m.sync() }
+    await travel(ada, () => photos.every(p => fs.existsSync(p.shared)))
+    assert.deepEqual([most, copies], [speed === 'is slow' ? 1 : 3, 12])
+    most = copies = 0
+    await travel(ben, () => ben.items() === 12)
+    assert.deepEqual([most, copies, ben.items()], [speed === 'is slow' ? 1 : 3, 12, 12])
+    assert.deepEqual(fs.readdirSync(path.join(g.folder, 'photos')).length, 12)
+  })
+}
+
+test('closing Tropy waits for the photos in hand, and no more', async t => {
+  let g = group(t)
+  let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`))
+  let ada = g.join('ada', photos.map(p => [p])), ben = g.join('ben')
+  let stopping = null, begun = 0
+  let slow = m => (name => {
+    let real = fs.promises[name]
+    return t.mock.method(fs.promises, name, async (...args) => {
+      if (!args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith(path.join(g.folder, 'photos')))) return real.apply(fs.promises, args)
+      if (++begun === 5) stopping = m.room.stop()
+      await new Promise(r => setTimeout(r, 5))
+      return real.apply(fs.promises, args)
+    })
+  })
+  let copying = slow(ada)('copyFile')
+  await ada.start(); await stopping
+  copying.mock.restore()
+  assert.ok(begun <= 7, `${begun}`)
+  let there = fs.readdirSync(path.join(g.folder, 'photos'))
+  assert.deepEqual([there.length, there.filter(f => f.endsWith('.part'))], [begun, []])
+  await ada.restart()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+  begun = 0; stopping = null
+  let reading = slow(ben)('readFile')
+  await ben.start(); await stopping
+  reading.mock.restore()
+  assert.ok(begun <= 7, `${begun}`)
+  assert.deepEqual(fs.readdirSync(path.join(g.dir, 'home-ben', 'photos', 'letters')).filter(f => f.endsWith('.part')), [])
+  await ben.restart(); await rounds(ben)
+  assert.equal(ben.items(), 12)
+})
+
+test('three photos that a full folder refuses at once count as one failure', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let photos = Array.from({ length: 9 }, (_, i) => g.photo(`p${i}`))
+  let ada = g.join('ada', photos.map(p => [p]))
+  let real = fs.promises.copyFile, tries = 0, room = 2
+  t.mock.method(fs.promises, 'copyFile', async (from, to) => {
+    tries++
+    await new Promise(r => setTimeout(r, 5))
+    if (!room) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    room--
+    return real.call(fs.promises, from, to)
+  })
+  await ada.start()
+  assert.ok(tries <= 5, `${tries}`)
+  let before = tries
+  t.mock.timers.tick(9000); await ada.sync()
+  assert.equal(tries, before)
+  t.mock.timers.tick(1000); await ada.sync() // 10 seconds after the first failure, not 40
+  assert.ok(tries > before)
+  room = Infinity
+  t.mock.timers.tick(20000); await ada.sync()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
 })

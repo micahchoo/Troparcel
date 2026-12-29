@@ -5,6 +5,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { nameOf } = require('./plan')
 const { isDue } = require('./due')
+const { AtOnce } = require('./at-once')
 const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
 const photoName = require('../photo-name')
 
@@ -44,6 +45,7 @@ class Photos {
     this.had = new Set(had || []) // every photo this project ever held: never import one again
     this.joining = joining || [] // imported, or about to be, and not yet in their item: { photos, with }
     this.copied = new Set()
+    this.copies = new AtOnce()
     this.queue = new Map() // checksum → the photo of mine that is not in the room yet
     this.toSend = this.toFetch = this.stopped = false
     this.away = new Map() // checksum → when to look again for an original that is not there
@@ -61,7 +63,7 @@ class Photos {
   /** How many items wait for the sync app. */
   get waiting() { return this.lacking.length }
 
-  /** End the turn after the photo in hand. */
+  /** End the turn after the photos in hand. */
   stop() { this.stopped = true }
 
   /** Describe the items nobody describes yet. copy() brings the photos. */
@@ -114,36 +116,50 @@ class Photos {
     if (!queue.length || this.stopped || (!isDue(this.tryAt, now, PATIENCE) && !urgent)) return
     let there = await this.names()
     let end = Date.now() + COPY_TURN // after that question: on a slow drive it may take longer than a turn
-    for (let [checksum, p] of queue) {
-      if (this.stopped) return
-      if (Date.now() >= end) { this.toSend = true; return }
+    this.hasFolder = there.size > 0
+    let refused = false // the folder takes nothing: no more in this turn
+    let send = async (checksum, p) => {
       let to = this.shared(checksum)
+      let isThere = there.has(path.basename(to)) // another member may have shared it
       try {
-        if (!there.has(path.basename(to)) && !await exists(to)) await this.put(p.path, to) // another member may have shared it since
+        if (!isThere) await this.put(p.path, to)
         this.copied.add(checksum)
         this.queue.delete(checksum)
-        this.pause = 0
+        if (!refused) this.pause = 0
+        return !isThere
       } catch (err) {
         if (!await exists(p.path)) {
           this.away.set(checksum, Date.now() + RECHECK)
           this.warn(checksum, `could not share photo ${p.filename || checksum}: ${err.message}`)
-          continue
+          return false
         }
         // The next try starts with another photo: this one may be the trouble
         this.queue.delete(checksum)
         this.queue.set(checksum, p)
-        if (!await exists(path.dirname(this.room))) return // rounds wait for the folder themselves
+        let isFirst = !refused // those copied beside it fail too: that is one failure
+        refused = true
+        if (!isFirst || !await exists(path.dirname(this.room))) return false // rounds wait for the folder themselves
         this.warn(`folder ${err.code}`, `could not copy photos to the shared folder, and tries again later: ${err.message}`)
         this.pause = Math.min(Math.max(this.pause * 2, 10000), PATIENCE)
         this.tryAt = Date.now() + this.pause
-        return
+        return false
       }
     }
+    for (let [checksum, p] of queue) {
+      await this.copies.whenFree()
+      if (this.stopped || refused) break
+      if (Date.now() >= end) { this.toSend = true; break }
+      this.copies.start(() => send(checksum, p))
+    }
+    await this.copies.idle()
+    if (refused) this.toSend = false
   }
 
   async put(from, to) {
-    // Not recursive: a drive that dropped must not come back as a plain folder
-    await fs.promises.mkdir(this.room).catch(async err => { if (!await exists(this.room)) throw err })
+    if (!this.hasFolder) { // Not recursive: a drive that dropped must not come back as a plain folder
+      await fs.promises.mkdir(this.room).catch(async err => { if (!await exists(this.room)) throw err })
+      this.hasFolder = true
+    }
     try {
       if (this.roomKey) await fs.promises.writeFile(`${to}.part`, this.roomKey.sealPhoto(await fs.promises.readFile(from)))
       else await fs.promises.copyFile(from, `${to}.part`)
@@ -179,6 +195,7 @@ class Photos {
 
     let there = await this.names()
     let end = Date.now() + IMPORT_TURN
+    let turn = { there, end, brought: new Map() } // local file → does it come, and is it here?
     let next = 0 // the first item goes at once
     let batch = []
     let done = []
@@ -191,6 +208,7 @@ class Photos {
       batch = []
     }
     let later = laterPhotos(missing.filter(({ key }) => !this.failed.has(key))) // what failed goes alone: it may be the trouble
+    turn.ahead = missing.filter(item => !item.record.with).flatMap(item => [item, ...(later.get(item) || [])]).flatMap(item => item.record.photos)
     for (let item of missing) {
       let { photos } = item.record
       if (!isMissing(item.record)) continue // another member describes it too
@@ -205,7 +223,7 @@ class Photos {
         continue
       }
       let lacks
-      try { lacks = await this.fetch(photos, there) } catch (err) { // this computer's disk may be full
+      try { lacks = await this.fetch(photos, turn) } catch (err) { // this computer's disk may be full
         this.refuse(item.key)
         this.warn(`fetch ${err.code}`, `could not keep a photo from the shared folder on this computer: ${err.message}`)
         continue
@@ -216,7 +234,7 @@ class Photos {
       for (let more of later.get(item) || []) {
         if (this.stopped || Date.now() >= end) break
         let { photos } = more.record
-        if (!isMissing(more.record) || (await this.fetch(photos, there).catch(() => photos)).length) continue // the loop comes to it
+        if (!isMissing(more.record) || (await this.fetch(photos, turn).catch(() => photos)).length) continue // the loop comes to it
         for (let p of photos) here.add(photoName(p))
         item = { ...item, record: { ...item.record, photos: [...item.record.photos, ...photos] }, files: [...item.files, ...more.files], more: [...(item.more || []), more] }
       }
@@ -226,6 +244,8 @@ class Photos {
       next = Date.now() + PAUSE
     }
     if (batch.length) await flush()
+    turn.ahead = []
+    await this.copies.idle()
     return done
   }
 
@@ -323,19 +343,52 @@ class Photos {
   }
 
   /** Make local copies of the photos. Returns those the sync app still has to bring. */
-  async fetch(photos, there) {
-    if (!photos.every(p => /^[0-9a-f]{32}$/.test(p.checksum))) return photos // it names a file
+  async fetch(photos, turn) {
+    if (!photos.every(isNamed)) return photos
     let lacks = []
-    for (let p of photos) {
-      let to = this.local(p)
-      if (fs.existsSync(to)) continue
-      let bytes = await this.isNew(p, there) && await this.read(p.checksum)
-      if (!bytes) { lacks.push(p); continue }
-      await fs.promises.mkdir(this.dir, { recursive: true })
-      await fs.promises.writeFile(`${to}.part`, bytes)
-      await fs.promises.rename(`${to}.part`, to)
-    }
+    for (let p of photos) if (!await this.bring(p, turn)) lacks.push(p)
     return lacks
+  }
+
+  /** Make a local copy of one photo, and meanwhile of those that come after it. False: the sync app still has to bring it. */
+  async bring(photo, turn) {
+    let to = this.local(photo)
+    if (!turn.brought.has(to)) {
+      await this.copies.whenFree()
+      this.start(photo, turn)
+      this.goAhead(turn)
+    }
+    let { came, error } = await turn.brought.get(to)
+    if (error) throw error
+    return came
+  }
+
+  goAhead(turn) {
+    while (turn.ahead.length && this.copies.free && !this.stopped && Date.now() < turn.end) {
+      let photo = turn.ahead.shift()
+      if (isNamed(photo) && !turn.brought.has(this.local(photo))) this.start(photo, turn)
+    }
+  }
+
+  start(photo, turn) {
+    let to = this.local(photo)
+    if (turn.brought.has(to)) return // pages of one PDF
+    if (fs.existsSync(to)) return void turn.brought.set(to, { came: true })
+    let result
+    let copy = async () => {
+      try {
+        let bytes = await this.isNew(photo, turn.there) && await this.read(photo.checksum)
+        result = { came: !!bytes }
+        if (!bytes) return false
+        await fs.promises.mkdir(this.dir, { recursive: true })
+        await fs.promises.writeFile(`${to}.part`, bytes)
+        await fs.promises.rename(`${to}.part`, to)
+      } catch (error) {
+        result = { error }
+        return false
+      }
+    }
+    turn.brought.set(to, this.copies.start(copy).then(() => { this.goAhead(turn); return result }))
   }
 
   /** The photo from the room, or null. */
@@ -383,6 +436,9 @@ function laterPhotos(missing) {
   }
   return later
 }
+
+/** Its checksum names a file. */
+const isNamed = p => /^[0-9a-f]{32}$/.test(p.checksum)
 
 const exists = file => fs.promises.access(file).then(() => true, () => false)
 
