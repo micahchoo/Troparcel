@@ -144,9 +144,13 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     if (!v && kind !== 'field' && !shareDeletions) edited = false
     let tie = r && k && r.at === k.at && digest(kind, r.v) !== k.src
     let ahead = r && (!k || r.at > k.at)
+    // Taken off here, while someone else says it is on, and my number would not be higher than theirs
+    let staysOn = ['tag', 'list'].includes(kind) && edited && v === null && r && r.v !== null && r.by !== me &&
+      (r.at > k.at || (r.at === k.at && (k.src !== 'on' || k.at === MAX_AT)))
 
     if (ahead && now === digest(kind, r.v)) known.set(key, { by: r.by, at: r.at, seen: now, src: now, ...(r.by === me ? { v: r.v } : {}) })
     else if (ahead && !edited) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
+    else if (staysOn) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
     else if (edited) mine(key, ahead || tie ? (r.by === me ? after(r.at) : r.at) : after(k ? k.at : 0), v && { ...v, auto: undefined })
     // The two who tie each keep their own; everyone else follows the same one of them.
     // A tie with my own file is another computer of mine: follow it.
