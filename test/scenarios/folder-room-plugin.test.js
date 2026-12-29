@@ -16,45 +16,45 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
 const tick = () => new Promise(r => setImmediate(r))
 
-for (let version of ['1.17', '1.18']) {
-  function group(t) {
-    let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-room-'))
-    let room = path.join(dir, 'letters')
-    fs.mkdirSync(room)
-    let warnings = []
-    let logger = { info() {}, debug() {}, warn: m => warnings.push(m), error: m => warnings.push(m) }
-    let plugins = []
-    t.after(async () => {
-      for (let p of plugins) await p.unload()
-      fs.rmSync(dir, { recursive: true, force: true })
-    })
-    /** A member, set up through the plugin; background rounds only when told. */
-    let join = async (userId, { photos = ['c1'], tropy = fakeTropy({}, { version }), project = userId, prepare = () => {}, connection = `troparcel://file${room}`, ...options } = {}) => {
-      tropy.replace({ ...tropy.state(), project: { ...tropy.state().project, id: project } })
-      photos.forEach((c, i) => seedItem(tropy, { id: i + 1, photos: [c] }))
-      prepare(tropy)
-      let plugin = new TroparcelPlugin({
-        connection, userId, dataDir: path.join(dir, `home-${userId}`), autoSync: false, syncLists: true, syncDeletions: true, ...options
-      }, { logger, window: { store: tropy.store } })
-      plugins.push(plugin)
-      await plugin.startBackgroundSync()
-      let m = {
-        tropy, plugin, room: plugin.engine,
-        sync: () => plugin.engine.background(),
-        async cmd(type, payload) { tropy.store.dispatch({ type, payload, meta: { cmd: 'project' } }); await tick(); await tick() },
-        note: (text, i = 0) => m.cmd('note.create', { text, photo: (i + 1) * 100 + 1 }),
-        title: text => m.cmd('metadata.save', { ids: [1], data: { [TITLE]: { text, type } } }),
-        notes: () => tropy.notes().map(n => n.text).sort(),
-        status: () => plugin.engine.dashboardStatus()
-      }
-      return m
+function group(t, version = '1.17') {
+  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-room-'))
+  let room = path.join(dir, 'letters')
+  fs.mkdirSync(room)
+  let warnings = []
+  let logger = { info() {}, debug() {}, warn: m => warnings.push(m), error: m => warnings.push(m) }
+  let plugins = []
+  t.after(async () => {
+    for (let p of plugins) await p.unload()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  /** A member, set up through the plugin; background rounds only when told. */
+  let join = async (userId, { photos = ['c1'], tropy = fakeTropy({}, { version }), project = userId, prepare = () => {}, connection = `troparcel://file${room}`, ...options } = {}) => {
+    tropy.replace({ ...tropy.state(), project: { ...tropy.state().project, id: project } })
+    photos.forEach((c, i) => seedItem(tropy, { id: i + 1, photos: [c] }))
+    prepare(tropy)
+    let plugin = new TroparcelPlugin({
+      connection, userId, dataDir: path.join(dir, `home-${userId}`), autoSync: false, syncLists: true, syncDeletions: true, ...options
+    }, { logger, window: { store: tropy.store } })
+    plugins.push(plugin)
+    await plugin.startBackgroundSync()
+    let m = {
+      tropy, plugin, room: plugin.engine,
+      sync: () => plugin.engine.background(),
+      async cmd(type, payload) { tropy.store.dispatch({ type, payload, meta: { cmd: 'project' } }); await tick(); await tick() },
+      note: (text, i = 0) => m.cmd('note.create', { text, photo: (i + 1) * 100 + 1 }),
+      title: text => m.cmd('metadata.save', { ids: [1], data: { [TITLE]: { text, type } } }),
+      notes: () => tropy.notes().map(n => n.text).sort(),
+      status: () => plugin.engine.dashboardStatus()
     }
-    let settle = async (...people) => { for (let i = 0; i < 3; i++) for (let p of people) await p.sync() }
-    return { dir, room, join, settle, warnings }
+    return m
   }
+  let settle = async (...people) => { for (let i = 0; i < 3; i++) for (let p of people) await p.sync() }
+  return { dir, room, join, settle, warnings }
+}
 
+for (let version of ['1.17', '1.18']) {
   test(`${version}: the plugin runs a folder room, says what arrived, and settles a conflict from the page`, async t => {
-    let g = group(t)
+    let g = group(t, version)
     let ada = await g.join('ada')
     let ben = await g.join('ben')
     assert.ok(ada.room instanceof FolderRoom)
@@ -77,7 +77,7 @@ for (let version of ['1.17', '1.18']) {
   })
 
   test(`${version}: a received note leaves the reader where they were`, async t => {
-    let g = group(t)
+    let g = group(t, version)
     let ada = await g.join('ada', { photos: ['c1', 'c2'] })
     let ben = await g.join('ben', { photos: ['c1', 'c2'] })
     await ben.note('<p>Mine, open</p>', 1) // ben now has this note selected
@@ -89,7 +89,7 @@ for (let version of ['1.17', '1.18']) {
   })
 
   test(`${version}: a project that is still loading, closing or closed deletes nothing`, async t => {
-    let g = group(t)
+    let g = group(t, version)
     let ada = await g.join('ada')
     let ben = await g.join('ben')
     await ada.note('<p>Keep me</p>')
@@ -107,7 +107,7 @@ for (let version of ['1.17', '1.18']) {
   })
 
   test(`${version}: photos travel once to an empty project, and an item deleted there stays deleted`, async t => {
-    let g = group(t)
+    let g = group(t, version)
     let bytes = Buffer.from(`a photo ${version}`)
     let md5 = crypto.createHash('md5').update(bytes).digest('hex')
     let file = path.join(g.dir, 'scan.png')
@@ -260,3 +260,59 @@ function simple(dir, home = dir) {
   let settle = async (...people) => { for (let i = 0; i < 3; i++) for (let p of people) await p.room.background() }
   return { member, settle }
 }
+
+test('what a round replaces or removes is copied first, so a person can put it back', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let ben = await g.join('ben')
+  await ada.title('Letter')
+  await ada.note('<p>Read the postmark</p>')
+  await g.settle(ada, ben)
+  let copies = () => {
+    let dir = path.join(g.dir, 'home-ben', 'backups')
+    return fs.existsSync(dir)
+      ? fs.readdirSync(dir).flatMap(f => fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n').map(l => JSON.parse(l))) : []
+  }
+  assert.deepEqual(copies(), [], 'new things replace nothing')
+
+  await ada.title('Postcard')
+  await ada.cmd('note.delete', ada.tropy.notes().map(n => n.id))
+  await g.settle(ada, ben)
+  assert.deepEqual(ben.notes(), [])
+  let [field, note] = copies()
+  assert.deepEqual([field.by, field.change, field.kind, field.item, field.was.text], ['ada', 'set', 'field', 'Letter', 'Letter'])
+  assert.deepEqual([note.by, note.change, note.kind], ['ada', 'delete', 'note'])
+  assert.match(note.was.html, /Read the postmark/)
+  assert.ok(Date.parse(note.at))
+})
+
+test('without room for the copy, the change waits', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let ben = await g.join('ben')
+  await ada.title('Letter')
+  await g.settle(ada, ben)
+  let backups = path.join(g.dir, 'home-ben', 'backups')
+  fs.rmSync(backups, { recursive: true, force: true })
+  fs.writeFileSync(backups, 'a file where the folder should be')
+  await ada.title('Postcard')
+  await g.settle(ada, ben)
+  assert.equal(ben.tropy.state().metadata[1][TITLE].text, 'Letter')
+  fs.rmSync(backups)
+  await ada.note('<p>Another change</p>') // a round runs when something changes
+  await g.settle(ada, ben)
+  assert.equal(ben.tropy.state().metadata[1][TITLE].text, 'Postcard')
+})
+
+test('the page says when each person last shared, once per person', async t => {
+  let g = group(t)
+  let before = Date.now()
+  let ada = await g.join('ada')
+  let again = await g.join('ada', { project: 'ada-two', dataDir: path.join(g.dir, 'home-ada-two') })
+  let ben = await g.join('ben')
+  await ada.note('<p>Hello</p>')
+  await g.settle(ada, again, ben)
+  let { members } = ben.status()
+  assert.deepEqual(members.map(m => m.name), ['ada'])
+  assert.ok(members[0].at >= before && members[0].at <= Date.now())
+})

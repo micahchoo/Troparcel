@@ -134,6 +134,7 @@ class FolderRoom {
       stateFile: path.join(this.dataDir, 'rooms', `${place}.json`),
       shares: key => this.shares(key),
       shareDeletions: syncDeletions,
+      copiesFile: path.join(this.dataDir, 'backups', `${path.basename(dir)}-${place}.jsonl`),
       photosDir: sharePhotos ? path.join(this.dataDir, 'photos', path.basename(dir)) : null
     })
     this.project = project.id
@@ -218,6 +219,17 @@ class FolderRoom {
     return { count: places.length, examples }
   }
 
+  /** The others, and when each last shared: [{ name, at }], latest first. */
+  members() {
+    let last = new Map()
+    for (let { name, wrote } of this.sync.files) {
+      let who = nameOf(name)
+      let at = Math.min(Date.parse(wrote) || 0, Date.now()) // their clock may run ahead
+      if (who !== this.user && at >= (last.get(who) || 0)) last.set(who, at)
+    }
+    return [...last].map(([name, at]) => ({ name, at })).sort((a, b) => b.at - a.at)
+  }
+
   getStatus() {
     return {
       state: this.state,
@@ -238,6 +250,7 @@ class FolderRoom {
       ...this.getStatus(),
       user: this.user,
       peers: [],
+      members: open ? this.members() : [],
       recent: this.journal.recent(),
       problems: [...copying, ...this.journal.problems()],
       conflicts: open ? this.conflicts() : [],

@@ -88,7 +88,8 @@ const ago = at => {
   if (s < 10) return 'just now'
   if (s < 60) return s + ' s ago'
   if (s < 3600) return Math.round(s / 60) + ' min ago'
-  return Math.round(s / 3600) + ' h ago'
+  if (s < 172800) return Math.round(s / 3600) + ' h ago'
+  return Math.round(s / 86400) + ' days ago'
 }
 const field = uri => {
   const name = String(uri).split(/[\\/#]/).pop()
@@ -209,6 +210,8 @@ function render(s) {
     kids.push($('section', {}, $('h2', {}, 'People'),
       e.peers && e.peers.length
         ? $('p', {}, 'Online now: ' + e.peers.join(', ') + '.')
+        : e.members && e.members.length
+          ? $('ul', { class: 'feed' }, e.members.map(m => $('li', {}, $('time', {}, m.at ? ago(m.at) : ''), $('span', {}, m.name + ' last shared'))))
         : $('p', {}, e.transport === 'file'
           ? 'A shared folder cannot tell who is online. Changes arrive as fast as your sync client copies them, usually within a minute.'
           : 'Nobody else is online. Their changes arrive when they next open Tropy.')))
