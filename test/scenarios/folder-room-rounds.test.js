@@ -201,7 +201,7 @@ test('typing without a pause: shared after 30 s, while others’ work still arri
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   let g = group(t)
   let ada = await g.join('ada', { autoSync: true }), ben = await g.join('ben')
-  let pass = async ms => { t.mock.timers.tick(ms); await tick(); await ada.room.queue }
+  let pass = async ms => { t.mock.timers.tick(ms); await tick(); await ada.room.looking; await ada.room.queue }
   await ada.note('<p>.</p>'); await pass(2000); await pass(5000)
   ada.rounds()
   for (let s = 1; s < 30; s++) { await ada.type(`word ${s}`); await pass(1000) }
@@ -217,4 +217,108 @@ test('typing without a pause: shared after 30 s, while others’ work still arri
   await pass(2000)
   ben.rounds(); await ben.sync()
   assert.deepEqual(ben.notes(), ['more 5— ada'])
+})
+
+/** The folder is on a network drive that stops answering, until `answer()`. */
+function stuck(t, folder) {
+  let asked = 0, answer
+  let wait = new Promise(resolve => { answer = resolve })
+  let { stat } = fs.promises
+  t.mock.method(fs.promises, 'stat', async file => {
+    if (path.dirname(file) === folder) { asked++; await wait }
+    return stat(file)
+  })
+  return { answer, asked: () => asked }
+}
+
+test('looking at the folder never stops Tropy', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  let stops = []
+  for (let name of ['existsSync', 'readdirSync', 'statSync', 'readFileSync']) {
+    let real = fs[name]
+    t.mock.method(fs, name, (file, ...args) => {
+      if (String(file).startsWith(g.shared)) stops.push(name)
+      return real(file, ...args)
+    })
+  }
+  await ada.sync()
+  assert.deepEqual(stops, [])
+})
+
+test('a drive that does not answer: one look at a time, and what is typed meanwhile is shared after', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  let drive = stuck(t, g.shared)
+  let first = ada.room.background({ polled: true })
+  await tick()
+  await ada.note('<p>Typed meanwhile</p>')
+  let second = ada.sync()
+  ada.room.background({ polled: true })
+  await tick()
+  assert.equal(drive.asked(), 1)
+  assert.equal(ada.rounds(), 0)
+  drive.answer()
+  await first; await second
+  assert.equal(ada.rounds(), 1)
+  let ben = await g.join('ben')
+  assert.deepEqual(ben.notes(), ['Typed meanwhile— ada'])
+})
+
+test('a drive that does not answer: Tropy can still close, and nothing runs afterwards', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  // Large files wait for their turn, so there is something to send at the end
+  let large = () => ada.note(`<p>${require('node:crypto').randomBytes(100000).toString('base64')}</p>`)
+  await large(); await ada.sync()
+  await large(); await ada.sync()
+  let before = fs.readFileSync(ada.file())
+  ada.rounds()
+  let drive = stuck(t, g.shared)
+  let look = ada.sync()
+  await tick()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let stopped = ada.room.stop()
+  t.mock.timers.tick(2000)
+  await stopped
+  drive.answer()
+  await look
+  assert.equal(ada.rounds(), 0)
+  assert.deepEqual(fs.readFileSync(ada.file()), before)
+})
+
+test('a project that closes while the drive is slow deletes nothing', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await ada.note('<p>Keep me</p>'); await g.settle(ada, ben)
+  let drive = stuck(t, g.shared)
+  await ben.note('<p>News</p>')
+  let look = ada.sync()
+  await tick()
+  let s = ada.tropy.state()
+  ada.tropy.replace({ ...s, project: { ...s.project, isClosing: true }, photos: { 101: { ...s.photos[101], notes: [] } }, notes: {} })
+  drive.answer()
+  await look
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['Keep me— ada', 'News'])
+})
+
+test('a folder that goes away during a look is a problem on the page, until it is back', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  let drive = stuck(t, g.shared)
+  let look = ada.sync()
+  await tick()
+  fs.renameSync(g.shared, `${g.shared}-away`)
+  drive.answer()
+  await look
+  let { state, problems } = ada.room.dashboardStatus()
+  assert.equal(state, 'offline')
+  assert.match(problems[0].text, /not on this computer/)
+  fs.renameSync(`${g.shared}-away`, g.shared)
+  await ada.sync()
+  assert.equal(ada.room.getStatus().state, 'connected')
 })

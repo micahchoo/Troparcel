@@ -16,6 +16,7 @@ const SETTING = {
   selection: 'syncSelections', transcription: 'syncTranscriptions'
 }
 const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
+const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
 
 /**
@@ -69,7 +70,7 @@ class FolderRoom {
 
   /** Finishes the round in progress, and sends what waited for its turn. */
   async stop() {
-    if (this.sync && this.sync.folder.waiting) await this.share().catch(() => {})
+    if (this.sync && this.sync.folder.waiting && await this.answers()) await this.share().catch(() => {})
     this.stopping = true
     this.forgetTimers()
     clearInterval(this.poll)
@@ -78,6 +79,16 @@ class FolderRoom {
     if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
     if (this.sync && this.lastOpen && this.lastOpen.project.id === this.project) this.sync.close(this.lastOpen)
     this.state = 'idle'
+  }
+
+  /** Is no look at the folder stuck? A write would then stop Tropy, too. */
+  async answers() {
+    if (!this.looking) return true
+    let timer
+    let late = new Promise(resolve => { timer = setTimeout(resolve, PATIENCE, false) })
+    let answer = await Promise.race([this.looking.then(() => true), late])
+    clearTimeout(timer)
+    return answer
   }
 
   forgetTimers() {
@@ -92,10 +103,29 @@ class FolderRoom {
     return !!project && !!project.path && !project.isClosing && !project.closed && this.adapter.isLoaded()
   }
 
-  /** A round as the mode says. Never throws: the next one tries again. */
+  /**
+   * A round as the mode says, if there is something to do. Never throws: the
+   * next one tries again. It looks at the folder first, outside the queue: a
+   * folder that does not answer holds up neither Tropy nor stop(), and there
+   * is never a second look beside it.
+   */
   background({ polled = false } = {}) {
-    let { syncMode } = this.options
-    return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, { ifChanged: true, polled }).catch(() => {})
+    if (!this.looking) {
+      this.looking = this.queue.then(() => this.look()).then(news => {
+        this.looking = null
+        let { syncMode } = this.options
+        return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, { news, polled: this.polled })
+      }).catch(() => {})
+      this.polled = true
+    }
+    if (!polled) this.polled = false // an edit is among what this look is for
+    return this.looking
+  }
+
+  /** What the folder says: true, false, or why it cannot be read. */
+  async look() {
+    if (this.stopping || !this.sync) return true
+    return this.sync.folder.changed().catch(err => err)
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
@@ -115,19 +145,22 @@ class FolderRoom {
     return round
   }
 
-  async round(what, { ifChanged = false, polled = false }) {
+  async round(what, { news = null, polled = false }) {
     try {
       this.notNow = !this.isOpen()
       if (this.notNow) return []
       let { project } = this.store.getState()
       if (!this.sync || this.project !== project.id) this.open(project)
 
+      if (news instanceof Error) throw news
+      let ifChanged = news !== null // nobody asked for this round
+
       let now = this.store.getState()
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let photosComing = this.sync.photos && this.sync.photos.waiting > 0 // changed() does not cover photos
       let waiting = this.sync.hold || this.sync.folder.due
-      let changed = edited || photosComing || waiting || this.sync.folder.changed()
+      let changed = edited || photosComing || waiting || news
       if (ifChanged && !changed && !this.again) {
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
