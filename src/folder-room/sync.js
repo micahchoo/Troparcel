@@ -39,6 +39,7 @@ class Sync {
     // This Tropy project was put back from a backup. Asked before anyone edits it.
     this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange(adapter.lastOpen) + SLACK)
     this.known = saved ? saved.known : new Map()
+    this.grouped = saved ? saved.grouped : undefined // how the photos were grouped when `known` was decided; 7.1.0 did not save it
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
     this.copies = new Copies(copiesFile)
@@ -67,7 +68,8 @@ class Sync {
     this.hold = hold
     if (hold) return [] // never join half a room
     let own = files.find(f => f.name === this.me)
-    this.former = own && !newer && !this.fresh && !this.old ? own.items : undefined
+    // My file may be behind `known`: its write can be put off, or cut short
+    this.former = own && !newer && !this.fresh && !this.old ? this.grouped || own.items : undefined
     if (newer) { // take in what my file knows and my record does not, before I write it again
       this.elsewhere = true
       await this.tropy.adapter.whenSaved()
@@ -86,11 +88,14 @@ class Sync {
       if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.copies.keep(this.describe({ do: 'set', key, by: this.me, at }, v, local))
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
+      let mine = { entries: this.mine.from(known), items: itemsOf(this.me, local, files) }
       let before = this.tropy.items()
-      await this.hear(this.folder.write({ entries: this.mine.from(known), items: itemsOf(this.me, local, files) }, { urgent, save: () => this.save() }))
+      await this.hear(this.folder.write(mine, { urgent, save: () => this.save() }))
       // A slow drive leaves time to merge items meanwhile: decide again what to receive.
       // What is typed meanwhile is looked at before each change.
       if (this.tropy.items() !== before && receive) {
+        this.former = this.grouped
+        files = files.map(f => f === own ? { ...f, ...mine } : f) // not what I said before: the parts would get it back
         ;({ ops, differences, waiting, apart } = this.plan(files, restore, old))
         ;({ known, local } = this)
         Object.assign(this, { differences, waiting, apart })
@@ -159,6 +164,7 @@ class Sync {
     let found = resumed && [...known].some(([key, k]) => kindOf(key) === 'selection' && !this.local.ids.has(`s:${key.slice(10)}`) &&
       this.local.owned.some(e => e.kind === 'selection' && e.id === k.id))
     this.known = known
+    this.grouped = this.local.groups
     // Made just before the last round was cut short, and known only now: read again what sits on it
     return found ? this.plan(files, restore, old) : rest
   }
@@ -524,7 +530,7 @@ class Sync {
   save() {
     let { adapter } = this.tropy
     this.record.save(this.known, {
-      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
+      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, grouped: this.grouped, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
 }
