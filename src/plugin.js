@@ -286,7 +286,7 @@ class TroparcelPlugin {
     this.engine = null
     if (engine) {
       try {
-        await engine.stop()
+        await engine.stop({ isClosing: !!this.context.window && !!this.context.window.isUnloading })
       } catch (err) {
         this.context.logger.warn(`Troparcel: stopping the old connection failed: ${err.message}`)
       }

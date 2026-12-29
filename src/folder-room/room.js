@@ -13,6 +13,7 @@ const { kindOf, placeOf, nameOf } = require('./plan')
 
 const SLICES = ['project', 'ontology', ...StoreAdapter.SHARED_SLICES]
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
+const LAST_WAIT = 10 * 1000 // ms: how long closing waits for a round that such a folder holds up
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
 const SETTLE = 200 // ms: a sync app may write a file in pieces
 const QUIET = 4000 // ms without a click or a key: less than from one poll to the next
@@ -110,11 +111,17 @@ class FolderRoom {
    * Sends what waited for its turn. Tropy does not close before this ends, and
    * a first join takes minutes: the round in progress stops after the command
    * that Tropy is running. As after a crash, the next start does the rest.
+   *
+   * `isClosing`: this process ends now, so a round that the folder holds up can
+   * be left where it is. Else it could go on later, and write over the work of
+   * the room that is started next.
    */
-  async stop() {
+  async stop({ isClosing = false } = {}) {
+    let late = isClosing && this.isLate()
+    let wait = work => late ? Promise.race([work, late]) : work
     this.adapter.finish()
     if (this.photos) this.photos.stop()
-    if (this.sync && this.sync.folder.waiting && await this.answers()) await this.run({ send: true, receive: false, urgent: true }).catch(() => {})
+    if (this.sync && this.sync.folder.waiting && await this.answers()) await wait(this.run({ send: true, receive: false, urgent: true }).catch(() => {}))
     this.stopping = true
     timers.clearTimeout(this.next)
     timers.clearTimeout(this.turn)
@@ -125,10 +132,16 @@ class FolderRoom {
     if (this.sync) this.sync.folder.unwatch()
     timers.clearTimeout(this.hurry)
     if (this.unsubscribe) this.unsubscribe()
-    await this.queue
+    await wait(this.queue)
     if (this.sync) this.sync.close()
     this.adapter.leave()
     this.state = 'idle'
+  }
+
+  /** Ends when only the folder can still hold up a round, and has for long enough. */
+  async isLate() {
+    do await new Promise(resolve => timers.setTimeout(resolve, LAST_WAIT).unref())
+    while (this.adapter.commands)
   }
 
   /** Is no look at the folder stuck? A write would then stop Tropy, too. */

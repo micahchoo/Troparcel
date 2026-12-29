@@ -50,6 +50,7 @@ class StoreAdapter {
   constructor(store, logger) {
     this.store = store
     this.logger = logger
+    this.commands = 0 // that Tropy runs for us now
   }
 
   /**
@@ -454,7 +455,7 @@ class StoreAdapter {
     }
     let seq = dispatched && dispatched.meta && dispatched.meta.seq
 
-    return new Promise((resolve, reject) => {
+    let ended = new Promise((resolve, reject) => {
       let settled = false
       let unsub = () => {}
       let finish = (fn, value) => {
@@ -490,6 +491,10 @@ class StoreAdapter {
       unsub = this.store.subscribe(check)
       check()
     })
+    let count = () => { this.commands-- }
+    this.commands++
+    ended.then(count, count)
+    return ended
   }
 
   /**

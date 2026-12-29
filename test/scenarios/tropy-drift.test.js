@@ -139,3 +139,10 @@ test('Tropy still saves fields of many subjects in one metadata.restore, and tak
 test('Tropy still moves a selection in place from { id, data }', () => {
   assert.match(read('commands', 'selection', 'save.js'), /let \{ id, data \} = payload/)
 })
+
+test('Tropy still says that the window closes before it unloads the plugins (plugin.js#unload)', () => {
+  let window = read('window.js')
+  assert.match(window, /this\.isUnloading = true[\s\S]*unload of|this\.isUnloading = true[\s\S]*this\.unloaders\.map/)
+  let [, reload] = window.split("'plugins-reload'")
+  assert.doesNotMatch(reload.slice(0, 200), /isUnloading/)
+})
