@@ -86,9 +86,11 @@ class FolderRoom {
     clearInterval(this.poll)
     if (this.sync) this.sync.drive.hush()
     if (this.unsubscribe) this.unsubscribe()
-    let stuck = !ended || !await this.unlessStuck(this.queue)
-    if (this.sync) this.sync.close()
-    if (stuck && this.sync) this.sync.drive.giveUp()
+    if (ended) await this.unlessStuck(this.queue)
+    if (this.sync) {
+      this.sync.close()
+      this.sync.drive.ended = true
+    }
     this.adapter.leave() // a round that was given up ends here, too, when the drive answers
     this.state = 'idle'
   }
@@ -99,9 +101,10 @@ class FolderRoom {
   /** Wait for `work`, however long, unless it is stuck at the folder. Returns whether it ended. */
   async unlessStuck(work) {
     for (;;) {
-      let asking = this.sync && this.sync.drive.asking
+      let { drive } = this.sync || {}
+      let asked = drive ? [...drive.asking] : []
       if (await inTime(work)) return true
-      if (asking && asking === this.sync.drive.asking) return false
+      if (asked.some(work => drive.asking.has(work))) return false
     }
   }
 
@@ -148,8 +151,8 @@ class FolderRoom {
       this.open(this.store.getState().project)
     }
     let { drive, folder, photos } = this.sync
-    let changed = await drive.hear(folder.changed())
-    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+    let changed = await drive.hear(() => folder.changed())
+    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await drive.hear(() => photos.arrived())))
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
@@ -195,7 +198,7 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
-      await this.sync.drive.ask(this.sync.drive.hear(this.sync.folder.ready(ifChanged)))
+      await this.sync.drive.ask(this.sync.drive.hear(() => this.sync.folder.ready(ifChanged)))
       let done = await this.sync.round(what)
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.

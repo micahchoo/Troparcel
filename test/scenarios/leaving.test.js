@@ -185,10 +185,10 @@ function otherProject(g, version) {
   return { ...s, ...own, photos, tags, lists, items }
 }
 
-/** Tropy starts again: what ben has, says and is told. `begun` runs after the first round. */
-async function startsAgain(g, b, begun = () => {}) {
+/** Tropy starts again: what ben has, says and is told. */
+async function startsAgain(g, b) {
   let ben = b.start()
-  await ben.start(); await begun(ben); await ben.background(); await ben.background()
+  await ben.start(); await ben.background(); await ben.background()
   let now = seen(b.tropy.state())
   g.later()
   await ben.background(); await ben.background()
@@ -206,7 +206,7 @@ function hold(t, folder, n = Infinity, slow = 0) {
     let real = fs.promises[name]
     return t.mock.method(fs.promises, name, async (...args) => {
       let far = args.slice(0, 2).some(x => typeof x === 'string' && x.startsWith(folder))
-      if (far && ++count === n) { reach(name); await wait }
+      if (far && ++count === n) { reach(); await wait }
       if (far && slow) await new Promise(resolve => setTimeout(resolve, slow))
       return real.apply(fs.promises, args)
     })
@@ -352,23 +352,21 @@ test('the shared folder does not answer, and the project is left meanwhile: noth
     },
     async 'Troparcel stops, and starts again before the answer'(b, ben, drive, round) {
       await stop(ben)
-      return startsAgain(g, b, async again => {
-        let state = b.tropy.state(), files = dir => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile() && !/\.(tmp|part)\d*$/.test(f.name)).map(f => [f.name, fs.readFileSync(path.join(f.parentPath, f.name), 'hex')])
-        let disk = () => files(g.letters)
-        let before = disk(), record = files(g.rooms), says = sharedIn(g.letters).ben
-        drive.answer(); await round; await settled()
-        assert.equal(b.tropy.state(), state, 'the round given up does nothing in Tropy')
-        assert.deepEqual(files(g.rooms), record, 'nor in what this computer remembers')
-        if (await drive.reached === 'rename') { // nobody can take back what the drive was told: the older file may come after the newer one
-          await again.background()
-          assert.deepEqual(sharedIn(g.letters).ben, says, 'and the next round puts that right')
-        } else assert.deepEqual(disk(), before, 'nor in the folder')
-      })
+      let state = b.tropy.state(), asked = drive.count()
+      let again = startsAgain(g, b)
+      await settled()
+      assert.equal(drive.count(), asked, 'the new room asks nothing before the drive has answered the old one')
+      assert.equal(b.tropy.state(), state)
+      drive.answer(); await round
+      return again
     },
     async 'Tropy quits'(b, ben, drive, round) {
       let mine = b.tropy.close()
       await stop(ben)
+      let record = () => fs.readdirSync(g.rooms).map(f => fs.readFileSync(path.join(g.rooms, f), 'utf8'))
+      let kept = record()
       drive.answer(); await round; await settled()
+      assert.deepEqual(record(), kept, 'the round given up writes nothing down: another room may have since')
       await b.tropy.open(mine).opened
       return startsAgain(g, b)
     }

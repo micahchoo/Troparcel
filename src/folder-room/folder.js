@@ -28,7 +28,7 @@ const PACE = 25 // bytes per ms: how fast a member may fill the sync app's queue
  *   saved  what state() gave last time, or null: this project joins now
  */
 class Folder {
-  constructor({ dir, me, signer, roomKey = null, saved = null, now = Date.now, drive = new Drive() }) {
+  constructor({ dir, me, signer, roomKey = null, saved = null, now = Date.now, drive = new Drive(dir) }) {
     Object.assign(this, { dir, me, signer, roomKey, now, drive })
     this.own = roomKey ? `${roomKey.memberName(me)}${SEALED}` : `${safeName(me)}-${tagOf(me)}${OPEN}`
     this.pins = new Map(saved ? saved.pins : [])
@@ -308,7 +308,7 @@ class Folder {
     this.last = null
     this.revs.set(this.me, { rev: data.rev, sig })
     save()
-    let stamp = await this.drive.ask(this.drive.hear(this.put(bytes)))
+    let stamp = await this.drive.ask(this.drive.hear(() => this.put(bytes)))
     let file = { data, key: this.signer.key, sig }
     this.seen = new Map(this.seen).set(this.own, stamp)
     this.parsed.set(this.own, { stamp, file })
@@ -323,13 +323,13 @@ class Folder {
   /** Make `bytes` my file, whole or not at all. Returns its stamp. */
   async put(bytes) {
     let to = path.join(this.dir, this.own)
-    let part = `${to}.tmp${this.drive.turn || ''}`
+    let part = `${to}.tmp`
     await fs.promises.writeFile(part, bytes).catch(err => { throw err.code === 'ENOENT' ? this.missing() : err })
     await this.setApart(part, to)
     // A rename keeps the stamp. Taken after it, it could be of a file that
     // this person's other computer put there in between.
     let stamp = stampFrom(await fs.promises.stat(part))
-    if (!this.drive.givenUp) await fs.promises.rename(part, to)
+    await fs.promises.rename(part, to)
     return stamp
   }
 

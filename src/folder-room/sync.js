@@ -38,7 +38,7 @@ class Sync {
     // This Tropy project was put back from a backup. Asked before anyone edits it.
     this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange(adapter.lastOpen) + SLACK)
     this.known = saved ? saved.known : new Map()
-    this.drive = new Drive(() => adapter.mustStay())
+    this.drive = new Drive(dir, () => adapter.mustStay())
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now, drive: this.drive })
     this.photos = photosDir && new Photos({ adapter, logger, drive: this.drive, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
     this.copies = new Copies(copiesFile)
@@ -414,7 +414,6 @@ class Sync {
 
   /** Also when the project is closed by now: it asks only what Tropy showed last with it open. */
   save() {
-    if (this.drive.givenUp) return // close() wrote it, and another room may have since
     let { adapter } = this.tropy
     this.record.save(this.known, {
       ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})

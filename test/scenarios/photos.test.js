@@ -297,8 +297,9 @@ test('a drive that stops answering in the middle of a photo: Tropy can still clo
     assert.ok(stopped, `${who}: in a few seconds`)
     t.mock.timers.reset()
     let had = m.items()
-    await m.restart()
-    answer(); await round; await tick()
+    let again = m.restart()
+    await tick()
+    answer(); await round; await again
     assert.equal(had, who === 'ada' ? 3 : 1)
     if (who === 'ada') await ben.start()
     assert.equal(ben.items(), 3)
@@ -307,47 +308,6 @@ test('a drive that stops answering in the middle of a photo: Tropy can still clo
     await ada.room.stop(); await ben.room.stop()
     t.mock.restoreAll()
   }
-})
-
-test('a private room: a copy that was given up and the one after it do not write the same file', async t => {
-  let g = group(t, { roomKey: KEY })
-  let a = g.photo('a')
-  let ada = g.join('ada', [[a]])
-  let parts = [], real = fs.promises.writeFile
-  let answer, reach
-  let wait = new Promise(resolve => { answer = resolve }), reached = new Promise(resolve => { reach = resolve })
-  t.mock.method(fs.promises, 'writeFile', async (file, ...rest) => {
-    if (String(file).startsWith(path.join(g.folder, 'photos')) && parts.push(file) === 1) { reach(); await wait }
-    return real(file, ...rest)
-  })
-  let round = ada.start().catch(() => {})
-  await reached
-  await ada.room.stop() // a few real seconds
-  await ada.restart()
-  answer(); await round
-  assert.equal(parts.length, 2)
-  assert.notEqual(parts[0], parts[1]) // begun late, the first would empty the file that the second has filled
-  let ben = g.join('ben')
-  await ben.start()
-  assert.equal(ben.items(), 1)
-})
-
-test('a photo that comes after closing gave it up is not written on this computer', async t => {
-  let g = group(t)
-  let a = g.photo('a')
-  await g.join('ada', [[a]]).start()
-  let ben = g.join('ben')
-  let answer, reach
-  let wait = new Promise(resolve => { answer = resolve }), reached = new Promise(resolve => { reach = resolve })
-  g.beforeCopy(() => { reach(); return wait })
-  let wrote = [], real = fs.promises.writeFile
-  t.mock.method(fs.promises, 'writeFile', (file, ...rest) => { if (/\.part/.test(file)) wrote.push(file); return real(file, ...rest) })
-  let round = ben.start().catch(() => {})
-  await reached
-  await ben.room.stop()
-  answer(); await round
-  for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual([wrote, ben.items()], [[], 0])
 })
 
 test('a folder that drops out while photos are copied gets the rest when it is back', async t => {

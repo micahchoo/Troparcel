@@ -828,12 +828,12 @@ test('a write that never ends: Tropy can still close, and the work goes out from
   await stopping
   t.mock.timers.reset()
 
-  let again = await g.join('ada', { tropy: ada.tropy })
-  let sent = fs.readFileSync(ada.file())
-  assert.notDeepEqual(sent, before)
-  drive.answer() // the drive is back: the round given up must change nothing
-  await round; await tick()
-  assert.deepEqual(fs.readFileSync(ada.file()), sent)
+  let starting = g.join('ada', { tropy: ada.tropy })
+  await tick()
+  assert.deepEqual(fs.readFileSync(ada.file()), before)
+  drive.answer()
+  let again = await starting
+  await round
   assert.deepEqual(ada.room.dashboardStatus().problems, [])
   await g.settle(again, ben)
   assert.deepEqual([again.notes(), ben.notes()], [['Three'], ['Three— ada']])
