@@ -224,7 +224,11 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
     if (kindOf(key) === 'selection') created.add(`s:${key.slice(10)}`)
   }
-  let underMine = new Set([...known.values()].filter(k => k.by === me).map(k => k.on)) // where my notes and transcriptions sit
+  let places = null // where my notes and transcriptions sit; most rounds never ask
+  let holdsMine = place => {
+    if (!places) places = new Set([...known.values()].filter(k => k.by === me).map(k => k.on))
+    return places.has(place)
+  }
   for (let kind of OWNED) {
     for (let [key, r] of theirs) {
       if (kindOf(key) !== kind || r.v == null) continue
@@ -273,7 +277,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
         else if (!e && shareDeletions && placeState(k.on) !== 'absent') known.delete(key)
       } else if (!theirs.has(key) && authors.has(k.by)) {
         // Its author's file no longer holds it: they deleted it.
-        let mineOnIt = kind === 'selection' && underMine.has(`s:${key.slice(10)}`)
+        let mineOnIt = kind === 'selection' && holdsMine(`s:${key.slice(10)}`)
         if (!e) known.delete(key)
         else if (digest(kind, e.v) === k.seen && !mineOnIt) ops.push({ do: 'delete', key, id: k.id, by: k.by })
       }
