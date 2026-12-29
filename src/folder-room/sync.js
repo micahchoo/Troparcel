@@ -263,6 +263,9 @@ class Sync {
     this.tryAt = this.failures < 2 ? 0 : this.now() + Math.min(1000 * 2 ** this.failures, LONGEST)
   }
 
+  /** A restore, or something being made in Tropy, that no round has finished: never skip the next one. */
+  get unfinished() { return this.old || [...this.known.values()].some(k => k.coming) }
+
   /** Fields that failed can be tried again, though nothing changed. */
   get due() { return this.failed.size > 0 && this.now() >= this.tryAt }
 

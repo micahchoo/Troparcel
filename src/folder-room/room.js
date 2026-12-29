@@ -127,7 +127,7 @@ class FolderRoom {
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || this.sync.folder.changed() ||
         (what.receive && this.sync.photos && await this.sync.photos.arrived()) // changed() does not cover photos
-      let retry = this.again || (what.receive && this.sync.due)
+      let retry = this.again || (what.receive && this.sync.due) || this.sync.unfinished
       if (ifChanged && !changed && !retry) {
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
