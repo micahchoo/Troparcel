@@ -330,6 +330,20 @@ class FolderRoom {
     return this.counted.answer
   }
 
+  /** Items here whose photos a colleague groups otherwise. */
+  regrouped() {
+    let { apart } = this.sync // each round makes a new one
+    if (!this.listed || this.listed.apart !== apart) this.listed = { apart, answer: this.listRegrouped() }
+    return this.listed.answer
+  }
+
+  listRegrouped() {
+    let people = new Map()
+    for (let { place, by } of this.sync.apart) people.set(place, (people.get(place) || new Set()).add(nameOf(by)))
+    let examples = [...people].slice(0, 5).map(([place, names]) => ({ title: this.titleOf(place), people: [...names].sort() }))
+    return { count: people.size, examples }
+  }
+
   /** Items others wrote about whose photos are not in this project. */
   countUnmatched() {
     let places = [...this.sync.waiting].filter(p => p.startsWith('i:'))
@@ -380,6 +394,7 @@ class FolderRoom {
       problems: [...files, ...this.journal.problems()],
       conflicts: open ? this.conflicts() : [],
       unmatched: open ? this.unmatched() : { count: 0, examples: [] },
+      regrouped: open ? this.regrouped() : { count: 0, examples: [] },
       photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0,
       projectRoom: !!this.options.sharePhotos
     }
