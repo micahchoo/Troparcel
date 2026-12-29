@@ -109,9 +109,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     for (let part of now.slice(1)) {
       if (was.some(w => !w.copy && placeOf(w.key) === `i:${part}`)) continue
       let key = from.replace(placeOf(from), `i:${part}`)
-      let v = local.shared.get(key)
-      let untouched = digest(kindOf(key), v) === k.seen
-      was.push({ from, key, copy: true, k: untouched ? { ...k, by: me, at: 1, src: k.seen, v: v ? { ...v, auto: undefined } : null } : { ...k, at: 1 } })
+      was.push({ from, key, copy: true, k: { ...k, at: 1 } })
     }
   }
   for (let { key } of was) {
@@ -120,7 +118,17 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     let v = local.shared.get(key)
     let best = list => list.reduce((a, b) => b.k.at > a.k.at ? b : a).k
     let asShown = all.filter(w => w.k.seen === digest(kindOf(key), v))
-    if (asShown.length) known.set(key, best(asShown))
+    let rep = placeOf(key).slice(2)
+    let isSplit = Object.entries(former || {}).some(([first, photos]) => {
+      let items = [first, ...photos].map(p => local.items.get(p)).filter(Boolean)
+      return items.includes(rep) && items.some(item => item !== rep)
+    })
+    let isMerged = new Set(was.filter(w => !w.copy && placeOf(w.key) === placeOf(key)).map(w => placeOf(w.from))).size > 1
+    let changed = placeOf(key).startsWith('i:') && (isSplit || isMerged)
+    if (asShown.length && changed) {
+      let k = best(asShown)
+      known.set(key, { ...k, by: me, src: k.seen, v: v ? { ...v, auto: undefined } : null })
+    } else if (asShown.length) known.set(key, best(asShown))
     else if (!(v && v.auto) || all.some(w => w.from === key)) known.set(key, best(all))
   }
   /** Mine, and not in this Tropy: it must stay in my file, or others would delete it. */
@@ -137,6 +145,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   let apart = []
   let skipped = {}
   let passed = [] // [key, number] of what was skipped
+  let regrouped = [] // [key, author]: said with a lower number than when we agreed
   for (let { name, entries, items = {} } of [...said, { name: me, entries: parked }]) {
     authors.add(name)
     let groups = theirGroups(entries, items)
@@ -151,6 +160,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
         for (let p of [photo, ...(items[photo] || [])]) if (local.items.has(p)) passed.push([raw.replace(placeOf(raw), `i:${local.items.get(p)}`), e.at])
         continue
       }
+      if (known.has(key) && known.get(key).by === name && e.at < known.get(key).at) regrouped.push([key, name])
       let now = theirs.get(key)
       // Everyone must see the same one of those that tie; a tag someone adds beats one that others remove
       let wins = now && (kindOf(key) === 'field' || !e.v === !now.v ? name > now.by : !!e.v)
@@ -189,6 +199,11 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     // Tropy fills in a title from the file name. Nobody said that; ignore it.
     if (v && v.auto && !k) v = null
     let now = digest(kind, v)
+    let isDropped = k && k.by !== me && r && r.at < k.at && regrouped.some(([what, by]) => by === k.by && what === key)
+    if (isDropped && now === k.seen) {
+      k = { ...k, by: me, v: v && { ...v, auto: undefined }, src: k.seen }
+      known.set(key, k)
+    }
     let edited = k ? now !== k.seen : v !== null && !(old && r)
     if (!v && kind !== 'field' && !shareDeletions) edited = false
     let tie = r && k && r.at === k.at && digest(kind, r.v) !== k.src

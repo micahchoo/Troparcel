@@ -165,13 +165,12 @@ function arrived(known, local) {
 }
 
 /**
- * What a member says about grouping: Map photo → a name for their item. A
- * photo they put a field, tag or list on, and name in no group, is alone there.
+ * How a member groups the photos: Map photo → a name for their item. A photo
+ * that has a field, tag or list there (`keys`), and is named in no group, is alone.
  */
-function groupingOf({ entries, items = {} }) {
-  let groups = new Map()
-  for (let [rep, photos] of Object.entries(items)) for (let photo of photos) groups.set(photo, rep)
-  for (let key of Object.keys(entries)) {
+function groupingOf(keys, items) {
+  let groups = new Map(Object.entries(items).flatMap(([rep, photos]) => photos.map(photo => [photo, rep])))
+  for (let key of keys) {
     let photo = itemPhoto(key)
     if (photo && !groups.has(photo)) groups.set(photo, photo)
   }
@@ -202,42 +201,49 @@ function apartFrom(groups, items) {
  * What is known, under the items as they are now. `former`: how my photos were
  * grouped in the file I wrote last.
  */
-function regroup({ me, known, local, former = {}, canon }) {
+function regroup({ me, known, local, former, canon }) {
   let found = new Map() // key → [{ k, moved }]
   let add = (key, k, moved) => {
     let list = found.get(key)
     if (list) list.push({ k, moved }); else found.set(key, [{ k, moved }])
   }
+  let changed = new Set() // the items that were split, or merged from several with something known
+  let named = new Map() // item → the photo that named it
   for (let [key, k] of known) {
     let now = canon(key, former)
     add(now, k, now !== key)
+    let item = itemPhoto(now)
+    if (item && named.has(item) && named.get(item) !== itemPhoto(key)) changed.add(item)
+    named.set(item, itemPhoto(key))
   }
   let parts = new Map() // the photo that named an item → what was split from it
-  for (let [rep, photos] of Object.entries(former)) {
-    let [, ...others] = new Set([rep, ...photos].map(p => local.items.get(p)).filter(Boolean))
-    if (others.length) parts.set(rep, others)
+  for (let [rep, photos] of Object.entries(former || {})) {
+    let [first, ...others] = new Set([rep, ...photos].map(p => local.items.get(p)).filter(Boolean))
+    if (!others.length) continue
+    parts.set(rep, others)
+    for (let item of [first, ...others]) changed.add(item)
   }
   if (parts.size) {
     let placed = new Set([...found.keys()].map(itemPhoto))
     for (let [key, k] of known) {
       for (let part of parts.get(itemPhoto(key)) || []) {
         if (placed.has(part)) continue
-        let copy = key.replace(placeOf(key), `i:${part}`)
-        let v = local.shared.get(copy)
         // Nobody typed the copy: it gets the lowest number, so that it replaces nothing
-        let same = digest(kindOf(key), v) === k.seen && { by: me, v: v ? { ...v, auto: undefined } : null, src: k.seen }
-        add(copy, { ...k, ...same, at: 1 }, true)
+        add(key.replace(placeOf(key), `i:${part}`), { ...k, at: 1 }, true)
       }
     }
   }
   let result = new Map()
   for (let [key, list] of found) {
+    let isChanged = changed.has(itemPhoto(key))
     let v = local.shared.get(key)
-    let now = list[0].moved || list.length > 1 ? digest(kindOf(key), v) : null
+    let now = isChanged || list[0].moved || list.length > 1 ? digest(kindOf(key), v) : null
     // Of several that are one item now, the one Tropy shows: another would make it look like an edit
     let shown = list.filter(({ k }) => k.seen === now)
     if (now !== null && !shown.length && v && v.auto && list.every(e => e.moved)) continue // its file-name title came with it
     let [{ k }] = (shown.length ? shown : list).sort((a, b) => b.k.at - a.k.at)
+    // Its author said it of the item as it was, and may say it of none like this one: from now on I do
+    if (isChanged && shown.length) k = { ...k, by: me, v: v ? { ...v, auto: undefined } : null, src: k.seen }
     result.set(key, k)
   }
   return result
@@ -301,9 +307,10 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   let apart = []
   let skipped = {}
   let highest = new Map() // key → the highest number that was skipped
+  let lowered = new Set() // what its author now says with a lower number: they split or merged the item meanwhile
   for (let { name, entries, items = {} } of [...said, { name: me, entries: parked }]) {
     authors.add(name)
-    let others = entries === parked ? new Set() : apartFrom(groupingOf({ entries, items }), local.items)
+    let others = entries === parked ? new Set() : apartFrom(groupingOf(Object.keys(entries), items), local.items)
     if (name !== me) for (let rep of others) apart.push({ place: `i:${rep}`, by: name })
     for (let [raw, e] of Object.entries(entries)) {
       let key = canon(raw, items)
@@ -316,6 +323,8 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
         }
         continue
       }
+      let k = known.get(key)
+      if (k && k.by === name && e.at < k.at) lowered.add(key)
       let now = theirs.get(key)
       // Everyone must see the same one of those that tie; a tag someone adds beats one that others remove
       let wins = now && (kindOf(key) === 'field' || !e.v === !now.v ? name > now.by : !!e.v)
@@ -355,6 +364,10 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     // Tropy fills in a title from the file name. Nobody said that; ignore it.
     if (v && v.auto && !k) v = null
     let now = digest(kind, v)
+    // Its author left what they said, and nobody would say it: they and I would differ, and never be told
+    if (lowered.has(key) && k.by !== me && now === k.seen && r.at < k.at) {
+      known.set(key, k = { ...k, by: me, v: v && { ...v, auto: undefined }, src: k.seen })
+    }
     let edited = k ? now !== k.seen : v !== null && !(old && r)
     if (!v && kind !== 'field' && !shareDeletions) edited = false
     let tie = r && k && r.at === k.at && digest(kind, r.v) !== k.src
