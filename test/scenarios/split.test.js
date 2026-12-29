@@ -563,3 +563,33 @@ test('random groups that split, merge and undo: nothing typed on one grouping sh
   }
   assert.ok(arrived > seeds, `${arrived} values arrived`)
 })
+
+// While a slow drive takes the file, Tropy goes on: what arrives in the same round must not go to the items as they were
+for (let [what, come] of Object.entries({
+  title: ben => ben.title('b', 'Bens'),
+  tag: ben => ben.tag('b', 'new'),
+  list: ben => ben.list('b', 'new'),
+  'removed tag': ben => ben.untag('b', 'old')
+})) {
+  test(`items are merged while my file is written, and a colleague's ${what} arrives: as if they were merged before`, async t => {
+    let ends = []
+    for (let when of ['before', 'during']) {
+      let g = group(t)
+      let [ada, ben] = ['ada', 'ben'].map(me => g.join(me, [['a'], ['b'], ['c']]))
+      await ada.tag('b', 'old'); await g.settle()
+      await come(ben); await ben.round()
+      await ada.title('c', 'Mine')
+      if (when === 'before') await ada.merge('a', 'b')
+      let merging = when === 'during', { rename } = fs.promises
+      t.mock.method(fs.promises, 'rename', async (...args) => {
+        await rename(...args)
+        if (merging && args[1] === ada.file()) { merging = false; await ada.merge('a', 'b') }
+      })
+      await ada.round()
+      assert.ok(!merging)
+      await g.settle()
+      ends.push([ada.see(), ben.see()])
+    }
+    assert.deepEqual(ends[1], ends[0])
+  })
+}

@@ -87,6 +87,8 @@ class Tropy {
    * item after another, and does nothing else until all have it: 10,000 items
    * stopped it for 6 s. A new tag, or a list, it shows on all of them at once.
    */
+  items() { return this.adapter._getState().items }
+
   mostAtOnce(kind, name) { return kind === 'tag' && this.adapter.findTag(name) ? TAGGED : Infinity }
 
   /** Give many items one tag, or put them in one list, with one command. */
