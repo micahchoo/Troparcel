@@ -18,6 +18,7 @@ const SETTING = {
 const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
+const AWAY = 2 * 60 * 1000 // ms: nothing at all happened in Tropy, so a pause of its window disturbs nobody
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
 
 /**
@@ -79,7 +80,7 @@ class FolderRoom {
   async stop() {
     this.adapter.finish()
     if (this.photos) this.photos.stop()
-    if (this.sync && this.sync.folder.waiting && await this.answers()) await this.share().catch(() => {})
+    if (this.sync && this.sync.folder.waiting && await this.answers()) await this.run({ send: true, receive: false, urgent: true }).catch(() => {})
     this.stopping = true
     clearTimeout(this.next)
     this.forgetTimers()
@@ -150,13 +151,13 @@ class FolderRoom {
     return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
   }
 
-  share() { return this.now({ send: true, receive: false, urgent: true }) }
-  receive() { return this.now({ send: false, receive: true, urgent: true }) }
+  share() { return this.now({ send: true, receive: false, urgent: true, whole: true }) }
+  receive() { return this.now({ send: false, receive: true, urgent: true, whole: true }) }
 
   /** Rounds someone asked for, until the photos have travelled too. Say so if they could not run. */
   async now(what) {
     let done = await this.run(what)
-    while (this.hasMore(what)) done.push(...await this.run(what))
+    while (this.hasMore(what)) done.push(...await this.run({ ...what, whole: false }))
     if (!this.sync || this.notNow) throw new Error(LEFT)
     if (this.sync.hold) throw new Error('Your sync app is still copying the others’ files. Nothing was shared or received yet. Troparcel does it by itself when they are here.')
     return done
@@ -182,8 +183,9 @@ class FolderRoom {
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || news
+      let check = polled && this.sync.stale && this.isAway(now)
       let retry = this.again || (what.receive && (this.sync.due || (!!this.photos && this.photos.due))) || this.sync.unfinished
-      if (ifChanged && !changed && !retry) {
+      if (ifChanged && !changed && !retry && !check) {
         if (what.send && this.photos) await this.photos.copy()
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
@@ -193,7 +195,7 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
-      let done = await this.sync.round(what)
+      let done = await this.sync.round(check ? { ...what, whole: true } : what)
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
@@ -224,6 +226,12 @@ class FolderRoom {
       this.journal.problem(err.message)
       throw err
     }
+  }
+
+  /** Has Tropy's state, of which each click and key changes something, been the same for long? */
+  isAway(now) {
+    if (this.still !== now) Object.assign(this, { still: now, stillSince: Date.now() })
+    return Date.now() - this.stillSince >= AWAY
   }
 
   /** Did the last round leave photos that can travel at once? */

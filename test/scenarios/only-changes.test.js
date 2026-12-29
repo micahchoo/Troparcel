@@ -1,0 +1,172 @@
+'use strict'
+
+/**
+ * A round plans only what changed (changed.js). Random groups do here what
+ * could make it miss something: merge, split, add and delete items and
+ * photos, put one photo in two items, write on regions, rename tags, lists
+ * and files, use an id again, paste a note with its footer, put back a
+ * backup, lose the record, type or close the project while a round runs. Each round is planned
+ * both ways (harness/both-ways.js), and must come out the same.
+ *
+ * SEEDS=2000 FROM=1001 runs seeds 1001 to 3000: more groups, side by side.
+ */
+const { count } = require('../harness/both-ways')
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { room } = require('../harness/room')
+const { written } = require('../harness/fake-tropy')
+const TITLE = 'http://purl.org/dc/elements/1.1/title', type = 'http://www.w3.org/2001/XMLSchema#string'
+
+async function group(t, seed) {
+  let x = seed * 2654435761 >>> 0
+  let rand = n => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+  let pick = xs => xs[rand(xs.length)]
+  let r = room(t)
+  let names = ['ada', 'ben', 'cyn']
+  for (let n of names) fs.mkdirSync(path.join(r.dir, n))
+  let shapes = [[['c0', 'c1'], 'c2', 'c3'], [['c1', 'c0'], 'c2', 'c4'], ['c1', 'c0', ['c2', 'c3', 'c5']]]
+  let people = names.map((n, i) => r.join(n, shapes[i], { folder: n }))
+  let lists = !rand(2), only = rand(4) ? null : pick(['note ', 'selection ', 'field ', 'tag '])
+  let open = p => { p.sync.shares = key => (lists || !key.startsWith('list ')) && !(only && key.startsWith(only)); p.sync.shareDeletions = p.me !== 'ben' }
+  people.forEach(open)
+  let carry = (a, b, how) => {
+    for (let f of fs.readdirSync(path.join(r.dir, a)).filter(f => f.startsWith(`${a}-`) && f.endsWith('.troparcel'))) {
+      let body = fs.readFileSync(path.join(r.dir, a, f)), to = path.join(r.dir, b, f)
+      if (how === 0) fs.writeFileSync(to, body.subarray(0, body.length >> 1))
+      else if (how === 1 && a !== b) fs.rmSync(to, { force: true })
+      else fs.writeFileSync(to, body)
+    }
+  }
+  let backups = new Map(), n = 0, nid = 50000
+  for (let step = 0; step < 70; step++) {
+    let p = pick(people), s = p.tropy.state()
+    let set = more => p.tropy.replace({ ...p.tropy.state(), ...more })
+    let items = Object.values(s.items).filter(i => i.photos.length && !i.deleted), item = pick(items)
+    if (!item) continue
+    let photo = s.photos[pick(item.photos)], sels = (photo.selections || []).map(id => s.selections[id]), sel = pick(sels)
+    let notes = p.tropy.notes(), note = pick(notes)
+    let on = sel && rand(2) ? { photo: photo.id, selection: sel.id } : { photo: photo.id }
+    let acts = {
+      note: () => p.cmd('note.create', { text: `<p>${pick(['same', 'other', `n${++n}`])}</p>`, ...on }),
+      rewrite: () => note && p.tropy.edit(note.id, `<p>${pick(['same', '', `n${++n}`])}</p>`),
+      unnote: () => note && p.cmd('note.delete', [note.id]),
+      touch: () => note && set({ notes: { ...s.notes, [note.id]: { ...note, modified: new Date() } } }),
+      select: () => p.cmd('selection.create', { photo: photo.id, x: rand(2), y: 0, width: 5, height: 5, angle: 0 }),
+      resize: () => sel && p.cmd('selection.save', { id: sel.id, data: { x: rand(9), y: 1, width: 5, height: 5, angle: 0 } }),
+      unselect: () => sel && p.cmd('selection.delete', { photo: photo.id, selections: [sel.id] }),
+      transcribe: () => p.cmd('transcriptions/create', { ...on, text: pick(['tx', `t${++n}`]), data: null }),
+      untranscribe: () => { let t = Object.keys(s.transcriptions); return t.length && p.cmd('transcriptions/remove', [Number(pick(t))]) },
+      title: () => p.cmd('metadata.save', { ids: [pick([item.id, photo.id, ...(sel ? [sel.id] : [])])], data: { [pick([TITLE, 'dc:x'])]: { text: pick(['', 'A', `v${++n}`, 'IMG_0']), type } } }),
+      tag: () => { let t = Object.values(s.tags); return t.length && rand(3) ? p.cmd('item.tag.create', { id: [item.id], tags: [pick(t).id] }) : p.cmd('tag.create', { name: `g${rand(4)}x${t.length}`, items: [item.id] }) },
+      untag: () => item.tags.length && p.cmd('item.tag.delete', { id: [item.id], tags: [pick(item.tags)] }),
+      retag: () => { let t = pick(Object.values(s.tags)); if (t) set({ tags: { ...s.tags, [t.id]: { ...t, name: rand(2) ? t.name : `r${++n}`, color: pick(['red', 'blue']) } } }) },
+      dropTag: () => { let t = pick(Object.values(s.tags)); if (t) { let tags = { ...s.tags }; delete tags[t.id]; set({ tags }) } },
+      list: () => { let l = Object.values(s.lists).filter(l => l.id); return l.length && rand(3) ? p.cmd('list.item.add', { id: pick(l).id, items: [item.id] }) : p.cmd('list.create', { name: `l${rand(3)}`, parent: 0 }) },
+      relist: () => { let l = pick(Object.values(s.lists).filter(l => l.id)); if (l) set({ lists: { ...s.lists, [l.id]: { ...l, name: `m${++n}` } } }) },
+      merge: () => { let b = pick(items); return b !== item && p.cmd('item.merge', [item.id, b.id]) },
+      split: () => {
+        if (item.photos.length < 2) return
+        let id = ++nid, gone = item.photos.at(-1)
+        set({ items: { ...s.items, [item.id]: { ...item, photos: item.photos.slice(0, -1) }, [id]: { id, photos: [gone], tags: [], lists: [], template: item.template } }, photos: { ...s.photos, [gone]: { ...s.photos[gone], item: id } } })
+      },
+      addPhoto: () => { let id = ++nid; set({ photos: { ...s.photos, [id]: { id, item: item.id, checksum: `c${rand(7)}`, page: rand(5) ? 0 : 1, notes: [], selections: [], transcriptions: [] } }, items: { ...s.items, [item.id]: { ...item, photos: [...item.photos, id] } } }) },
+      addItem: () => { let id = ++nid, q = ++nid; set({ photos: { ...s.photos, [q]: { id: q, item: id, checksum: `c${rand(7)}`, filename: 'IMG_0.jpg', notes: [], selections: [], transcriptions: [] } }, items: { ...s.items, [id]: { id, photos: [q], tags: [], lists: [], template: item.template } } }) },
+      dropItem: () => { if (rand(3)) return; let all = { ...s.items }; delete all[item.id]; set({ items: all }) },
+      trash: () => { let i = pick(Object.values(s.items)); set({ items: { ...s.items, [i.id]: { ...i, deleted: !i.deleted } } }) },
+      rename: () => set({ photos: { ...s.photos, [photo.id]: { ...photo, filename: pick(['A.jpg', 'IMG_0.jpg', undefined]) } } }),
+      consolidate: () => set({ photos: { ...s.photos, [photo.id]: { ...photo, checksum: `c${rand(7)}` } } }),
+      reuse: () => { // pruned: a new note gets a deleted one's id, on any photo
+        let gone = Object.values(s.notes).filter(q => !notes.includes(q)), q = pick(gone)
+        if (q) set({ notes: { ...s.notes, [q.id]: { id: q.id, ...(rand(2) ? { text: q.text, state: q.state } : written(`<p>n${++n}</p>`)), photo: photo.id, selection: null } }, photos: { ...s.photos, [photo.id]: { ...photo, notes: [...photo.notes, q.id] } } })
+      },
+      paste: () => { // a received note, with its footer, copied to another photo
+        if (!note) return
+        let id = ++nid
+        set({ notes: { ...s.notes, [id]: { ...note, id, photo: photo.id, selection: null } }, photos: { ...s.photos, [photo.id]: { ...photo, notes: [...photo.notes, id] } } })
+      },
+      restart: () => { p.sync.close(); if (rand(2)) p.tropy.reopen(); p.restart(); open(p) },
+      lose: () => { if (rand(3)) return; for (let f of ['', '.log']) fs.rmSync(path.join(r.dir, `${p.me}.state${f}`), { force: true }); p.restart(); open(p) },
+      backup: () => { if (!backups.has(p) || rand(2)) backups.set(p, p.tropy.state()); else { p.tropy.replace({ ...backups.get(p), activities: {} }); backups.delete(p); p.restart(); open(p) } },
+      settle: () => { let d = pick(p.sync.differences); return d && p.sync.settle(d, pick(['mine', 'theirs'])).catch(() => {}) },
+      breaks: () => { p.tropy.fails = rand(2) ? null : a => rand(3) ? null : 'SQLITE_BUSY'; p.tropy.fails = p.tropy.fails || (() => null) }
+    }
+    let name = rand(2) ? 'round' : pick(Object.keys(acts))
+    if (name !== 'round') { await acts[name](); continue }
+    let half = rand(8), how = half === 0 ? { receive: false } : half === 1 ? { send: false } : {}
+    if (!rand(6)) how.whole = true
+    let round = p.sync.round(how).catch(err => { if (!err.left && !/still saving|ENOENT/.test(err.message)) throw err })
+    if (!rand(5)) { // someone types while it runs
+      for (let i = rand(4); i > 0; i--) await new Promise(resolve => setImmediate(resolve))
+      let mid = p.tropy.notes()
+      if (mid.length) p.tropy.edit(pick(mid).id, `<p>typed ${++n}</p>`)
+    }
+    if (!rand(12)) { // the project closes while it runs, and opens again
+      for (let i = rand(6); i > 0; i--) await new Promise(resolve => setImmediate(resolve))
+      p.sync.tropy.adapter.leave()
+      await round
+      p.restart(); open(p)
+    }
+    await round
+    if (half !== 1) carry(p.me, pick(names), rand(9))
+  }
+  // In the end nothing changes, and nothing must be left to plan
+  for (let p of people) p.tropy.fails = () => null
+  for (let k = 0; k < 4; k++) { for (let p of people) { p.sync.tryAt = 0; await p.round() } for (let a of names) for (let b of names) carry(a, b, 9) }
+  fs.rmSync(r.dir, { recursive: true, force: true })
+}
+
+test('planning only what changed decides what planning everything does', async t => {
+  let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 60
+  for (let seed = from; seed < from + seeds; seed++) {
+    process.env.SEED = seed // both-ways.js names it
+    await group(t, seed)
+  }
+  assert.ok(count.parts > count.rounds / 2 && count.partsWithWork > seeds, JSON.stringify(count))
+})
+
+test('what Tropy refused, or was not asked because it had refused others, is planned again though nothing there changed', async t => {
+  let clock = { ms: Date.now() }
+  let r = room(t, { now: () => clock.ms })
+  let photos = Array.from({ length: 40 }, (_, i) => `c${i}`)
+  let ada = r.join('ada', photos), ben = r.join('ben', photos)
+  await ada.note('<p>Deleted</p>', 22)
+  await ada.note('<p>Old</p>', 23)
+  await r.settle()
+  let { wholeAt } = ben.sync
+
+  let titles = [...Array(10).keys()] // more than a round tries: it gives up after three
+  for (let i of titles) await ada.field(`new ${i}`, i)
+  await ada.tag('Evidence', 20)
+  await ada.note('<p>From ada</p>', 21)
+  await ada.cmd('note.delete', [ada.tropy.notes().find(n => n.text === 'Deleted').id]) // Tropy hides it, and fails to delete it
+  await ada.rewrite('New', 'Old')
+  await ada.round()
+  let refuses = true, asked = 0
+  ben.tropy.fails = ({ type }) => {
+    if (!refuses || !/^(metadata\.(save|restore)|tag\.create|note\.(create|delete|restore))$/.test(type)) return null
+    asked++
+    return 'SQLITE_BUSY'
+  }
+  let here = () => [titles.filter(i => ben.title(i) === `new ${i}`).length, ben.tags(20).length, ben.notes()]
+  for (let i = 0; i < 6; i++) {
+    clock.ms += 5 * 60000
+    await ada.field(`later ${i}`, 30) // other work comes in between, and is all that changed
+    await ada.round()
+    let before = asked
+    await ben.round()
+    assert.ok(asked > before)
+    assert.deepEqual(here().slice(0, 2), [0, 0])
+    assert.deepEqual(ben.notes().filter(n => /From|New/.test(n)), [])
+    assert.ok(ben.notes().length < 2, 'one is hidden; after that no other is tried in that round')
+  }
+  clock.ms += 5 * 60000
+  assert.equal(ben.sync.due, true)
+  refuses = false
+  for (let i = 0; i < 2; i++) await ben.round()
+  ben.tropy.reopen() // what was only hidden would come back
+  assert.deepEqual(here(), [10, 1, ['From ada— ada', 'New— ada']])
+  assert.equal(ben.title(30), 'later 5')
+  assert.equal(ben.sync.wholeAt, wholeAt, 'no round planned everything: it was the rule that found them')
+})

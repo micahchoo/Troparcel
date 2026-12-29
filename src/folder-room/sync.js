@@ -9,11 +9,13 @@ const { Tropy } = require('./tropy')
 const { Photos } = require('./photos')
 const { Copies } = require('./copies')
 const { Mine } = require('./mine')
+const { Changed, Known, isSame } = require('./changed')
 
 const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
 const LONGEST = 5 * 60000 // between two tries at what Tropy cannot save
 const GIVE_UP = 3 // items refused one after another: each costs a wait, and an error message in Tropy
+const CHECK = 30 * 60000 // plan everything again, if nobody works in Tropy
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -37,12 +39,15 @@ class Sync {
     this.fresh = !saved
     // This Tropy project was put back from a backup. Asked before anyone edits it.
     this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange(adapter.lastOpen) + SLACK)
-    this.known = saved ? saved.known : new Map()
+    this.known = new Known(saved ? saved.known : [])
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
     this.copies = new Copies(copiesFile)
     this.warned = new Set()
     this.mine = new Mine(me)
+    this.changed = new Changed(me)
+    this.wholeAt = now() // when everything was last planned
+    this.parts = 0 // rounds since then that planned only what changed
     this.now = now
     this.failed = new Map() // what Tropy could not save or make: key → for a field, the digest already copied
     this.failures = 0 // rounds in a row
@@ -56,9 +61,17 @@ class Sync {
   /**
    * One round. `send` writes this member's file, `receive` changes Tropy;
    * what one leaves out, a later round does. `urgent`: send now, however
-   * large the file. Returns what changed here: [{ do, key, by }].
+   * large the file. `whole`: plan everything, not only what changed. Returns
+   * what changed here: [{ do, key, by }].
    */
-  async round({ send = true, receive = true, urgent = false } = {}) {
+  async round(how = {}) {
+    try { return await this.runRound(how) } catch (err) {
+      this.changed.reset() // it stopped somewhere: trust nothing it left
+      throw err
+    }
+  }
+
+  async runRound({ send = true, receive = true, urgent = false, whole = false }) {
     this.trouble = this.missed = false // did something fail that the next round may do?
     if (this.photos) this.photos.failing = false
     let { files, newer, hold } = this.folder.read({ joining: this.fresh })
@@ -68,20 +81,18 @@ class Sync {
     if (newer) { // take in what my file knows and my record does not, before I write it again
       this.elsewhere = true
       await this.tropy.adapter.whenSaved()
-      let { ops } = this.plan(files, true)
-      await this.apply(ops.filter(op => op.by === this.me), this.local)
+      let { ops, local } = this.plan(files, { restore: true })
+      await this.apply(ops.filter(op => op.by === this.me), local)
     }
     await this.tropy.adapter.whenSaved()
     let { old } = this
     if (old) this.forget()
-    let { ops, differences, waiting } = this.plan(files, this.fresh || old, old)
-    let { known, local } = this
-    this.differences = differences
-    this.waiting = waiting
+    let { ops, local } = this.plan(files, { restore: this.fresh || old, old, whole })
+    let { known } = this
     if (send) {
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
-      await this.folder.write({ entries: this.mine.from(known), items: local.groups }, { urgent, save: () => this.save() })
+      await this.folder.write({ entries: this.mine.from(known), items: this.local.groups }, { urgent, save: () => this.save() })
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
@@ -117,36 +128,119 @@ class Sync {
     if (this.photos) this.photos.had = new Set()
   }
 
-  /** Read Tropy, and decide. Sets `local` and `known`. */
-  plan(files, restore, old) {
-    this.local = this.tropy.read(this.known)
-    let strangers = recognise(this.known, this.local)
+  /**
+   * Read Tropy, and decide. Only where something changed (changed.js), unless
+   * `whole`: the rest of `known`, `local`, `differences` and `waiting` stays.
+   * Returns what to do, and what Tropy holds there.
+   */
+  plan(files, { restore = false, old = false, whole = false } = {}) {
+    let { known, changed } = this
+    let items = this.tropy.adapter.getAllItemsFull()
+    let part = restore || old ? null : changed.part({ known, items, files })
+    let result = this.decide(whole ? null : part, files, { restore, old })
+    let { local, ops } = result
+    if (part && !whole) {
+      this.merge(part, result)
+      this.parts++
+    } else {
+      if (part) this.reportOverlooked(part, result)
+      this.known = new Known(result.known)
+      this.known.touched = result.touched
+      this.local = { items: local.items, ids: local.ids, groups: byName(Object.entries(local.groups)) }
+      this.differences = result.differences
+      this.waiting = result.waiting
+      this.wholeAt = this.now()
+      this.parts = 0
+    }
+    // With `restore` or `old`, plan() asks something else than the next round will
+    if (restore || old) changed.reset(); else changed.planned(whole ? null : part, { known: this.known, items, files, ops, local })
+    return { ops, local }
+  }
+
+  /** Everything was planned, and `part` is all that should have had something to do. Say so once if it is not. */
+  reportOverlooked({ keys, photos }, { known, local, ops, touched }) {
+    let isIn = key => {
+      if (keys.has(key)) return true
+      let k = known.get(key) || this.known.get(key) || {}
+      let on = OWNED.includes(kindOf(key)) ? k.on || '' : placeOf(key) // new, or under a new name: its place is in the part
+      let selection = on.startsWith('s:') && local.owned.find(e => e.kind === 'selection' && e.uuid === on.slice(2))
+      return photos.has((selection ? selection.v.on : on).slice(2)) || keys.has(`selection ${on.slice(2)}`)
+    }
+    let overlooked = [...touched, ...ops.map(op => op.key)].filter(key => !isIn(key))
+    if (!overlooked.length || this.warned.has('overlooked')) return
+    this.warned.add('overlooked')
+    this.logger.warn(`Troparcel: found what earlier rounds overlooked (${overlooked.length}): ${overlooked.slice(0, 3).join(', ')}`)
+  }
+
+  /** plan() over a part, or (null) everything. Changes nothing but the uuids of strangers. `known`: what is known of it, if not as the last round left it. */
+  decide(part, files, { restore, old }, known = null) {
+    let before = this.known
+    if (part) {
+      before = new Map() // in the same order: of two entries that become one, plan() keeps the first
+      for (let [key, k] of this.known) if (part.keys.has(key)) before.set(key, k)
+    }
+    known = known || new Map(before)
+    let read = () => this.tropy.read(known, part && part.items)
+    let local = read()
+    let strangers = recognise(known, local)
     if (strangers.length) {
       this.tropy.rename(strangers)
-      this.local = this.tropy.read(this.known)
+      local = read()
     }
+    if (part) files = files.map(f => ({ ...f, entries: pick(f.entries, part.keys) }))
     let said = files.map(f => ({ ...f, me: f.name === this.me })).filter(f => !f.me || restore)
-    if (this.shares('selection ') && findSelections(this.known, this.local, said)) this.local = this.tropy.read(this.known)
+    if (this.shares('selection ') && findSelections(known, local, said)) local = read()
     // What the settings keep apart is not read, and what is known of it is
     // kept: a setting turned off must not look like everything deleted.
     let shared = entries => [...entries].filter(([key]) => this.shares(key))
-    let apart = [...this.known].filter(([key]) => !this.shares(key))
-    let resumed = [...this.known.values()].some(k => k.coming)
-    let { known, ...rest } = plan({
+    let apart = [...known].filter(([key]) => !this.shares(key))
+    let resumed = [...known.values()].some(k => k.coming)
+    let result = plan({
       me: this.me,
-      local: { ...this.local, shared: new Map(shared(this.local.shared)), owned: this.local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) },
-      known: new Map(shared(this.known)),
+      local: { ...local, shared: new Map(shared(local.shared)), owned: local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) },
+      known: new Map(shared(known)),
       files: files.map(f => ({ ...f, entries: Object.fromEntries(shared(Object.entries(f.entries))) })),
       restore,
       old,
       shareDeletions: this.shareDeletions
     })
-    for (let [key, k] of apart) known.set(key, k)
-    let found = resumed && [...known].some(([key, k]) => kindOf(key) === 'selection' && !this.local.ids.has(`s:${key.slice(10)}`) &&
-      this.local.owned.some(e => e.kind === 'selection' && e.id === k.id))
-    this.known = known
+    for (let [key, k] of apart) result.known.set(key, k)
+    let found = resumed && [...result.known].some(([key, k]) => kindOf(key) === 'selection' && !local.ids.has(`s:${key.slice(10)}`) &&
+      local.owned.some(e => e.kind === 'selection' && e.id === k.id))
     // Made just before the last round was cut short, and known only now: read again what sits on it
-    return found ? this.plan(files, restore, old) : rest
+    if (found) return this.decide(part, files, { restore, old }, result.known)
+
+    let touched = new Set([...before.keys()].filter(key => !result.known.has(key)))
+    for (let [key, k] of result.known) {
+      let was = before.get(key)
+      if (was === k) continue
+      if (was && isSame(was, k)) result.known.set(key, was); else touched.add(key)
+    }
+    return { ...result, local, touched }
+  }
+
+  /** Put what plan() said of a part in its place. */
+  merge({ keys, photos }, { known, local, differences, waiting, touched }) {
+    this.known.touched = new Set()
+    for (let key of touched) if (known.has(key)) this.known.set(key, known.get(key)); else this.known.delete(key)
+
+    let places = [...photos].flatMap(name => [`i:${name}`, `p:${name}`])
+    for (let key of keys) if (key.startsWith('selection ')) places.push(`s:${key.slice(10)}`)
+    let { items, ids, groups } = this.local
+    for (let place of places) ids.delete(place)
+    for (let [place, id] of local.ids) ids.set(place, id)
+    for (let name of photos) items.delete(name)
+    for (let [name, rep] of local.items) items.set(name, rep)
+    if ([...photos].some(name => !isSame(groups[name], local.groups[name]))) {
+      this.local.groups = byName([...Object.entries(groups).filter(([name]) => !photos.has(name)), ...Object.entries(local.groups)])
+    }
+
+    let isHere = d => keys.has(d.key) || photos.has(placeOf(d.key).slice(2))
+    if (this.differences.some(isHere) || differences.length) this.differences = [...this.differences.filter(d => !isHere(d)), ...differences]
+    if (waiting.size || places.some(place => this.waiting.has(place))) { // a new one: room.js counts it again
+      let here = new Set(places)
+      this.waiting = new Set([...[...this.waiting].filter(place => !here.has(place)), ...waiting])
+    }
   }
 
   async apply(ops, local) {
@@ -354,6 +448,9 @@ class Sync {
    */
   get unfinished() { return this.old || [...this.known].some(([key, k]) => k.coming && !this.failed.has(key)) }
 
+  /** Was everything planned long ago, and something since? changed.js could have missed a change. */
+  get stale() { return this.parts > 0 && isDue(this.wholeAt + CHECK, this.now(), CHECK) }
+
   /** What failed can be tried again, though nothing changed. */
   get due() {
     let now = this.now()
@@ -423,5 +520,10 @@ class Sync {
 
 /** ms until the next try, after so many that failed. */
 const pauseAfter = failures => failures < 2 ? 0 : Math.min(1000 * 2 ** failures, LONGEST)
+
+const byName = groups => Object.fromEntries(groups.sort(([a], [b]) => a < b ? -1 : 1))
+
+/** In the order of a member's file, which is sorted. */
+const pick = (entries, keys) => Object.fromEntries([...keys].filter(key => Object.hasOwn(entries, key)).sort().map(key => [key, entries[key]]))
 
 module.exports = { Sync }

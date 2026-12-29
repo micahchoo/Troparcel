@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('crypto')
 const { sanitizeHtml, escapeHtml } = require('../sanitize')
-const { noteFooter, footerUuid } = require('../note-footer')
+const { noteFooter } = require('../note-footer')
 const { nameOf, digest } = require('./plan')
 const photoName = require('../photo-name')
 
@@ -19,8 +19,8 @@ class Tropy {
     this.uuids = new Map() // local id → the uuid it gets if it is published
   }
 
-  /** `known` tells which local selection is which `s:<uuid>`. */
-  read(known) {
+  /** `known` tells which local selection is which `s:<uuid>`. `only`: these items, by id. */
+  read(known, only = null) {
     let state = this.adapter._getState()
     let selections = new Map()
     for (let [key, k] of known) if (key.startsWith('selection ') && k.id != null) selections.set(Number(k.id), key.slice(10))
@@ -44,11 +44,11 @@ class Tropy {
       }
     }
     let written = (on, thing) => {
-      for (let n of thing.note) owned.push({ kind: 'note', id: n['@id'], uuid: uuid('note', n['@id']), source: footerUuid(n.html), v: { on, html: n.html } })
+      for (let n of thing.note) owned.push({ kind: 'note', id: n['@id'], uuid: uuid('note', n['@id']), source: n.source, v: { on, html: n.html } })
       for (let t of thing.transcription) owned.push({ kind: 'transcription', id: t.id, uuid: uuid('transcription', t.id), v: { on, text: t.text || '', data: t.data || null } })
     }
 
-    for (let item of this.adapter.getAllItemsFull()) {
+    for (let item of only ? this.adapter.getItemsFull(only) : this.adapter.getAllItemsFull()) {
       let photos = item.photo.filter(p => p.checksum && !items.has(photoName(p)))
       if (!photos.length) continue
       let names = [...new Set(photos.map(photoName))].sort()

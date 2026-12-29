@@ -4,6 +4,7 @@ const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
 const photoName = require('./photo-name')
+const { footerUuid } = require('./note-footer')
 
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
@@ -116,6 +117,12 @@ class StoreAdapter {
    */
   getAllItemsFull() { return this._look(this._getState()).items }
 
+  /** Those of these items that are here, as getAllItemsFull() gives them. */
+  getItemsFull(ids) {
+    this.getAllItemsFull()
+    return ids.map(id => (this._itemCache.get(id) || {}).value).filter(Boolean)
+  }
+
   /** { items, latest } of a state: every item, nested, and when anything in the project last changed. */
   _look(state) {
     let last = this._looked
@@ -137,6 +144,7 @@ class StoreAdapter {
       if (hit.latest > latest) latest = hit.latest
     }
     for (let id of cache.keys()) if (!seen.has(id)) cache.delete(id)
+    if (last && sameRefs(last.items, items)) items = last.items
     this._looked = { state, items: Object.freeze(items), latest } // given out again
     return this._looked
   }
@@ -146,6 +154,7 @@ class StoreAdapter {
     let item = state.items[id]
     let deps = [item, state.metadata[id]]
     for (let tid of (item && item.tags) || []) deps.push(state.tags[tid]) // only its own: one new tag is no change to every item
+    for (let lid of (item && item.lists) || []) deps.push(state.lists[lid]) // not nested, but tropy.js reads its name
     for (let pid of (item && item.photos) || []) {
       let photo = state.photos[pid]
       deps.push(photo, state.metadata[pid])
@@ -240,10 +249,12 @@ class StoreAdapter {
   }
 
   _noteEntry(id, note, parent) {
+    let html = this._noteStateToHtml(note)
     return {
       '@id': id,
       text: note.text || '',
-      html: this._noteStateToHtml(note),
+      html,
+      source: footerUuid(html), // someone else wrote it
       language: note.language || null,
       ...parent
     }
@@ -842,7 +853,7 @@ class StoreAdapter {
 }
 
 /** What a project's items are made of. */
-const ITEM_SLICES = ['items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags']
+const ITEM_SLICES = ['items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists']
 
 /** When an item, or something on it, last changed, in ms. */
 function latestIn(s, item) {

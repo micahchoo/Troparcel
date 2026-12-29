@@ -5,6 +5,10 @@
 - Fixed: a tag or list you took an item off, while a colleague had just put it
   on again, stayed off for you alone until something else changed. This was a
   known limit of 7.0.0.
+- In a large project, an edit, or a colleague's change that arrives, stops Tropy
+  for less long: Troparcel looks only at what changed, not at the whole project.
+  It checks the whole project at every start, when you click "Share now" or
+  "Receive now", and at times when you are away.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

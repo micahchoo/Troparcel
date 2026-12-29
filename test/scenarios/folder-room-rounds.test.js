@@ -10,6 +10,7 @@ const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
 const { unpack } = require('../../src/folder-room/member-file')
+const { Changed, Known } = require('../../src/folder-room/changed')
 const { Mine } = require('../../src/folder-room/mine')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -522,12 +523,10 @@ function stuck(t, folder) {
  */
 function nothingLeft({ room: { sync } }, message) {
   if (sync.trouble || sync.hold || sync.failed.size) return // tried again, now or later
-  let { known, local } = sync
-  let sent = new Mine(sync.me).from(known)
-  let { ops } = sync.plan(sync.files)
-  let now = new Mine(sync.me).from(sync.known)
-  Object.assign(sync, { known, local })
-  assert.deepEqual([ops.filter(op => !(op.do === 'delete' && known.get(op.key).gone)), now], [[], sent], message)
+  let everything = Object.assign(Object.create(sync), { known: new Known(sync.known), changed: new Changed(sync.me) })
+  let { ops } = everything.plan(sync.files)
+  let sent = new Mine(sync.me).from(sync.known), now = new Mine(sync.me).from(everything.known)
+  assert.deepEqual([ops.filter(op => !(op.do === 'delete' && sync.known.get(op.key).gone)), now], [[], sent], message)
 }
 
 test('random groups that look every 5 s, and skip what they can, end in step, whatever people edit', async t => {
@@ -1090,5 +1089,52 @@ for (let kind of ['tag', 'list']) {
         assert.deepEqual(people.map(on), [false, false, false], said)
       }
     }
+  })
+}
+
+// A round plans only what changed (changed.js). If that ever overlooks a change…
+const overlooked = [
+  ['“share now”', m => m.room.share()],
+  ['“receive now”', async m => { await m.room.receive(); await m.sync() }],
+  ['a round that fails', async m => {
+    let { folder } = m.room.sync, { write } = folder
+    folder.write = async () => { throw new Error('ENOSPC') }
+    await m.title('The disk is full'); await m.sync()
+    folder.write = write
+    await m.sync()
+  }],
+  ['a new start', async m => { await m.room.stop(); await m.again() }],
+  ['a look, when nobody has touched Tropy for a while', async m => {
+    let look = async () => { await m.room.background({ polled: true }); return m.rounds() }
+    m.rounds()
+    m.clock.tick(29 * 60000); assert.equal(await look(), 0, 'too soon')
+    m.clock.tick(2 * 60000)
+    m.tropy.replace({ ...m.tropy.state(), nav: { ...m.tropy.state().nav, items: [1] } }) // a click
+    assert.equal(await look(), 0, 'someone is there')
+    m.clock.tick(60000); assert.equal(await look(), 0, 'or was, just now')
+    m.clock.tick(60000); assert.equal(await look(), 1)
+    m.clock.tick(3 * 3600000); assert.equal(await look(), 0, 'once: nothing changed since')
+  }]
+]
+for (let [what, act] of overlooked) {
+  test(`a change that a round overlooked is found by ${what}`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    let g = group(t)
+    let ada = await g.join('ada', { photos: ['c1', 'c2'] }), ben = await g.join('ben', { photos: ['c1', 'c2'] })
+    await g.settle(ada, ben)
+    ada.clock = t.mock.timers
+    ada.again = () => g.join('ada', { tropy: ada.tropy })
+    let warnings = []
+    ada.room.sync.logger = { ...ada.room.sync.logger, warn: text => warnings.push(text) }
+    await ada.cmd('metadata.save', { ids: [2], data: { [TITLE]: { text: 'Overlooked', type } } })
+    let { changed, tropy } = ada.room.sync
+    changed.all = tropy.adapter.getAllItemsFull() // as if a round had planned it
+    changed.items = new Map(changed.all.map(i => [i['@id'], i]))
+    await ada.sync(); await ben.sync()
+    assert.equal(ben.tropy.state().metadata[2]?.[TITLE]?.text, undefined, 'it is overlooked')
+    await act(ada)
+    await ben.sync()
+    assert.equal(ben.tropy.state().metadata[2]?.[TITLE]?.text, 'Overlooked')
+    if (!/fails|start/.test(what)) assert.match(warnings.join('\n'), /^Troparcel: found what earlier rounds overlooked \(1\): field i:c2/)
   })
 }
