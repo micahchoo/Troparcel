@@ -100,6 +100,14 @@ test('Tropy still deletes a note only from its parent, leaving it in state.notes
   assert.match(cmd, /put\(act\[type\]\.notes\.remove\(\{ id, notes \}\)\)/)
 })
 
+test('Tropy still selects a new note in the turn its command ends (_newNote)', () => {
+  let exec = read('commands', 'note', 'create.js').split('this.undo')[0]
+  let [, after] = exec.split('.notes.add(')
+  assert.match(after, /yield put\(act\.(note\.select|nav\.select\.note)\(/)
+  assert.doesNotMatch(after, /yield (call|delay|take|race|select)/, 'React would draw the note before the view goes back')
+  assert.match(read('reducers', 'notes.js'), /case NOTE\.CREATE:[^}]*?meta\.done && !error/)
+})
+
 test('Tropy still moves a selection in place from { id, data }', () => {
   assert.match(read('commands', 'selection', 'save.js'), /let \{ id, data \} = payload/)
 })

@@ -312,8 +312,9 @@ class StoreAdapter {
   // ----------------------------------------------------------------- Writes
 
   /**
-   * Dispatch a command and wait until `effect(state)` returns something.
-   * Resolves with that value.
+   * Dispatch a command and wait until `effect(state, ended)` returns
+   * something. Resolves with that value. `ended`: the command is not running
+   * any more. One that lands after the timeout is still seen by `effect`.
    */
   _command(action, effect, timeout = StoreAdapter.TIMEOUT) {
     let dispatched
@@ -336,23 +337,27 @@ class StoreAdapter {
       }
       let check = () => {
         let state = this._getState()
+        running = !!seq && seq in runningCommands(state)
+        if (running) seenActivity = true
         let result
         try {
-          result = effect(state)
+          result = effect(state, !seq || (seenActivity && !running))
         } catch (err) {
           return finish(reject, err)
         }
         if (result) return finish(resolve, result)
         // The command ran to the end without its effect: it failed.
-        let running = !!seq && seq in runningCommands(state)
         if (seq && !running && seenActivity) {
           finish(reject, new Error(`${action.type} finished without effect`))
         }
-        if (running) seenActivity = true
       }
+      let running = false
       let seenActivity = false
-      let timer = setTimeout(() =>
-        finish(reject, new Error(`${action.type} timed out after ${timeout}ms`)), timeout)
+      let timer = setTimeout(() => {
+        let late = new Error(`${action.type} timed out after ${timeout}ms`)
+        if (running) reject(late)
+        else finish(reject, late)
+      }, timeout)
       unsub = this.store.subscribe(check)
       check()
     })
@@ -378,31 +383,54 @@ class StoreAdapter {
     return { type, payload, meta: { cmd } }
   }
 
-  /**
-   * Create a note. Tropy's note.create also SELECTS the new note, which
-   * would move the owner's view to a collaborator's note mid-edit; the
-   * owner's selection is put back afterwards.
-   */
+  /** Create a note, without moving the owner's view to it. */
   async createNote({ photo, selection, html, language }) {
     if (!photo && !selection) throw new Error('createNote: needs a photo or a selection')
 
-    let state = this._getState()
-    let nav = pickNav(state.nav)
     let notesOf = selection
       ? s => s.selections[selection] && s.selections[selection].notes
       : s => s.photos[photo] && s.photos[photo].notes
 
     // Always the photo too: without it, Tropy 1.17 ignores `selection` and puts
     // the note on whatever the person is looking at.
-    let payload = { text: html || '', photo: selection ? state.selections[selection].photo : photo }
+    let payload = { text: html || '', photo: selection ? this._getState().selections[selection].photo : photo }
     if (selection) payload.selection = selection
     if (language) payload.language = language
 
-    let id = await this._command(this._cmd(NOTE.CREATE, payload),
-      this._newChild(notesOf, s => s.notes))
+    return { id: await this._command(this._cmd(NOTE.CREATE, payload), this._newNote(notesOf)) }
+  }
 
-    this._restoreNav(nav)
-    return { id }
+  /**
+   * An effect for note.create: the new note's id. It is the note that arrives
+   * as this command ends; one the owner makes on the same photo meanwhile
+   * arrives as theirs ends.
+   *
+   * Tropy selects the new note just before that, in the same turn. So the
+   * view goes back here, inside the store's notification: React draws in a
+   * later microtask, and never draws the other note. What the owner selected
+   * while the command ran is the view that comes back.
+   */
+  _newNote(notesOf) {
+    let last = this._getState()
+    let view = last.nav // before the selected note last changed
+    let made = null
+    return (s, ended) => {
+      if (made) return made // selecting, below, notifies again
+      if (selectedNote(s.nav) !== selectedNote(last.nav)) view = last.nav
+      let id = ended && (notesOf(s) || []).find(id => s.notes[id] && !last.notes[id])
+      last = s
+      if (!id) return null
+      made = Number(id)
+      if (selectedNote(s.nav) === made) this._select(view)
+      return made
+    }
+  }
+
+  /** Select what `nav` has selected. */
+  _select(nav) {
+    let { items, photo, selection, note } = nav
+    this.store.dispatch(nav.select ? selectAction(nav.select)
+      : { type: NAV.UPDATE, payload: { items, photo, selection, note } })
   }
 
   _restoreNav(nav) {
@@ -688,6 +716,11 @@ function liveNote(state, id) {
   if (!note) return null
   let parent = note.selection ? state.selections[note.selection] : state.photos[note.photo]
   return parent && (parent.notes || []).includes(Number(id)) ? note : null
+}
+
+/** The selected note's id, in Tropy 1.18 (`nav.select`) and before. */
+function selectedNote({ select, note }) {
+  return select ? select.note.cursor : note
 }
 
 function isLoaded(state) {
