@@ -1,5 +1,7 @@
 'use strict'
 
+const WINDOWS = /^([a-zA-Z]:[\\/]|\\\\)/ // C:\, C:/ or \\server
+
 /**
  * An invite: where the group's shared folder is.
  *
@@ -19,7 +21,7 @@
  */
 function parseConnectionString(str) {
   str = typeof str === 'string' ? str.trim() : ''
-  if (str.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(str)) return { syncDir: str }
+  if (str.startsWith('/') || WINDOWS.test(str)) return { syncDir: str }
 
   let match = str.match(/^troparcel:\/\/(file|folder)\/([^?]+)(?:\?(.*))?$/i)
   if (!match) return null
@@ -27,16 +29,21 @@ function parseConnectionString(str) {
   try { where = decodeURIComponent(where) } catch { return null }
   let result = scheme.toLowerCase() === 'folder'
     ? { syncFolder: where.replace(/\/+$/, '') }
-    : { syncDir: /^[a-zA-Z]:[\\/]/.test(where) ? where : '/' + where.replace(/^\//, '') }
+    : { syncDir: WINDOWS.test(where) ? where : '/' + where.replace(/^\//, '') }
   let params = new URLSearchParams(query || '')
   if (params.get('photos') === '1') result.sharePhotos = true
   if (params.has('key')) result.roomKey = params.get('key')
   return result
 }
 
+// encodeURIComponent leaves ! ' ( ) *, which a sentence around the invite may end with.
+const encode = s => encodeURIComponent(s).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+
 /** The invite for { syncFolder or syncDir, sharePhotos, roomKey }. */
 function generateConnectionString({ syncFolder, syncDir, sharePhotos, roomKey }) {
-  let where = syncFolder ? `folder/${encodeURIComponent(syncFolder)}` : `file/${encodeURI(String(syncDir || '').replace(/^\//, '')).replace(/[?#]/g, encodeURIComponent)}`
+  let where = syncFolder
+    ? `folder/${encode(syncFolder)}`
+    : `file/${String(syncDir || '').replace(/^\//, '').split('/').map(encode).join('/').replace(/^([a-zA-Z])%3A/, '$1:')}`
   // The key first: an invite cut short then has half a key, which is refused,
   // and never none, which would be an open room.
   let query = [roomKey && `key=${roomKey}`, sharePhotos && 'photos=1'].filter(Boolean).join('&')

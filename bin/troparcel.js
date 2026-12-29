@@ -33,6 +33,15 @@ function tropys(home = os.homedir(), env = process.env) {
     .map(([label, dir]) => [label, path.join(dir, 'plugins')])
 }
 
+/** The settings of all of Tropy's plugins. They are written back whole, so never guess. */
+function readConfig(file) {
+  if (!fs.existsSync(file)) return []
+  let config = null
+  try { config = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* below */ }
+  if (!Array.isArray(config)) throw new Error(`cannot read Tropy's plugin settings in ${file}. Nothing was changed. Repair that file, or rename it to start with new settings, then run this again.`)
+  return config
+}
+
 function install({ home = os.homedir(), env = process.env, connection, name } = {}) {
   let missing = FILES.filter(f => !fs.existsSync(path.join(ROOT, f)))
   if (missing.length) throw new Error(`the plugin is not built (${missing.join(', ')} missing): run npm run build`)
@@ -41,8 +50,9 @@ function install({ home = os.homedir(), env = process.env, connection, name } = 
   if (found.length === 0) {
     throw new Error('found no Tropy on this computer. Install Tropy from https://tropy.org and open it once, then run this again.')
   }
+  let configs = found.map(([, plugins]) => readConfig(path.join(plugins, 'config.json'))) // all, before anything is changed
   let done = []
-  for (let [label, plugins] of found) {
+  for (let [i, [label, plugins]] of found.entries()) {
     let dest = path.join(plugins, 'troparcel')
     if (fs.existsSync(path.join(dest, 'package.json'))) {
       let old = JSON.parse(fs.readFileSync(path.join(dest, 'package.json'), 'utf8')).version || 'old'
@@ -54,9 +64,7 @@ function install({ home = os.homedir(), env = process.env, connection, name } = 
     for (let f of FILES) fs.copyFileSync(path.join(ROOT, f), path.join(dest, f))
 
     let configFile = path.join(plugins, 'config.json')
-    let config = []
-    try { config = JSON.parse(fs.readFileSync(configFile, 'utf8')) } catch { /* none yet */ }
-    if (!Array.isArray(config)) config = []
+    let config = configs[i]
     let entry = config.find(e => e.plugin === 'troparcel' && !(e.options || {}).iiifFolder)
     if (!entry) {
       entry = { plugin: 'troparcel', name: 'Troparcel', options: {} }
