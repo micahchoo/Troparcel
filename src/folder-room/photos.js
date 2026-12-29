@@ -41,6 +41,10 @@ class Photos {
       for (let p of photos) this.had.add(p.checksum)
       if (!photos.length || photos.some(p => described.has(p.checksum))) continue
       let v = { template, photos: photos.map(p => ({ ...pickPhotoFields(p), title: this.adapter.getPhotoTitle(p.id) })) }
+      // The title Tropy made from a file name is no field anyone wrote, so
+      // no field entry carries it. A title someone wrote has one.
+      let title = this.adapter.getPhotoTitle(id)
+      if (photos.some(p => p.filename && [p.filename, path.parse(p.filename).name].includes(title))) v.title = title
       if (!isTropyPresetTemplate(template) && templates[template]) v.definition = templates[template]
       known.set(`item ${photos.map(p => p.checksum).sort()[0]}`, { by: me, at: 1, v })
     }
