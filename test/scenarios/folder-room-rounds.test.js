@@ -6,14 +6,17 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { setTimeout: wait } = require('node:timers/promises')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
 const { unpack } = require('../../src/folder-room/member-file')
 const { fileOf } = require('../../src/folder-room/plan')
+const { sharedIn } = require('../e2e/harness')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
+const until = async done => { for (let i = 0; i < 300 && !done(); i++) await wait(10) }
 const tick = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)) }
 
 /** Members with a FolderRoom each. `m.rounds()`: how many since it was last asked. */
@@ -500,6 +503,25 @@ test('typing without a pause: shared after 30 s, while others’ work still arri
   await pass(2000)
   ben.rounds(); await ben.sync()
   assert.deepEqual(ben.notes(), ['more 5— ada'])
+})
+
+test('Tropy’s window is hidden, and Chromium hardly runs its timers: work comes and goes as before, until the end', async t => {
+  let g = group(t)
+  let ben = await g.join('ben')
+  for (let name of ['setTimeout', 'setInterval']) t.mock.method(globalThis, name, () => 0)
+  let ada = await g.join('ada', { autoSync: true, filePollInterval: 20, localDebounce: 20 })
+  await ben.note('<p>From ben</p>'); await ben.sync()
+  await until(() => ada.notes().length)
+  assert.deepEqual(ada.notes(), ['From ben— ben'])
+  await ada.title('From ada')
+  await until(() => sharedIn(g.shared).ada[`field i:c1 ${TITLE}`])
+  await ben.sync()
+  assert.equal(ben.titled(), 'From ada')
+
+  await ada.room.stop()
+  let looks = t.mock.method(fs.promises, 'readdir')
+  await ada.title('After the end'); await wait(100)
+  assert.equal(looks.mock.callCount(), 0)
 })
 
 /** The folder is on a network drive that stops answering, until `answer()`. */
