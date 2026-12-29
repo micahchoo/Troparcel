@@ -93,14 +93,14 @@ function createProject(dir, name) {
   return dir
 }
 
-/** Kill every process whose command line contains `marker`. */
-function killMatching(marker, signal = 'SIGTERM') {
+/** Kill every process whose command line contains `marker`, or only those that `is` accepts, by their arguments. */
+function killMatching(marker, signal = 'SIGTERM', is = () => true) {
   let killed = 0
   for (let pid of fs.readdirSync('/proc')) {
     if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
     let cmd
     try { cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8') } catch { continue }
-    if (cmd.includes(marker)) {
+    if (cmd.includes(marker) && is(cmd.split('\0'))) {
       try { process.kill(Number(pid), signal); killed++ } catch { /* gone */ }
     }
   }
@@ -306,8 +306,12 @@ class TropyInstance {
 
   async stop() {
     if (!this.proc) return
-    try { process.kill(-this.proc.pid, 'SIGTERM') } catch { /* gone */ }
     let marker = `--data=${this.dataDir}`
+    let isTropy = ([program, ...args]) => /^tropy/.test(path.basename(program)) && !args.some(a => a.startsWith('--type='))
+    // Tropy alone first, and it stops its own helpers. When they go with it, it cannot shut down, and dumps core.
+    killMatching(marker, 'SIGTERM', isTropy)
+    await until(`${this.name} to quit`, () => killMatching(marker, 0, isTropy) === 0, { timeout: 2000, every: 50 }).catch(() => {})
+    try { process.kill(-this.proc.pid, 'SIGTERM') } catch { /* gone */ }
     killMatching(marker, 'SIGTERM')
     await until(`${this.name} to close`, () => killMatching(marker, 0) === 0, { timeout: 2000, every: 100 }).catch(() => {})
     killMatching(marker, 'SIGKILL')
