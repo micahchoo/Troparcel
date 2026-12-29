@@ -140,7 +140,9 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     for (let [raw, e] of Object.entries(entries)) {
       let key = canon(raw, items)
       let now = theirs.get(key)
-      if (!now || e.at > now.at || (e.at === now.at && name > now.by)) theirs.set(key, { ...e, by: name })
+      // Everyone must see the same one of those that tie; a tag someone adds beats one that others remove
+      let wins = now && (kindOf(key) === 'field' || !e.v === !now.v ? name > now.by : !!e.v)
+      if (!now || e.at > now.at || (e.at === now.at && wins)) theirs.set(key, { ...e, by: name })
     }
   }
 
