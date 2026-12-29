@@ -38,6 +38,8 @@
   also arrive about four times as fast.
 - Fixed: a note you made on a photo while a colleague's note arrived on it could
   be taken for theirs.
+- In a large project, an edit no longer makes Troparcel write its whole record of
+  the project to your disk, several times: only the edit is added.
 - The plugin is 80 KB instead of 317 KB.
 
 ## v6.1.0 (2026-10-05) — Set up from a page, rooms for every group
