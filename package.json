@@ -2,7 +2,7 @@
   "name": "troparcel",
   "productName": "Troparcel",
   "version": "6.1.0",
-  "description": "Collaboration for Tropy: share notes, tags, metadata, selections, transcriptions and lists with your team, through a Troparcel server or a shared folder. Photos stay on each computer.",
+  "description": "Collaboration for Tropy: share notes, tags, metadata, selections, transcriptions and lists with your team, through a folder you already sync. Photos stay on each computer, unless the group shares them too.",
   "author": "Micah",
   "license": "AGPL-3.0",
   "repository": {
@@ -19,8 +19,7 @@
     "build": "node esbuild.config.mjs",
     "pack": "node esbuild.config.mjs && zip -r troparcel.zip package.json index.js icon.svg",
     "watch": "node esbuild.config.mjs --watch",
-    "server": "node server/index.js",
-    "test": "node --test --test-force-exit --import ./test/setup.js \"test/*.test.js\" \"test/scenarios/*.test.js\" \"test/integration/*.test.js\"",
+    "test": "node --test --test-force-exit --import ./test/setup.js \"test/*.test.js\" \"test/scenarios/*.test.js\"",
     "e2e": "node --test --test-force-exit --test-concurrency=1 \"test/e2e/*.e2e.js\"",
     "soak": "node --no-warnings test/e2e/soak.js",
     "film": "node --no-warnings test/e2e/film.js .e2e/footage && node test/e2e/edit.js .e2e/footage .e2e/footage/troparcel.mp4",
@@ -36,8 +35,8 @@
       "label": "Connection",
       "type": "string",
       "default": "",
-      "placeholder": "troparcel://ws/host:2468/room?token=…  or  /path/to/shared/folder",
-      "hint": "The invite from your group: a troparcel:// link, or the path of a folder you all sync. Or leave it empty, choose File › Export with this entry, and set Troparcel up in your browser."
+      "placeholder": "troparcel://folder/tropy-letters",
+      "hint": "The invite from your group: a troparcel:// link. Or leave it empty, choose File › Export with this entry, and set Troparcel up in your browser."
     },
     {
       "field": "userId",
@@ -60,7 +59,7 @@
       "label": "Share what I delete",
       "type": "boolean",
       "default": false,
-      "hint": "Notes, selections and transcriptions you wrote and then delete are removed for everyone else (on a server, your notes show crossed out). Tags and list memberships you remove are removed for everyone too."
+      "hint": "Notes, selections and transcriptions you wrote and then delete are removed for everyone else. Tags and list memberships you remove are removed for everyone too."
     },
     {
       "field": "syncLists",
@@ -103,18 +102,9 @@
     "tropy-plugin",
     "collaboration",
     "annotation",
-    "crdt",
-    "yjs",
     "sync",
     "research"
   ],
-  "dependencies": {
-    "lib0": "^0.2.88",
-    "ws": "^8.22.0",
-    "y-utility": "^0.1.4",
-    "y-websocket": "^3.1.0",
-    "yjs": "^13.6.0"
-  },
   "devDependencies": {
     "@iiif/parser": "^4.0.3",
     "esbuild": "^0.28.2"

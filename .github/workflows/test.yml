@@ -26,8 +26,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm ci
-        working-directory: server
       - run: npm test
         env:
           TROPY_SRC: ${{ github.workspace }}/tropy-src

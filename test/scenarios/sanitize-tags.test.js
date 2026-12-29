@@ -3,8 +3,6 @@
 /**
  * Sanitize SAFE_TAGS: only tags Tropy's note editor schema has get through.
  * u, s, h1-h6, code, pre and div are stripped; their text survives.
- * (normalize-on-push.js turns u and s into styled spans BEFORE sending, so
- * a collaborator's formatting is kept.)
  */
 
 const test = require('node:test')

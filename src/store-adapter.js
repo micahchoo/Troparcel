@@ -3,7 +3,6 @@
 const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
-const { footerKey, footerKeyOfNote } = require('./local-only')
 
 /**
  * StoreAdapter — the one module that knows how to talk to Tropy.
@@ -40,7 +39,6 @@ class StoreAdapter {
   constructor(store, logger) {
     this.store = store
     this.logger = logger
-    this._suppressChangeDetection = false
   }
 
   /**
@@ -120,10 +118,6 @@ class StoreAdapter {
       }
     }
     return deps
-  }
-
-  getItemFull(itemId) {
-    return this._buildItemFull(this._getState(), itemId)
   }
 
   /** One item with its photos, selections, notes and metadata nested. */
@@ -248,11 +242,6 @@ class StoreAdapter {
     return (state.ontology && state.ontology.template) || {}
   }
 
-  /** Raw `state.lists`: id → { id, parent, name, children }. Root is 0. */
-  readLists() {
-    return this._getState().lists || {}
-  }
-
   /** A note, while its photo or selection still lists it. */
   getNote(id) {
     return liveNote(this._getState(), id)
@@ -328,50 +317,8 @@ class StoreAdapter {
   }
 
   /** An item as Tropy holds it: { id, photos, tags, lists, template }. */
-  /** A transcription, or null once removed from its photo or selection. */
-  getTranscription(id) {
-    let s = this._getState()
-    let tr = s.transcriptions[id]
-    if (!tr) return null
-    let parent = s.photos[tr.parent] || s.selections[tr.parent]
-    return parent && (parent.transcriptions || []).includes(Number(id)) ? tr : null
-  }
-
-  /**
-   * A selection, or null once deleted. Tropy keeps a deleted selection in
-   * `state.selections`; only its photo's `selections` list loses it.
-   */
-  getSelection(id) {
-    let s = this._getState()
-    let sel = s.selections[id]
-    let photo = sel && s.photos[sel.photo]
-    return sel && photo && (photo.selections || []).includes(Number(id)) ? sel : null
-  }
-
   getItem(id) {
     return this._getState().items[id] || null
-  }
-
-  /**
-   * The local note carrying the footer for room entry `key`, or null.
-   *
-   * The index costs one pass over the notes, made at most once per write
-   * phase (suppressChanges clears it) and kept current by createNote. A
-   * lookup per note against the live notes slice made a bulk apply O(N²).
-   * An id is returned only if that note still exists.
-   */
-  findNoteByKey(key) {
-    let state = this._getState()
-    let notes = state.notes
-    if (!this._noteIndex) {
-      this._noteIndex = new Map()
-      for (let [id, note] of Object.entries(notes)) {
-        let k = footerKeyOfNote(note)
-        if (k && liveNote(state, id)) this._noteIndex.set(k, Number(id))
-      }
-    }
-    let id = this._noteIndex.get(key)
-    return (id != null && liveNote(state, id)) ? id : null
   }
 
   // ----------------------------------------------------------------- Writes
@@ -466,8 +413,6 @@ class StoreAdapter {
       this._newChild(notesOf, s => s.notes))
 
     this._restoreNav(nav)
-    let key = footerKey(html)
-    if (key && this._noteIndex) this._noteIndex.set(key, id)
     return { id }
   }
 
@@ -479,30 +424,6 @@ class StoreAdapter {
 
   deleteNote(id) {
     return this._command(this._cmd(NOTE.DELETE, [id]), s => !liveNote(s, id))
-  }
-
-  /**
-   * Replace a note's content. Tropy's note.update wants a live ProseMirror
-   * state that only its editor can build, so this deletes and recreates;
-   * the note gets a new id. If the create fails the old text is put back.
-   */
-  async updateNote(id, { html, language }) {
-    let existing = this.getNote(id)
-    if (!existing) throw new Error(`note ${id} not found`)
-    let parent = existing.selection
-      ? { selection: existing.selection }
-      : { photo: existing.photo }
-    let lang = language || existing.language || null
-    let original = this._noteStateToHtml(existing)
-
-    await this.deleteNote(id)
-    try {
-      return await this.createNote({ ...parent, html, language: lang })
-    } catch (err) {
-      this.logger.warn(`updateNote: create failed for note ${id}, restoring it — ${err.message}`)
-      await this.createNote({ ...parent, html: original, language: lang })
-      throw err
-    }
   }
 
   async createSelection({ photo, x, y, width, height, angle }) {
@@ -610,7 +531,7 @@ class StoreAdapter {
   // ------------------------------------------------------- Change detection
 
   /**
-   * Call `callback()` when any synced slice changes, unless suppressed.
+   * Call `callback()` when any synced slice changes.
    * Returns an unsubscribe function.
    */
   subscribe(callback) {
@@ -620,7 +541,6 @@ class StoreAdapter {
       'lists', 'transcriptions'
     ]
     return this.store.subscribe(() => {
-      if (this._suppressChangeDetection) return
       let state = this._getState()
       let changed = slices.some(s => state[s] !== this._prevState[s])
       this._prevState = state
@@ -631,18 +551,6 @@ class StoreAdapter {
         this.logger.warn(`subscribe callback error: ${String(err.message || err)}`)
       }
     })
-  }
-
-  /** Stop reporting changes (while Troparcel itself writes). */
-  suppressChanges() {
-    this._suppressChangeDetection = true
-    this._noteIndex = null
-  }
-
-  /** Report changes again; what changed while suppressed is not reported. */
-  resumeChanges() {
-    this._prevState = this._getState()
-    this._suppressChangeDetection = false
   }
 
   // --------------------------------------------------------- Note HTML

@@ -1,7 +1,7 @@
 'use strict'
 
 // Loaded before every test file (`node --import`). A test must never write
-// to the owner's home folder: vaults, backups, keys and downloaded photos
+// to the owner's home folder: records, backups and downloaded photos
 // default to ~/.troparcel, so HOME points at a temp folder for the run.
 const fs = require('node:fs')
 const os = require('node:os')

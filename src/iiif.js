@@ -29,7 +29,7 @@ const crypto = require('crypto')
 const PRESENTATION = 'http://iiif.io/api/presentation/3/context.json'
 // Troparcel's author line on a collaborator's note: 6.1+ (a link), and 6.0 (text).
 const FOOTERS = [
-  /<p>(?:<sub>)?<a href="troparcel:[^"]*">(?:<sub>)?— (?:withdrawn by )?([^<]+?)(?:<\/sub>)?<\/a>(?:<\/sub>)?<\/p>\s*$/,
+  /<p>(?:<sub>)?<a href="troparcel:[^"]*">(?:<sub>)?— ([^<]+?)(?:<\/sub>)?<\/a>(?:<\/sub>)?<\/p>\s*$/,
   /<p><sub>\[troparcel:[^\]]*? (?:from|retracted by) ([^\]—]+?) — safe to delete, do not edit\]<\/sub><\/p>\s*$/
 ]
 

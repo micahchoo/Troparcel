@@ -10,7 +10,6 @@ const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const TroparcelPlugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
-const { SyncEngine } = require('../../src/sync-engine')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
@@ -183,19 +182,6 @@ test('one person’s two projects share one room without erasing each other', as
   assert.deepEqual([one.notes(), two.notes()], [['One'], ['Two']])
 })
 
-test('what an older Troparcel wrote for its owner alone is never shared as theirs', async t => {
-  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-old-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  let { member, settle } = simple(dir)
-  let ada = await member('ada', 'p-ada', ['c1']), ben = await member('ben', 'p-ben', ['c1'])
-  await ada.note('<p>Hello</p>')
-  await ben.note('<p>Hello</p><p><sub><a href="troparcel:n_123">— ada</a></sub></p>')
-  await ben.cmd('tag.create', { name: '@ada', items: [1] })
-  await settle(ada, ben)
-  assert.deepEqual([ada.notes(), ben.notes()], [['Hello'], ['Hello— ada']])
-  assert.deepEqual(ada.tropy.state().items[1].tags, [])
-})
-
 test('settings: a deletion not shared stays with the others; a kind turned off is left alone', async t => {
   let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-settings-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -226,14 +212,6 @@ test('a missing folder is a problem on the page, and the room starts when it app
   fs.mkdirSync(late)
   await ada.room.background()
   assert.equal(ada.room.state, 'connected')
-})
-
-test('an encrypted folder and a server still use the older engine', () => {
-  let make = connection => new TroparcelPlugin({ connection, userId: 'a', autoSync: false },
-    { logger: { info() {}, warn() {} }, window: { store: fakeTropy().store } })._newEngine()
-  assert.ok(make(`troparcel://file/tmp/x?key=${'a'.repeat(43)}`) instanceof SyncEngine)
-  assert.ok(make('troparcel://ws/localhost:2468/r') instanceof SyncEngine)
-  assert.ok(make('/tmp/x') instanceof FolderRoom)
 })
 
 /** Members with a FolderRoom each and no plugin around it. */

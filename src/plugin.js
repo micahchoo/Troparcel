@@ -4,9 +4,10 @@
  * Troparcel — collaboration for Tropy.
  *
  * Shares notes, tags, metadata, selections, transcriptions and lists
- * between Tropy projects, through a shared folder (folder-room/) or a
- * Troparcel server (sync-engine.js). Items are matched by their photos' checksums, so each
- * researcher keeps their own photos and only the annotations travel.
+ * between Tropy projects through a folder the group already syncs
+ * (folder-room/). Items are matched by their photos' checksums, so each
+ * researcher keeps their own photos and only the annotations travel, unless
+ * the group shares its photos too.
  *
  * Modes:
  *   auto   — share and receive continuously
@@ -15,7 +16,6 @@
  *   pull   — receive only, on import
  */
 
-const { SyncEngine } = require('./sync-engine')
 const { FolderRoom } = require('./folder-room/room')
 const { parseConnectionString } = require('./connection-string')
 const { findRoomFolder } = require('./sync-folders')
@@ -50,7 +50,7 @@ class TroparcelPlugin {
     if (this._isPrefsWindow()) return
 
     this.context.logger.info(
-      `Troparcel — ${this.options.transport} ${this.options.address}, ` +
+      `Troparcel — ${this.options.syncFolder || this.options.syncDir || 'not set up'}, ` +
       `mode: ${this.options.syncMode}, user: ${this.options.userId || '(anonymous)'}`)
 
     if (this.options.autoSync && this.options.connectionGiven) this._waitForProjectAndStart()
@@ -126,9 +126,8 @@ class TroparcelPlugin {
    *
    * Never `context.dialog.notify`: it opens a MODAL message box and looks
    * its text up under `dialog.notify.<key>` in Tropy's own strings, where
-   * no plugin key exists — so every call showed an empty modal. What the
-   * owner sees instead is written into the project: "@name" tags and the
-   * "Troparcel: received" list (local-only.js).
+   * no plugin key exists — so every call showed an empty modal. The
+   * setup page shows the owner what arrived.
    */
   notify(event, params) {
     try {
@@ -144,44 +143,27 @@ class TroparcelPlugin {
     }
   }
 
-  /**
-   * Resolve the options Tropy stored for this plugin. A connection string
-   * fills the transport, address, room and token; without one, the
-   * separate fields older versions used are still read.
-   */
+  /** The options Tropy stored for this plugin, the invite read, defaults filled in. */
   mergeOptions(options = {}) {
     let syncMode = String(options.syncMode || 'auto').trim().toLowerCase()
     if (!VALID_SYNC_MODES.has(syncMode)) syncMode = 'auto'
 
-    let conn = parseConnectionString(options.connection) || {
-      transport: 'websocket',
-      serverUrl: options.serverUrl || 'ws://localhost:2468'
-    }
-    let room = options.room || conn.room || ''
-    let roomToken = options.roomToken || conn.roomToken || ''
+    let conn = parseConnectionString(options.connection) || {}
 
     return {
-      // What the person entered (a connection, or the fields older versions
-      // used); empty means Troparcel is not set up and does not connect.
-      connectionGiven: options.connection || options.serverUrl || options.syncDir || '',
-      transport: conn.transport,
-      serverUrl: conn.serverUrl || null,
+      // What the person entered; empty means Troparcel is not set up.
+      connectionGiven: options.connection || '',
       // troparcel://folder/<name>: that folder in this computer's sync client
       syncFolder: conn.syncFolder || null,
       syncDir: conn.syncDir || (conn.syncFolder ? findRoomFolder(conn.syncFolder) : null),
-      address: conn.serverUrl || conn.syncDir,
-      room: room || 'troparcel-default',
-      _roomExplicit: !!room,
-      roomToken,
       sharePhotos: flag(options.sharePhotos, conn.sharePhotos === true),
-      roomKey: options.roomKey || conn.roomKey || null,
+      roomKey: conn.roomKey || null,
       iiifFolder: options.iiifFolder || null,
       iiifBaseUrl: options.iiifBaseUrl || null,
       userId: options.userId || '',
-      // Where vaults, backups and downloaded photos go (tests, embedders).
+      // Where records, backups and received photos go (tests, embedders).
       dataDir: options.dataDir || null,
       _configFile: options._configFile || null,
-      apiPort: num(options.apiPort, 2019), // only in the fallback user id
 
       autoSync: flag(options.autoSync, true),
       syncMode,
@@ -193,18 +175,9 @@ class TroparcelPlugin {
       syncPhotoAdjustments: flag(options.syncPhotoAdjustments, false),
       syncLists: flag(options.syncLists, false),
       syncDeletions: flag(options.syncDeletions, false),
-      clearTombstones: flag(options.clearTombstones, false),
 
-      startupDelay: num(options.startupDelay, 3000),
       localDebounce: num(options.localDebounce, 2000),
-      remoteDebounce: num(options.remoteDebounce, 500),
-      safetyNetInterval: num(options.safetyNetInterval, 120),
       filePollInterval: num(options.filePollInterval, 5000),
-
-      maxBackups: num(options.maxBackups, 10),
-      maxNoteSize: num(options.maxNoteSize, 1048576),
-      maxMetadataSize: num(options.maxMetadataSize, 65536),
-      tombstoneFloodThreshold: num(options.tombstoneFloodThreshold, 0.5),
 
       debug: flag(options.debug, false)
     }
@@ -220,8 +193,6 @@ class TroparcelPlugin {
       let store = this._store()
       let project = store && store.getState().project
       if (project && project.path) {
-        if (!this.options._roomExplicit && project.name) this.options.room = project.name
-        this.options.projectPath = project.path
         await this.startBackgroundSync()
         return
       }
@@ -233,48 +204,34 @@ class TroparcelPlugin {
     }
   }
 
-  /** Encrypted folder rooms still need SyncEngine: FolderRoom writes plain files. */
-  _newEngine() {
-    let { transport, roomKey } = this.options
-    let Engine = transport === 'file' && !roomKey ? FolderRoom : SyncEngine
-    return new Engine(this.options, this.context.logger, this._store())
-  }
-
+  /** FolderRoom keeps trying by itself; what throws here will not mend. */
   async startBackgroundSync() {
     if (this.engine || this._unloading) return
-    let delay = 5000
-
-    while (!this._unloading) {
+    try {
       this.engine = this._newEngine()
-      try {
-        await this.engine.start({ skipStartupDelay: true })
-        this.notify('sync.started', { room: this.options.room, mode: this.options.syncMode })
-        return
-      } catch (err) {
-        let msg = err.message || String(err)
-        try { await this.engine.stop() } catch { /* ignore */ }
-        this.engine = null
-        this.notify('sync.error', { room: this.options.room, message: msg })
-
-        if (!/timeout|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH/i.test(msg)) {
-          this.context.logger.warn(`Troparcel: not syncing — ${msg}`)
-          this.journal.problem(`Not syncing: ${msg.charAt(0).toUpperCase()}${msg.slice(1)}`)
-          return
-        }
-        this.context.logger.info(
-          `Troparcel: cannot reach ${this.options.address}, retrying in ${Math.round(delay / 1000)}s`)
-        this.journal.problem(`Cannot reach ${this.options.address}. Trying again every few minutes; your work is kept meanwhile.`)
-        await new Promise(r => { this._retryTimer = setTimeout(r, delay) })
-        delay = Math.min(delay * 2, 5 * 60 * 1000)
-      }
+      await this.engine.start()
+      this.notify('sync.started', { room: this.engine.name, mode: this.options.syncMode })
+    } catch (err) {
+      if (this.engine) await this.engine.stop()
+      this.engine = null
+      this.context.logger.warn(`Troparcel: not syncing — ${err.message}`)
+      this.journal.problem(`Not syncing: ${err.message.charAt(0).toUpperCase()}${err.message.slice(1)}`)
     }
+  }
+
+  _newEngine() {
+    let { connectionGiven, syncFolder, syncDir, roomKey } = this.options
+    // A private room's files must never be written in the clear.
+    if (roomKey) throw new Error('this version of Troparcel cannot open a private room. Nothing was read or shared.')
+    if (!syncFolder && !syncDir) throw new Error(`“${connectionGiven}” is not an invite to a shared folder. It starts with troparcel://folder/ or troparcel://file/.`)
+    return new FolderRoom(this.options, this.context.logger, this._store())
   }
 
   /** An engine for one hook call when background sync is not running. */
   async _withEngine(fn) {
     if (this.engine) return fn(this.engine)
     let engine = this._newEngine()
-    await engine.start({ skipStartupDelay: true, skipInitialSync: true })
+    await engine.start({ skipInitialSync: true })
     try {
       return await fn(engine)
     } finally {
@@ -282,37 +239,22 @@ class TroparcelPlugin {
     }
   }
 
-  /**
-   * File > Export > Troparcel: share the selected items now. Tropy passes
-   * them as JSON-LD; the items are read again from the store, so what is
-   * shared is exactly what background sync would share.
-   */
+  /** File > Export > Troparcel: share now, and open the setup page. */
   async export(data) {
     if (this._isPrefsWindow()) return
     if (this.options.iiifFolder) return this._publishIIIF(data)
-    // File > Export > Troparcel is also how to reach the dashboard.
     this._dashboard().open().catch(err => this.context.logger.warn(`Troparcel: could not open its dashboard: ${err.message}`))
     if (!this.options.connectionGiven) return
     if (this.options.syncMode === 'pull') {
       this.context.logger.warn('Troparcel Export: mode is "pull" — nothing is shared')
       return
     }
-    let graph = Array.isArray(data) ? data : (data && data['@graph']) || []
-    let ids = new Set(graph.map(item => Number(String(item['@id'] || '').split('/').pop()) || item.id))
-
     try {
-      let count = await this._withEngine(async engine => {
-        // A folder round costs the same for one item as for all.
-        if (engine instanceof FolderRoom) return (await engine.share(), ids.size)
-        let items = engine.readSyncableItems()
-          .filter(item => ids.size === 0 || ids.has(item['@id']))
-        await engine.pushLocal(items, engine.vault.nextPushSeq())
-        return items.length
-      })
-      this.notify('sync.complete', { op: 'export', count, room: this.options.room })
+      await this._withEngine(engine => engine.share())
+      this.notify('sync.complete', { op: 'export' })
     } catch (err) {
       this.context.logger.error(`Troparcel Export: failed — ${err.message}`)
-      this.notify('sync.error', { op: 'export', room: this.options.room, message: err.message })
+      this.notify('sync.error', { op: 'export', message: err.message })
     }
   }
 
@@ -342,31 +284,18 @@ class TroparcelPlugin {
       this.context.logger.warn('Troparcel Import: mode is "push" — nothing is received')
       return
     }
-    let running = this.engine instanceof SyncEngine ? this.engine : null
-    if (running) running.pause()
     try {
-      let result = await this._withEngine(async engine => {
-        if (engine instanceof FolderRoom) return { applied: (await engine.receive()).length }
-        // A fresh engine needs a moment to receive the room's state.
-        if (engine !== this.engine) await new Promise(r => setTimeout(r, 3000))
-        return engine.applyOnDemand()
-      })
-      this.notify('sync.complete', {
-        op: 'import', count: result ? result.applied : 0, room: this.options.room
-      })
+      let arrived = await this._withEngine(engine => engine.receive())
+      this.notify('sync.complete', { op: 'import', count: arrived.length })
     } catch (err) {
       this.context.logger.error(`Troparcel Import: failed — ${err.message}`)
-      this.notify('sync.error', { op: 'import', room: this.options.room, message: err.message })
-    } finally {
-      if (running) running.resume()
+      this.notify('sync.error', { op: 'import', message: err.message })
     }
   }
 
   getStatus() {
     let options = { ...this.options }
-    if (options.roomToken) options.roomToken = '***'
     if (options.roomKey) options.roomKey = '***'
-    delete options._roomExplicit
     delete options.journal
     return {
       version: require('../package.json').version,
@@ -381,7 +310,6 @@ class TroparcelPlugin {
    */
   async unload() {
     this._unloading = true
-    if (this._retryTimer) clearTimeout(this._retryTimer)
     if (this.dashboard) this.dashboard.stop()
     let engine = this.engine
     this.engine = null
