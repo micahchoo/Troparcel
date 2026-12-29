@@ -131,9 +131,11 @@ Not yet checked:
 
 - **use by real people.** No group has used it for real work;
 - **Tropy 1.18**, not yet released. The end-to-end tests pass in its beta 10, on Linux; the release may still change;
+- **Windows and macOS.** Everything above ran on Linux;
+- a real sync app or a real network drive. The tests use a plain folder and imitate late, half and conflicted files;
 - a published IIIF folder in an actual viewer.
 
-The current release is [6.1.0](https://github.com/micahchoo/Troparcel/releases/tag/v6.1.0). It is the last one with a server; this page describes the version after it, which cannot read 6.1's rooms.
+The current release is [7.0.0](https://github.com/micahchoo/Troparcel/releases/tag/v7.0.0). It cannot read rooms that 6.1 or older wrote: a group upgrades together and starts a new room. The [changelog](docs/CHANGELOG.md) lists its known limits.
 
 ## For developers
 
