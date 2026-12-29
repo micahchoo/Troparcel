@@ -113,7 +113,7 @@ class FolderRoom {
       let stamp = this.sync.folder.stamp()
       let now = this.store.getState()
       let photosComing = this.sync.photos && this.sync.photos.waiting > 0 // the stamp does not cover photos
-      let waiting = this.sync.hold || this.sync.folder.due
+      let waiting = this.sync.hold || this.sync.folder.due || (what.receive && this.sync.due)
       if (ifChanged && !photosComing && !waiting && stamp === this.stamp && SLICES.every(s => now[s] === this.seen[s])) {
         this.lastSync = new Date()
         return []
