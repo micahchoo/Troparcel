@@ -31,6 +31,8 @@
   items go together. Other changes no longer wait for them.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
+- Fixed: when you opened your project more than a minute after Tropy, nothing was
+  shared or received until you opened Tropy again.
 - Fixed: a field that failed waited too long when the clock was set back.
 - Fixed: when one of you added a tag while two others removed it, you could keep
   different tags for ever. The tag stays, for everyone.
