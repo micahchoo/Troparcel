@@ -30,12 +30,13 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
 class Sync {
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
     Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
+    adapter.stay() // this record is of the project open now
     this.tropy = new Tropy(adapter, tagOf(me))
     this.record = new Record(stateFile)
     let saved = this.record.load()
     this.fresh = !saved
     // This Tropy project was put back from a backup. Asked before anyone edits it.
-    this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange() + SLACK)
+    this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange(adapter.lastOpen) + SLACK)
     this.known = saved ? saved.known : new Map()
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
@@ -84,18 +85,19 @@ class Sync {
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
     if (making.length || old) this.save()
-    let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
-    if (receive) {
-      this.misses = this.missed ? this.misses + 1 : 0
-      this.missedAt = this.now() + pauseAfter(this.misses)
-    }
-    this.old = false
-    // Photos last: a large one takes longer than everything above
-    if (send && this.photos) await this.photos.copy({ urgent })
-    if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent }))
-    if (this.photos && this.photos.failing) this.trouble = true
-    this.save()
-    return done
+    try {
+      let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
+      if (receive) {
+        this.misses = this.missed ? this.misses + 1 : 0
+        this.missedAt = this.now() + pauseAfter(this.misses)
+      }
+      this.old = false
+      // Photos last: a large one takes longer than everything above
+      if (send && this.photos) await this.photos.copy({ urgent })
+      if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent }))
+      if (this.photos && this.photos.failing) this.trouble = true
+      return done
+    } finally { this.save() } // cut short, too: the next round goes on from there
   }
 
   /**
@@ -128,6 +130,7 @@ class Sync {
     // kept: a setting turned off must not look like everything deleted.
     let shared = entries => [...entries].filter(([key]) => this.shares(key))
     let apart = [...this.known].filter(([key]) => !this.shares(key))
+    let resumed = [...this.known.values()].some(k => k.coming)
     let { known, ...rest } = plan({
       me: this.me,
       local: { ...this.local, shared: new Map(shared(this.local.shared)), owned: this.local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) },
@@ -138,8 +141,11 @@ class Sync {
       shareDeletions: this.shareDeletions
     })
     for (let [key, k] of apart) known.set(key, k)
+    let found = resumed && [...known].some(([key, k]) => kindOf(key) === 'selection' && !this.local.ids.has(`s:${key.slice(10)}`) &&
+      this.local.owned.some(e => e.kind === 'selection' && e.id === k.id))
     this.known = known
-    return rest
+    // Made just before the last round was cut short, and known only now: read again what sits on it
+    return found ? this.plan(files, restore, old) : rest
   }
 
   async apply(ops, local) {
@@ -206,9 +212,10 @@ class Sync {
           settled(op, { id, on: op.v.on, seen: this.tropy.digestNow(kind, id) || '' })
         }
       } catch (err) {
+        if (err.left) throw err
         if (op.do === 'create' || op.do === 'replace') failed.push([op.key, null])
         else this.missed = true
-        if (err.left && this.isHidden(op)) stuck = true
+        if (err.kept && this.isHidden(op)) stuck = true
         this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
       }
     }
@@ -219,6 +226,7 @@ class Sync {
         await this.tropy.assign(kind, v, ids)
         for (let op of ops) settled(op)
       } catch (err) {
+        if (err.left) throw err
         this.missed = true
         this.warn(name, `${kind} “${v.name}”: ${err.message}`)
       }
@@ -250,7 +258,10 @@ class Sync {
         this.copies.keep(...fresh.map(t => this.copyOf(t.op, local)).filter(Boolean))
         for (let t of fresh) t.copied = true
         await this.tropy.takeAway(batch)
-      } catch (err) { error = err }
+      } catch (err) {
+        if (err.left) throw err
+        error = err
+      }
       if (error && error.running) inRow = GIVE_UP // Tropy may still do it: ask nothing more
       return batch.filter(t => {
         let { op } = t
@@ -261,7 +272,7 @@ class Sync {
           return false
         }
         t.error = error
-        if (error && error.left && this.isHidden(op)) stuck = true
+        if (error && error.kept && this.isHidden(op)) stuck = true
         return true
       })
     }
@@ -363,7 +374,7 @@ class Sync {
       if (!fields.length) return []
       // No await since the check: nothing can have been typed in between.
       let error = await this.tropy.setFields(fields).then(() => null, err => err)
-      if (error && error.running) throw error // what Tropy shows is not saved yet
+      if (error && (error.running || error.left)) throw error // what Tropy shows is not saved yet
       return fields.filter(f => {
         if (this.tropy.isSet(f)) {
           settled(f.op)
@@ -401,6 +412,7 @@ class Sync {
       }
       if (batched.size) await this.tropy.adapter.sortAgain(batched)
     } catch (err) {
+      if (err.left) throw err
       this.missed = true
       this.warn('fields', `fields: ${err.message}`)
     }
@@ -466,6 +478,7 @@ class Sync {
 
   /** Settle a field two people changed at once. */
   async settle({ key, v, by, at }, whose) {
+    this.tropy.adapter.mustStay()
     let k = this.known.get(key)
     if (whose === 'mine') {
       this.known.set(key, { ...k, at: after(at) })
@@ -482,17 +495,18 @@ class Sync {
   }
 
   /**
-   * Tropy closes; `state` is the last one it had with the project open. Write
-   * down when that project last changed: a note deleted since the last round
-   * would make it look like an older copy next time.
+   * The project closes. Write down when it last changed: a note deleted since
+   * the last round would make it look like an older copy next time.
    */
-  close(state) {
-    if (!this.fresh && !this.old) this.save(state)
+  close() {
+    if (!this.fresh && !this.old) this.save()
   }
 
-  save(state) {
+  /** Also when the project is closed by now: it asks only what Tropy showed last with it open. */
+  save() {
+    let { adapter } = this.tropy
     this.record.save(this.known, {
-      ...this.folder.state(), latest: this.tropy.adapter.latestChange(state), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
+      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
 }

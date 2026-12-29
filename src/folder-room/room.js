@@ -3,7 +3,7 @@
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
-const { StoreAdapter } = require('../store-adapter')
+const { StoreAdapter, LEFT } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
@@ -64,7 +64,6 @@ class FolderRoom {
       this.background()
     }
     this.unsubscribe = this.adapter.subscribe(() => {
-      if (this.isOpen()) this.lastOpen = this.store.getState()
       clearTimeout(this.debounce)
       this.debounce = setTimeout(pause, this.options.localDebounce)
       this.limit = this.limit || setTimeout(pause, LONGEST_WAIT)
@@ -72,8 +71,13 @@ class FolderRoom {
     this.poll = setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
   }
 
-  /** Finishes the round in progress, and sends what waited for its turn. */
+  /**
+   * Sends what waited for its turn. Tropy does not close before this ends, and
+   * a first join takes minutes: the round in progress stops after the command
+   * that Tropy is running. As after a crash, the next start does the rest.
+   */
   async stop() {
+    this.adapter.finish()
     if (this.photos) this.photos.stop()
     if (this.sync && this.sync.folder.waiting && await this.answers()) await this.share().catch(() => {})
     this.stopping = true
@@ -83,8 +87,8 @@ class FolderRoom {
     clearTimeout(this.silence)
     if (this.unsubscribe) this.unsubscribe()
     await this.queue
-    if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
-    if (this.sync && this.lastOpen && this.lastOpen.project.id === this.project) this.sync.close(this.lastOpen)
+    if (this.sync) this.sync.close()
+    this.adapter.leave()
     this.state = 'idle'
   }
 
@@ -153,7 +157,7 @@ class FolderRoom {
   async now(what) {
     let done = await this.run(what)
     while (this.hasMore(what)) done.push(...await this.run(what))
-    if (!this.sync || this.notNow) throw new Error('This project is still opening, or closing. Try again in a moment.')
+    if (!this.sync || this.notNow) throw new Error(LEFT)
     if (this.sync.hold) throw new Error('Your sync app is still copying the others’ files. Nothing was shared or received yet. Troparcel does it by itself when they are here.')
     return done
   }
@@ -169,7 +173,7 @@ class FolderRoom {
       this.notNow = !this.isOpen()
       if (this.notNow) return []
       let { project } = this.store.getState()
-      if (!this.sync || this.project !== project.id) this.open(project)
+      if (!this.sync || this.adapter.left) this.open(project)
 
       if (news instanceof Error) throw news
       let ifChanged = news !== null // nobody asked for this round
@@ -184,7 +188,7 @@ class FolderRoom {
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
         // before it would not look older if Tropy crashes.
-        if (now.notes !== this.seen.notes) this.sync.close(now)
+        if (now.notes !== this.seen.notes) this.sync.close()
         this.seen = now
         this.lastSync = new Date()
         return []
@@ -210,6 +214,11 @@ class FolderRoom {
       return done
     } catch (err) {
       this.seen = null
+      if (err.left) { // cut short, not failed: the record says how far it came
+        if (this.sync) this.say(this.arrived.splice(0))
+        this.sync = null
+        return []
+      }
       if (this.state !== 'offline') this.logger.warn(`Troparcel: ${err.message}`)
       this.state = 'offline'
       this.journal.problem(err.message)
@@ -231,6 +240,11 @@ class FolderRoom {
     // One person may share several projects in one room: a file for each.
     let me = `${this.user}~${String(project.id).slice(0, 8)}`
     let place = crypto.createHash('sha256').update([dir, me, project.id].join('\n')).digest('hex').slice(0, 16)
+    if (this.sync) { // another project's, or an earlier opening of this one
+      this.say(this.arrived.splice(0))
+      this.sync.close()
+    }
+    this.sync = null
     this.sync = new Sync({
       adapter: this.adapter,
       logger: this.logger,
@@ -244,7 +258,6 @@ class FolderRoom {
       copiesFile: path.join(this.dataDir, 'backups', `${path.basename(dir)}-${place}.jsonl`),
       photosDir: sharePhotos ? path.join(this.dataDir, 'photos', path.basename(dir)) : null
     })
-    this.project = project.id
     this.seen = null
   }
 

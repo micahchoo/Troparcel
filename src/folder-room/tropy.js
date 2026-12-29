@@ -107,7 +107,7 @@ class Tropy {
 
   /** After takeAway() ended, with this error or none. */
   isGone({ kind, name, id }, err) {
-    if (kind === 'note') return !err || (!!err.left && !err.left.includes(Number(id)))
+    if (kind === 'note') return !err || (!!err.kept && !err.kept.includes(Number(id)))
     if (kind === 'transcription') return this.digestNow(kind, id) === null
     let from = this.named(kind, name)
     let item = this.adapter._getState().items[id]

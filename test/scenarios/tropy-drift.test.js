@@ -66,6 +66,13 @@ test('the transcriptions slice still creates with "transcriptions/create"', () =
   assert.equal(MIRROR.TRANSCRIPTION.REMOVE, 'transcriptions/remove')
 })
 
+test('a project that is opening still has no id, and one that closes says so (stay)', () => {
+  let reducer = read('reducers', 'project.js')
+  assert.match(reducer, /case PROJECT\.OPEN:\s+return \{\s+\.\.\.init,\s+path: payload,/)
+  assert.doesNotMatch(reducer.split('export')[0], /\bid:/)
+  assert.match(reducer, /case PROJECT\.CLOSE:[^}]*isClosing: true/)
+})
+
 test('Tropy still marks a loaded project (whenLoaded)', () => {
   if (MODERN) {
     assert.match(read('slices', 'qr.js'), /^\s+matches: null,/m)

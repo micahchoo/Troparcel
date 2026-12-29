@@ -188,3 +188,23 @@ test('the database fails for good while notes go: what is hidden goes when the p
   await r.settle(2); ben.tropy.reopen()
   assert.equal(ben.tropy.notes().length, 0)
 })
+
+for (let kind of Object.keys(KINDS)) {
+  test(`${kind}: another project opens while they go: the batch in hand ends it, and the rest goes when this one is open again`, async t => {
+    let { r, ben, K, sent } = await removed(t, kind)
+    let mine = null, first = null
+    ben.tropy.store.subscribe(() => {
+      if (sent.length === 1) first = K.left(ben).length
+      if (mine || sent.length < 2 || K.left(ben).length === first) return
+      mine = ben.tropy.state() // the second batch is gone
+      ben.tropy.replace({ ...mine, project: { ...mine.project, id: 'other', path: '/other.tropy' } })
+    })
+    await assert.rejects(ben.round(), err => err.left)
+    assert.equal(sent.length, 2, 'nothing more is sent, not even one by one')
+    let left = K.left(ben).length
+    assert.ok(left > 0 && left < N, `${left} are left`)
+    ben.tropy.replace(mine); ben.restart()
+    await r.settle(2)
+    assert.deepEqual([K.left(ben).length, r.warnings], [0, []])
+  })
+}
