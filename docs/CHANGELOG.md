@@ -28,6 +28,8 @@
   yours in the shared folder.
 - Fixed: a title you wrote on a new region within seconds of drawing it reached
   nobody until you changed something else.
+- Fixed: a tag or list you took an item off, while a colleague had just put it
+  on again, stayed off for you alone until something else changed.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
