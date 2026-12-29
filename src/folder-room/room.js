@@ -223,7 +223,7 @@ class FolderRoom {
     let turn = this.queue.then(async () => {
       let d = this.sync && this.sync.differences.find(d => d.key === `field ${identity} ${field}`)
       if (!d) throw new Error('That is already settled.')
-      this.seen = null // settle() may read the folder too
+      this.seen = null // the choice is mine to publish, and “mine” changes nothing in Tropy: no round may be skipped before it is out
       await this.sync.settle(d, choice)
     })
     this.queue = turn.catch(() => {})
