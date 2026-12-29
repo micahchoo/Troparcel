@@ -23,18 +23,38 @@ const { DatabaseSync } = require('node:sqlite')
 const ROOT = path.resolve(__dirname, '..', '..')
 const SCHEMA = fs.readFileSync(path.join(__dirname, 'project.sql'), 'utf8')
 
+// The Troparcel each Tropy gets; build() writes it.
+let bundle = process.env.TROPARCEL_BUNDLE || path.join(ROOT, 'index.js')
+
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
-function freePort() {
-  return new Promise((resolve, reject) => {
+/** A server listening on `where`, or null when something else has it. */
+function listen(where) {
+  return new Promise(resolve => {
     let srv = createServer()
     srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, () => {
-      let { port } = srv.address()
-      srv.close(() => resolve(port))
-    })
+    srv.on('error', () => resolve(null))
+    srv.listen(where, () => resolve(srv))
   })
+}
+
+/**
+ * A port no other test process will pick. Tropy listens on it only seconds
+ * later, so until this process ends an abstract socket named after the port
+ * claims it. Below 32768, no outgoing connection is given it meanwhile.
+ */
+async function freePort() {
+  for (;;) {
+    let port = crypto.randomInt(20000, 32768)
+    let claim = await listen(`\0troparcel-e2e-port-${port}`)
+    if (!claim) continue
+    let srv = await listen(port)
+    if (srv) {
+      await new Promise(r => srv.close(r))
+      return port
+    }
+    claim.close()
+  }
 }
 
 async function until(what, fn, { timeout = 30000, every = 250 } = {}) {
@@ -172,9 +192,8 @@ class TropyInstance {
     fs.mkdirSync(dest, { recursive: true })
     for (let f of ['index.js', 'package.json', 'icon.svg']) {
       // `bundle`: another release's plugin folder, whole.
-      // TROPARCEL_BUNDLE: install that bundle instead of ./index.js
       let src = this.bundle ? path.join(this.bundle, f)
-        : f === 'index.js' && process.env.TROPARCEL_BUNDLE ? process.env.TROPARCEL_BUNDLE : path.join(ROOT, f)
+        : f === 'index.js' ? bundle : path.join(ROOT, f)
       fs.copyFileSync(src, path.join(dest, f))
     }
     for (let [from, name] of [['driver', 'troparcel-test-driver'], ['observer', 'troparcel-test-observer']]) {
@@ -209,7 +228,11 @@ class TropyInstance {
     delete env.WAYLAND_DISPLAY
     let tropy = [
       'dbus-run-session', '--',
-      'flatpak', 'run', '--nosocket=wayland', '--socket=x11', '--env=TROPARCEL_NO_BROWSER=1',
+      // No document portal: every session mounts its own at one shared path,
+      // so one that starts or ends takes it from a Tropy that is starting
+      // ("bwrap: Can't find source path /run/user/.../doc/by-app/..."). Tropy
+      // needs it only for files outside its sandbox, and no test opens one.
+      'flatpak', 'run', '--no-documents-portal', '--nosocket=wayland', '--socket=x11', '--env=TROPARCEL_NO_BROWSER=1',
       'org.tropy.Tropy',
       `--data=${this.dataDir}`, `--logs=${this.logDir}`,
       `--port=${this.port}`, this.project
@@ -217,13 +240,9 @@ class TropyInstance {
     // `display` set (e.g. ':91'): run on that X display, to record it.
     // Otherwise a private Xvfb, which nobody sees.
     if (this.display) env.DISPLAY = this.display
-    let launch = () => {
-      this.proc = this.display
-        ? spawn(tropy[0], tropy.slice(1), { detached: true, env, stdio: ['ignore', out, out] })
-        : spawn('xvfb-run', ['-a', ...tropy], { detached: true, env, stdio: ['ignore', out, out] })
-    }
-    launch()
-    let launches = 1
+    this.proc = this.display
+      ? spawn(tropy[0], tropy.slice(1), { detached: true, env, stdio: ['ignore', out, out] })
+      : spawn('xvfb-run', ['-a', ...tropy], { detached: true, env, stdio: ['ignore', out, out] })
     let dataDir = this.dataDir
     process.on('exit', () => {
       try { process.kill(-this.proc.pid, 'SIGKILL') } catch { /* gone, or stopped */ }
@@ -231,51 +250,43 @@ class TropyInstance {
     })
 
     await until(`${this.name} to open its project`, async () => {
-      // Every Flatpak session mounts its document portal at one shared path,
-      // so one that ends can take it from one that starts. Only then, again.
-      if (this.proc.exitCode !== null && launches < 5 && /Can't get type of source .*\/doc\/by-app/.test(
-        fs.readFileSync(path.join(this.dir, 'stdout.log'), 'utf8').split('\n').slice(-3).join('\n'))) {
-        launches++
-        launch()
-      }
       let s = await this.api.status()
       return s.project ? s : null
     }, { timeout: 60000, every: 500 })
 
     // A fresh data folder seeds its ontology after the project opens; an
-    // import before the default template exists fails inside Tropy.
-    await until(`${this.name} to load its templates`, () => {
-      try {
-        return this.savedTemplates().some(tp => tp.id === 'https://tropy.org/v1/templates/generic')
-      } catch { return false }
-    }, { timeout: 60000, every: 500 })
-    await sleep(2000)
+    // import before the project window has the templates fails inside Tropy.
+    await until(`${this.name} to load its templates`, async () => {
+      let templates = await this.driver.state('ontology.template')
+      return ['generic', 'photo'].every(id => templates[`https://tropy.org/v1/templates/${id}`])
+    }, { timeout: 60000 })
     return this
   }
 
   /**
-   * Import photos one by one, retrying each until its item exists. A fresh
-   * data folder loads the ontology after the project opens, and an import
-   * that arrives first fails inside Tropy ("reading 'fields'") and is lost.
+   * Import photos one by one (Tropy answers when an import has finished),
+   * then let Troparcel take them in. Tropy titles an item after its file; an
+   * edit made before every member's Troparcel has read that title is a
+   * conflict, by design. Nothing outside Tropy shows when it has, so: wait
+   * well past `localDebounce`.
    */
   async importPhotos(files) {
     for (let file of files) {
       let before = (await this.api.items()).length
-      await until(`${this.name} to import ${path.basename(file)}`, async () => {
-        if ((await this.api.items()).length > before) return true
-        await this.api.importFiles([file])
-        await sleep(1500)
-        return (await this.api.items()).length > before
-      }, { timeout: 60000, every: 500 })
+      await this.api.importFiles([file])
+      await until(`${this.name} to import ${path.basename(file)}`, async () =>
+        (await this.api.items()).length > before)
     }
+    await sleep(1500)
   }
 
   async stop() {
     if (!this.proc) return
     try { process.kill(-this.proc.pid, 'SIGTERM') } catch { /* gone */ }
-    killMatching(`--data=${this.dataDir}`, 'SIGTERM')
-    await sleep(2000)
-    killMatching(`--data=${this.dataDir}`, 'SIGKILL')
+    let marker = `--data=${this.dataDir}`
+    killMatching(marker, 'SIGTERM')
+    await until(`${this.name} to close`, () => killMatching(marker, 0) === 0, { timeout: 2000, every: 100 }).catch(() => {})
+    killMatching(marker, 'SIGKILL')
     this.proc = null
   }
 
@@ -454,7 +465,9 @@ class Run {
   constructor(label = 'run') {
     // E2E_DIR moves the runs, e.g. off a busy disk: each Tropy writes its
     // database there, and a timing measures that disk as much as Troparcel.
-    this.dir = path.join(process.env.E2E_DIR || path.join(ROOT, '.e2e'), `${label}-${Date.now()}`)
+    let runs = process.env.E2E_DIR || path.join(ROOT, '.e2e')
+    fs.mkdirSync(runs, { recursive: true })
+    this.dir = fs.mkdtempSync(path.join(runs, `${label}-${Date.now()}-`)) // two may start in one millisecond
     this.photosDir = path.join(this.dir, 'photos')
     this.instances = []
     this.server = null
@@ -525,10 +538,17 @@ class Run {
   }
 }
 
-/** Bundle the plugin: into ./index.js, or into TROPARCEL_BUNDLE when set. */
+/**
+ * Bundle the plugin: into TROPARCEL_BUNDLE when set, else into a file of this
+ * process's own, so that test files running side by side do not overwrite the
+ * bundle another is installing.
+ */
 function build() {
-  let out = process.env.TROPARCEL_BUNDLE ? [`--outfile=${process.env.TROPARCEL_BUNDLE}`] : []
-  execFileSync('node', ['esbuild.config.mjs', ...out], { cwd: ROOT, stdio: 'ignore' })
+  if (!process.env.TROPARCEL_BUNDLE) {
+    bundle = path.join(ROOT, '.e2e', `bundle-${process.pid}.js`)
+    process.on('exit', () => fs.rmSync(bundle, { force: true }))
+  }
+  execFileSync('node', ['esbuild.config.mjs', `--outfile=${bundle}`], { cwd: ROOT, stdio: 'ignore' })
 }
 
 module.exports = { Run, SyntheticPeer, FolderPeer, build, until, sleep }
