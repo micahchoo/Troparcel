@@ -63,7 +63,7 @@ class TroparcelPlugin {
 
   /** Tropy's plugin settings file, next to the installed plugin. */
   configFile() {
-    return this.options._configFile || path.join(__dirname, '..', 'config.json')
+    return path.join(__dirname, '..', 'config.json')
   }
 
   /** The dashboard, created on first use; same address across plugin reloads. */
@@ -163,15 +163,9 @@ class TroparcelPlugin {
       userId: options.userId || '',
       // Where records, backups and received photos go.
       dataDir: options.dataDir || path.join(os.homedir(), '.troparcel'),
-      _configFile: options._configFile || null,
 
       autoSync: flag(options.autoSync, true),
       syncMode,
-      syncMetadata: flag(options.syncMetadata, true),
-      syncTags: flag(options.syncTags, true),
-      syncNotes: flag(options.syncNotes, true),
-      syncSelections: flag(options.syncSelections, true),
-      syncTranscriptions: flag(options.syncTranscriptions, true),
       syncPhotoAdjustments: flag(options.syncPhotoAdjustments, false),
       syncLists: flag(options.syncLists, false),
       syncDeletions: flag(options.syncDeletions, false),

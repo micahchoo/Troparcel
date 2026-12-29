@@ -82,7 +82,7 @@ async function arriving(t, { version } = {}) {
   let start = (tropy, userId, home, letters, options = {}) => {
     let warnings = []
     let logger = { info() {}, debug() {}, warn: m => warnings.push(m), error: m => warnings.push(m) }
-    let room = new FolderRoom({ syncDir: letters, sharePhotos: true, userId, dataDir: home, journal: new Journal(), syncMode: 'auto', autoSync: false, syncNotes: true, syncMetadata: true, syncTags: true, syncLists: true, syncSelections: true, syncTranscriptions: true, syncDeletions: true, syncPhotoAdjustments: true, ...options }, logger, tropy.store)
+    let room = new FolderRoom({ syncDir: letters, sharePhotos: true, userId, dataDir: home, journal: new Journal(), syncMode: 'auto', autoSync: false, syncLists: true, syncDeletions: true, syncPhotoAdjustments: true, ...options }, logger, tropy.store)
     return Object.assign(room, { warnings })
   }
   let letters = path.join(dir, 'letters')

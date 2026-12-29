@@ -10,10 +10,6 @@ const { Sync } = require('./sync')
 const { Signer, RoomKey, checkName, hash16 } = require('./keys')
 const { kindOf, placeOf, nameOf } = require('./plan')
 
-const SETTING = {
-  field: 'syncMetadata', tag: 'syncTags', list: 'syncLists', note: 'syncNotes',
-  selection: 'syncSelections', transcription: 'syncTranscriptions'
-}
 const SLICES = ['project', 'ontology', ...StoreAdapter.SHARED_SLICES]
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
@@ -331,11 +327,11 @@ class FolderRoom {
     this.seen = null
   }
 
+  /** Do the settings let this entry travel? */
   shares(key) {
     let kind = kindOf(key)
-    if (kind === 'item') return true
-    if (kind === 'field' && !placeOf(key).startsWith('i:') && !this.options.syncPhotoAdjustments) return false
-    return this.options[SETTING[kind]]
+    if (kind === 'list') return this.options.syncLists
+    return kind !== 'field' || placeOf(key).startsWith('i:') || this.options.syncPhotoAdjustments
   }
 
   /** Tell the setup page what arrived: "ben added 2 notes and changed a field". */

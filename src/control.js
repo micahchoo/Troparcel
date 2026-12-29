@@ -160,7 +160,7 @@ async function perform(plugin, action, input) {
  */
 function writeSettings(plugin, changes) {
   let file = plugin.configFile()
-  if (!file || !fs.existsSync(file)) throw new Error('Could not find Tropy’s plugin settings. Change them in Preferences › Plugins instead.')
+  if (!fs.existsSync(file)) throw new Error('Could not find Tropy’s plugin settings. Change them in Preferences › Plugins instead.')
   let config = JSON.parse(fs.readFileSync(file, 'utf8'))
   let mine = JSON.stringify(plugin.rawOptions || {})
   let entry = config.find(e => e.plugin === 'troparcel' && JSON.stringify(e.options || {}) === mine) ||

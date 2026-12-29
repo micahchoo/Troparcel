@@ -44,7 +44,7 @@ async function open(t, options = {}, tells = fs.watch, called = folder => folder
   let warnings = []
   let room = new FolderRoom({
     syncDir: called(folder), userId: 'ada', dataDir: path.join(dir, 'home'), syncMode: 'auto', autoSync: true, filePollInterval: POLL, localDebounce: 2000,
-    syncNotes: true, syncMetadata: true, syncTags: true, journal: new Journal(), ...options
+    journal: new Journal(), ...options
   }, { info() {}, debug() {}, warn: m => warnings.push(m) }, tropy.store)
   t.after(async () => { await room.stop(); fs.rmSync(dir, { recursive: true, force: true }) })
 
