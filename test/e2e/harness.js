@@ -284,6 +284,7 @@ class TropyInstance {
       let templates = await this.driver.state('ontology.template')
       return ['generic', 'photo'].every(id => templates[`https://tropy.org/v1/templates/${id}`])
     }, { timeout: 60000 })
+    await until(`${this.name} to load its project`, () => this.driver.isLoaded(), { timeout: 60000, every: 50 })
     return this
   }
 
@@ -365,6 +366,8 @@ class Driver {
     if (!res.ok) throw new Error(`driver: ${res.status} ${await res.text()}`)
     return res.json()
   }
+
+  async isLoaded() { return (await fetch(`${this.base}/loaded`)).json() }
 
   async post(route, body) {
     let res = await fetch(this.base + route, {
