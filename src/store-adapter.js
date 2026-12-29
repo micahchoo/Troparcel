@@ -347,8 +347,11 @@ class StoreAdapter {
   async importItems(nodes, names) {
     let want = new Set(names)
     let keepView = this._keepView()
+    let counted = null // Tropy tells ten things for each item, and there may be thousands of photos to count
     await this._command(this._cmd(ITEM.IMPORT, { data: nodes }), s => {
       keepView(s)
+      if (s.photos === counted) return false
+      counted = s.photos
       let found = 0
       for (let p of Object.values(s.photos)) if (want.has(photoName(p))) found++
       return found >= names.length
@@ -523,25 +526,31 @@ class StoreAdapter {
   }
 
   /**
-   * Delete a note. Tropy takes it from the window first, and leaves it so when
-   * the database then fails: it is back when the project is opened again. So
+   * Delete notes. Tropy takes them from the window first, and leaves it so when
+   * the database then fails: they are back when the project is opened again. So
    * ask the database (note.load brings what it has), and show what is still
-   * there. The error's `hidden`: it could not be shown, or we could not ask.
+   * there. The error's `kept`: those not deleted, as far as we know. One that
+   * is not in the window either could not be shown, or we could not ask.
    */
-  async deleteNote(id) {
-    if (!this._getState().notes[id]) return // went with its selection, before Tropy last opened
+  async deleteNotes(ids) {
+    let kept = ids.map(Number).filter(id => this._getState().notes[id]) // others went with their selection, before Tropy last opened
+    if (!kept.length) return
+    let areLive = s => kept.filter(id => liveNote(s, id))
     try {
-      await this._command(this._cmd(NOTE.DELETE, [id]), (s, ended) => ended && !liveNote(s, id))
+      await this._command(this._cmd(NOTE.DELETE, kept), (s, ended) => ended && !areLive(s).length)
       let { notes } = this._getState()
-      await this._command(this._cmd(NOTE.LOAD, [id]), (s, ended) => ended && s.notes !== notes, { more: true })
-      if (this._getState().notes[id] === notes[id]) return
-      await this._command(this._cmd(NOTE.RESTORE, [id]), (s, ended) => ended && liveNote(s, id), { more: true })
+      await this._command(this._cmd(NOTE.LOAD, kept), (s, ended) => ended && s.notes !== notes, { more: true })
+      kept = kept.filter(id => this._getState().notes[id] !== notes[id])
+      if (!kept.length) return
+      await this._command(this._cmd(NOTE.RESTORE, kept), (s, ended) => ended && areLive(s).length === kept.length, { more: true })
     } catch (err) {
       if (err.left) throw err
-      throw Object.assign(err, { hidden: !this.getNote(id) })
+      throw Object.assign(err, { kept })
     }
-    throw new Error('Tropy could not save that it is deleted')
+    throw Object.assign(new Error('Tropy could not save that it is deleted'), { kept })
   }
+
+  isSelectedNote(id) { return selectedNote(this._getState().nav) === Number(id) }
 
   async createSelection({ photo, x, y, width, height, angle }) {
     let id = await this._command(
@@ -755,7 +764,9 @@ class StoreAdapter {
   // ------------------------------------------------------- Change detection
 
   /**
-   * Call `callback()` when any synced slice changes.
+   * Call `callback({ more })` when any synced slice changes. `more`: this is
+   * likely not all of it yet. Tropy changes a note or a transcription at every
+   * key, and an import or a merge puts photos in items one step at a time.
    * Returns an unsubscribe function.
    */
   subscribe(callback) {
@@ -766,11 +777,12 @@ class StoreAdapter {
     ]
     return this.store.subscribe(() => {
       let state = this.store.getState()
-      let changed = slices.some(s => state[s] !== this._prevState[s])
+      let before = this._prevState
       this._prevState = state
-      if (!changed) return
+      let changed = slices.filter(s => state[s] !== before[s])
+      if (!changed.length) return
       try {
-        callback()
+        callback({ more: changed.includes('notes') || changed.includes('transcriptions') || isRegrouped(before.items, state.items) })
       } catch (err) {
         this.logger.warn(`subscribe callback error: ${String(err.message || err)}`)
       }
@@ -894,6 +906,13 @@ function liveNote(state, id) {
   if (!note) return null
   let parent = note.selection ? state.selections[note.selection] : state.photos[note.photo]
   return parent && (parent.notes || []).includes(Number(id)) ? note : null
+}
+
+/** Does an item hold other photos than before, or is it new? */
+function isRegrouped(before, now) {
+  if (before === now) return false
+  for (let id in now) if (now[id] !== before[id] && now[id].photos !== before[id]?.photos) return true
+  return false
 }
 
 /** The selected note's id, in Tropy 1.18 (`nav.select`) and before. */

@@ -1,5 +1,35 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed: while Tropy's window was minimised, what a colleague shared took up to a
+  minute to arrive. It now takes a few seconds at most, as with the window open.
+  This was a known limit of 7.0.1.
+- What a colleague shared shows at once, where the folder tells Troparcel that a
+  file came in. On Windows, and on most network drives, it still takes up to 5
+  seconds.
+- One tag, field, region or deletion reaches the shared folder in under a second in
+  projects up to some thousand items; before, it took 2. Typing, new items, and
+  many changes one after the other wait for a pause of 2 seconds, as before.
+- Fixed: when your file was too large to be written again at once, your next edit
+  went out up to 5 seconds later than it could.
+- On a slow network drive, Tropy no longer stands still when a project opens, or
+  when you or a colleague changed something, while Troparcel waits for the drive.
+  A drive that stops answering in the middle of this still holds up closing.
+- Tags, list entries, notes and transcriptions that a colleague removes from many
+  items go together. Other changes no longer wait for them.
+- Photos added to shared items no longer make Tropy hang in a large project, and
+  a new member gets an item together with what was added to it.
+- Photos travel faster to and from a drive that answers late, such as a network
+  drive: fewer questions for each photo, and two photos at once while each is quick.
+- While an item of hundreds of photos arrives in a project room, your notes are
+  still shared, and Tropy closes at once. Before, both waited for its last photo.
+- Fixed: a photo that was cut short in the shared folder stayed so, and whoever
+  waited for it never got the item. Its owner's Tropy now puts it right. This was
+  a known limit of 7.0.0; it remains for damage that keeps the size of the file.
+- Publishing as IIIF again, straight to a network drive, no longer stops Tropy
+  while it looks for each image that is already there.
+
 ## v7.0.1 (2026-12-29) — Split and merged items
 
 Everyone in a group should update: on a computer that still has 7.0.0, titles and
