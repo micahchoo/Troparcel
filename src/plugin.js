@@ -57,7 +57,7 @@ class TroparcelPlugin {
     if (this.options.autoSync && this.options.connectionGiven) this._waitForProjectAndStart()
     // Serve the dashboard from the start, on the address it had before: a
     // page left open survives Tropy re-creating the plugin (settings saved).
-    this._dashboard().start().catch(err => this.context.logger.warn(`Troparcel: dashboard unavailable: ${err.message}`))
+    this._dashboard().start().catch(err => this._unloading || this.context.logger.warn(`Troparcel: dashboard unavailable: ${err.message}`))
     if (!this.options.connectionGiven || !this.options.userId) this._welcome()
   }
 
@@ -98,8 +98,7 @@ class TroparcelPlugin {
     let saved = {}
     try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* first time */ }
     if (saved.welcomed) return
-    setTimeout(async () => {
-      if (this._unloading) return
+    this._welcomeTimer = setTimeout(async () => {
       try {
         let url = await this._dashboard().open()
         this.context.logger.info(`Troparcel: set up at ${url}`)
@@ -310,6 +309,7 @@ class TroparcelPlugin {
    */
   async unload() {
     this._unloading = true
+    clearTimeout(this._welcomeTimer)
     if (this.dashboard) this.dashboard.stop()
     let engine = this.engine
     this.engine = null

@@ -8,12 +8,19 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
-const TroparcelPlugin = require('../../src/plugin')
+const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
 const tick = () => new Promise(r => setImmediate(r))
+
+// Each plugin serves its setup page until Tropy unloads it.
+const loaded = []
+class TroparcelPlugin extends Plugin {
+  constructor(...args) { super(...args); loaded.push(this) }
+}
+test.after(() => Promise.all(loaded.map(p => p.unload())))
 
 function group(t, version = '1.17') {
   let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-room-'))
@@ -21,9 +28,8 @@ function group(t, version = '1.17') {
   fs.mkdirSync(room)
   let warnings = []
   let logger = { info() {}, debug() {}, warn: m => warnings.push(m), error: m => warnings.push(m) }
-  let plugins = []
   t.after(async () => {
-    for (let p of plugins) await p.unload()
+    for (let p of loaded) await p.unload()
     fs.rmSync(dir, { recursive: true, force: true })
   })
   /** A member, set up through the plugin; background rounds only when told. */
@@ -34,7 +40,6 @@ function group(t, version = '1.17') {
     let plugin = new TroparcelPlugin({
       connection, userId, dataDir: path.join(dir, `home-${userId}`), autoSync: false, syncLists: true, syncDeletions: true, ...options
     }, { logger, window: { store: tropy.store } })
-    plugins.push(plugin)
     await plugin.startBackgroundSync()
     let m = {
       tropy, plugin, room: plugin.engine,

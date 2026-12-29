@@ -34,11 +34,16 @@ class Dashboard {
   }
 
   /** Listen, on the port used last time if it is free (an open page keeps working). */
-  async start() {
-    if (this.url) return this.url
+  start() {
+    if (!this.starting) this.starting = this._start()
+    return this.starting
+  }
+
+  async _start() {
     try {
       await this._listen(this.preferredPort)
-    } catch {
+    } catch (err) {
+      if (this.stopped) throw err
       await this._listen(0)
     }
     this.url = `http://127.0.0.1:${this.port}/${this.secret}/`
@@ -53,6 +58,8 @@ class Dashboard {
       }))
       server.once('error', reject)
       server.listen(port, '127.0.0.1', () => {
+        // Tropy unloaded the plugin while the server was starting
+        if (this.stopped) { server.close(); return reject(new Error('stopped')) }
         this.server = server
         this.port = server.address().port
         resolve()
@@ -127,6 +134,7 @@ class Dashboard {
   }
 
   stop() {
+    this.stopped = true
     if (this.server) this.server.close()
     this.server = null
     this.url = null
