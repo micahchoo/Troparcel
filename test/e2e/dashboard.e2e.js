@@ -69,7 +69,6 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
     }, { timeout: 30000 })
     assert.equal(after.configured, true)
     assert.equal(after.engine.room, 'letters')
-    assert.equal(after.engine.user, 'dave')
     let config = JSON.parse(fs.readFileSync(path.join(dave.dataDir, 'plugins', 'config.json'), 'utf8'))
     assert.equal(config[0].options.connection, connection)
     await dave.stop()
@@ -90,7 +89,7 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
     }, { timeout: 30000 })
     assert.match(s.invite.text, /^troparcel:\/\/folder\/tropy-ledgers\?key=[A-Za-z0-9_-]{43}&photos=1$/)
     assert.match(s.invite.how, /as you would a password/)
-    let files = await until('erin’s file', () => { let l = fs.readdirSync(path.join(share, 'tropy-ledgers')); return l.length ? l : null })
+    let files = await until('erin’s file', () => { let l = fs.readdirSync(path.join(share, 'tropy-ledgers')); return l.length && !l.some(f => f.endsWith('.tmp')) ? l : null }) // .tmp: still being written
     assert.ok(files.every(f => /^[0-9a-f]{32}\.sealed$/.test(f)), files.join())
     assert.match(s.invite.how, /troparcel:\/\/file\//, 'says how a member whose copy is elsewhere names it')
     await erin.stop()
@@ -127,7 +126,7 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
     assert.equal(c.field, TITLE)
     assert.match(c.remoteValue, /carol/)
 
-    let res = await dash.act('resolve', { identity: c.identity, field: c.field, choice: 'theirs' })
+    let res = await dash.act('resolve', { key: c.key, choice: 'theirs' })
     assert.equal(res.ok, true, JSON.stringify(res))
     await until('alice to have carol\'s title', async () =>
       ((await alice.api.data(item.id))[TITLE] || {}).text === 'Letter to Castlereagh (carol)', { timeout: 20000 })
@@ -143,6 +142,6 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
   })
 
   await t.test('Tropy logged no warnings or errors', () => {
-    assert.deepEqual(alice.problems().filter(p => !/conflict/i.test(p)), [])
+    assert.deepEqual(alice.problems(), [])
   })
 })

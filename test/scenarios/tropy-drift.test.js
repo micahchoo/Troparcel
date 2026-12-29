@@ -104,7 +104,7 @@ test('Tropy still makes a new object of what changes in its state (store-adapter
   assert.match(read('slices', 'transcriptions.js'), /createNextState\(state, draft =>/)
 })
 
-test('Tropy still puts a selection back as _restoreNav asks', () => {
+test('Tropy still puts a selection back as selectAction asks', () => {
   if (!MODERN) return // nav.update, checked above
   assert.ok(read('slices', 'nav', 'actions.js').includes(`createAction('${MIRROR.NAV.SELECT_ITEM}'`))
   let select = read('slices', 'nav', 'select.js')

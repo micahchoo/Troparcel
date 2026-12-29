@@ -24,7 +24,7 @@ Each participant needs:
 
 The exception is a **project room** ([below](#project-rooms-photos-travel-too)): there, Troparcel carries the photos to each member, and this section does not apply.
 
-Tropy computes a photo's checksum over the file it stores. Any change to the file gives a different checksum, and that item then does not sync. Nothing reports the failure. These all change the file:
+Tropy computes a photo's checksum over the file it stores. Any change to the file gives a different checksum, and that item then does not sync. These all change the file:
 
 - saving it again, even at the same quality
 - cropping, rotating, resizing or converting it
@@ -112,7 +112,7 @@ A reviewer who wants to read others' work without sharing their own uses `pull`.
 
 ### Deleting
 
-With **Share what I delete** off (the default), nothing you delete leaves your computer. A collaborator's note or tag that you delete stays deleted, on your computer only.
+With **Share what I delete** off (the default), nothing you delete leaves your computer. A collaborator's note or tag that you delete stays deleted, on your computer only. Emptying a field is a change, not a deletion: it is always shared.
 
 With **Share what I delete** on:
 
@@ -129,7 +129,7 @@ A collaborator's change never enters your undo history, so **Edit › Undo** onl
 Agree on these before you start:
 
 1. **Every person has a different name.** Troparcel gives a name to the first person who uses it, and refuses the second.
-2. **Never edit the photo files.** Any change breaks matching for that photo, with no message.
+2. **Never edit the photo files.** Any change breaks matching for that photo.
 3. **Who splits or merges a shared item tells the others.** Its titles, tags and lists wait until all of you group the photos the same way ([why](#4-working-together)).
 4. **Agree on tag names.** "Damaged" and "damage" are different tags.
 5. **Agree who edits which metadata fields.**
@@ -154,8 +154,8 @@ Start with Troparcel's page (**File › Export**, then your Troparcel entry): it
 | Work arrives late | The sync app has not copied it yet | Look at the sync app's own status |
 | Nothing arrives, and the log says `not syncing — this Tropy does not look like one Troparcel supports` | A Tropy version Troparcel does not know | Update Troparcel. Nothing was changed in your project |
 | Some items never receive anything (the page lists them under "no match in your project") | Your photo files differ from the group's | Import the photos again from the coordinator's originals, or switch to a project room |
-| Others see your work, you do not see theirs | **When to sync** is `push` | Set it to `auto` |
-| You see theirs, they do not see yours | **When to sync** is `pull` or `review`, or two people share a name (the page warns) | Check both in Troparcel's settings |
+| Others see your work, you do not see theirs | **When to sync** is `push` or `review` | Set it to `auto` |
+| You see theirs, they do not see yours | **When to sync** is `pull`, or two people joined with one name at the same time (the page warns) | Check both in Troparcel's settings |
 
 ## 7. Publishing the group's work
 

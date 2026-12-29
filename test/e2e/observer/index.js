@@ -13,6 +13,9 @@
  *   { kind: 'unload' }                    the plugin was unloaded (not on a kill)
  *
  * Every line has `t` (ms since the plugin started) and `at` (epoch ms).
+ * `attach` comes when the window assigns its store, so the first few actions
+ * (intl.load, keymap.load) are missing. Counts are written at most once per
+ * 100 ms: when Tropy is killed in between, the last change is missing.
  *
  * Actions are read by a saga that takes '*', not by wrapping
  * store.dispatch: a saga's `put` goes through the middleware chain without

@@ -3,6 +3,8 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
+const { extension } = require('./folder-room/item-jsonld')
+const { escapeHtml } = require('./sanitize')
 
 /**
  * Publish Tropy items as IIIF: Presentation 3 manifests whose notes,
@@ -27,11 +29,8 @@ const crypto = require('crypto')
  */
 
 const PRESENTATION = 'http://iiif.io/api/presentation/3/context.json'
-// Troparcel's author line on a collaborator's note: 6.1+ (a link), and 6.0 (text).
-const FOOTERS = [
-  /<p>(?:<sub>)?<a href="troparcel:[^"]*">(?:<sub>)?— ([^<]+?)(?:<\/sub>)?<\/a>(?:<\/sub>)?<\/p>\s*$/,
-  /<p><sub>\[troparcel:[^\]]*? (?:from|retracted by) ([^\]—]+?) — safe to delete, do not edit\]<\/sub><\/p>\s*$/
-]
+// note-footer.js, as Tropy keeps it: with the link and the small print in either order
+const FOOTER = /<p>(?:<sub>)?<a href="troparcel:[^"]*">(?:<sub>)?— ([^<]+?)(?:<\/sub>)?<\/a>(?:<\/sub>)?<\/p>\s*$/
 
 function toIIIF(doc, { baseUrl }) {
   if (!baseUrl) throw new Error('IIIF needs the address the files will be published at (baseUrl)')
@@ -49,7 +48,7 @@ function toIIIF(doc, { baseUrl }) {
 
     let canvases = photos.map((photo, i) => {
       let cid = `${base}/canvas/${slug}/${i + 1}`
-      let ext = extension(photo)
+      let ext = extension({ filename: value(photo.filename) || value(photo.path), mimetype: value(photo.mimetype) })
       let image = `${base}/images/${photo.checksum}${ext}`
       if (photo.path) images.set(photo.checksum, { source: value(photo.path), file: `images/${photo.checksum}${ext}` })
 
@@ -126,12 +125,12 @@ async function writeIIIF(doc, dir, opts) {
 function noteAnnotation(note, target, id) {
   let html = String(value(note.html) || '')
   let creator = null
-  let m = FOOTERS.map(f => html.match(f)).find(Boolean)
+  let m = html.match(FOOTER)
   if (m) {
     creator = m[1].trim()
     html = html.slice(0, m.index)
   }
-  if (!html) html = escapeHtml(String(value(note.text) || ''))
+  if (!html) html = `<p>${escapeHtml(value(note.text))}</p>`
   let anno = {
     id,
     type: 'Annotation',
@@ -192,17 +191,6 @@ function list(v) {
 /** A stable file name: the item's photos' checksums, hashed. */
 function slugOf(item, photos) {
   return crypto.createHash('sha256').update(photos.map(p => value(p.checksum)).sort().join(':')).digest('hex').slice(0, 16)
-}
-
-function extension(photo) {
-  let ext = path.extname(String(value(photo.filename) || value(photo.path) || ''))
-  if (ext) return ext.toLowerCase()
-  let sub = String(value(photo.mimetype) || '').split('/')[1] || 'bin'
-  return '.' + sub.replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '')
-}
-
-function escapeHtml(s) {
-  return `<p>${s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`
 }
 
 module.exports = { toIIIF, writeIIIF }
