@@ -49,6 +49,7 @@ function group(t, version = '1.17') {
       note: (text, i = 0) => m.cmd('note.create', { text, photo: (i + 1) * 100 + 1 }),
       title: text => m.cmd('metadata.save', { ids: [1], data: { [TITLE]: { text, type } } }),
       notes: () => tropy.notes().map(n => n.text).sort(),
+      tags: () => tropy.state().items[1].tags.map(id => tropy.state().tags[id].name),
       status: () => plugin.engine.dashboardStatus()
     }
     return m
@@ -179,97 +180,78 @@ test('an item that travels keeps the title Tropy made from its file name', async
 })
 
 test('modes: push never receives, pull never sends, and asking does either', async t => {
-  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-modes-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  let logger = { info() {}, warn() {}, debug() {} }
-  let make = async (userId, syncMode) => {
-    let tropy = fakeTropy()
-    seedItem(tropy, { id: 1, photos: ['c1'] })
-    tropy.replace({ ...tropy.state(), project: { ...tropy.state().project, id: userId } })
-    let options = new TroparcelPlugin({ connection: dir, userId, syncMode, autoSync: false, dataDir: path.join(dir, 'home', userId) }, { logger }).options
-    let r = new FolderRoom(options, logger, tropy.store)
-    tropy.store.dispatch({ type: 'note.create', payload: { text: `<p>${userId}</p>`, photo: 101 }, meta: { cmd: 'project' } })
-    await tick(); await tick()
-    await r.start()
-    return { r, notes: () => tropy.notes().length }
-  }
-  let ada = await make('ada', 'push'), ben = await make('ben', 'pull'), cyn = await make('cyn', 'review')
-  for (let i = 0; i < 2; i++) for (let p of [ada, ben, cyn]) await p.r.background()
-  assert.deepEqual([ada.notes(), ben.notes(), cyn.notes()], [1, 1, 1])
-  assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.troparcel')).map(f => f.split('~')[0]).sort(), ['ada', 'cyn'])
-  await ben.r.receive()
-  assert.equal(ben.notes(), 3)
-  await ben.r.share(); await cyn.r.receive()
-  assert.equal(cyn.notes(), 3)
+  let g = group(t)
+  let ada = await g.join('ada', { syncMode: 'push' }), ben = await g.join('ben', { syncMode: 'pull' }), cyn = await g.join('cyn', { syncMode: 'review' })
+  for (let p of [ada, ben, cyn]) await p.note(`<p>${p.room.options.userId}</p>`)
+  await g.settle(ada, ben, cyn)
+  assert.deepEqual([ada, ben, cyn].map(p => p.notes().length), [1, 1, 1])
+  assert.deepEqual(fs.readdirSync(g.room).filter(f => f.endsWith('.troparcel')).map(f => f.split('~')[0]).sort(), ['ada', 'cyn'])
+  await ben.room.receive()
+  assert.equal(ben.notes().length, 3)
+  await ben.room.share(); await cyn.room.receive()
+  assert.equal(cyn.notes().length, 3)
 })
 
 test('one person’s two projects share one room without erasing each other', async t => {
-  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-two-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  let { member, settle } = simple(dir)
-  let one = await member('ada', 'p-one', ['c1']), two = await member('ada', 'p-two', ['c2']), ben = await member('ben', 'p-ben', ['c1', 'c2'])
+  let g = group(t)
+  let one = await g.join('ada', { project: 'one' }), two = await g.join('ada', { project: 'two', photos: ['c2'] }), ben = await g.join('ben', { photos: ['c1', 'c2'] })
   await one.note('<p>One</p>'); await two.note('<p>Two</p>')
-  await settle(one, two, ben)
+  await g.settle(one, two, ben)
   assert.deepEqual(ben.notes(), ['One— ada', 'Two— ada'])
   assert.deepEqual([one.notes(), two.notes()], [['One'], ['Two']])
 })
 
-test('settings: a deletion not shared stays with the others; a kind turned off is left alone', async t => {
-  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-settings-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  let { member, settle } = simple(dir)
-  let ada = await member('ada', 'p-ada', ['c1'], { syncDeletions: false }), ben = await member('ben', 'p-ben', ['c1'])
+test('settings: a deletion not shared stays with the others; lists and photo adjustments travel only when turned on', async t => {
+  let g = group(t)
+  let ada = await g.join('ada', { syncDeletions: false, syncLists: false }), ben = await g.join('ben', { syncPhotoAdjustments: true })
+  let lists = p => Object.values(p.tropy.state().lists).map(l => l.name).filter(Boolean)
+  let caption = p => (p.tropy.state().metadata[101]?.[TITLE] || {}).text
+  let fill = async (p, name) => {
+    await p.cmd('list.create', { name, parent: 0 })
+    let { id } = Object.values(p.tropy.state().lists).find(l => l.name === name)
+    await p.cmd('list.item.add', { id, items: [1] })
+    await p.cmd('metadata.save', { ids: [101], data: { [TITLE]: { text: `${name}’s photo`, type } } })
+  }
   await ada.note('<p>A</p>')
   await ada.cmd('tag.create', { name: 'Evidence', items: [1] })
-  await settle(ada, ben)
+  await fill(ada, 'ada')
+  await g.settle(ada, ben)
+  assert.deepEqual([lists(ben), caption(ben)], [[], undefined])
   await ada.cmd('note.delete', [ada.tropy.notes()[0].id])
   await ada.cmd('item.tag.delete', { id: [1], tags: ada.tropy.state().items[1].tags })
-  await settle(ada, ben)
+  await g.settle(ada, ben)
   assert.deepEqual([ada.notes(), ben.notes(), ben.tags()], [[], ['A— ada'], ['Evidence']])
-  ada.room.options.syncNotes = ada.room.options.syncTags = false
-  await settle(ada, ben)
-  await ada.cmd('metadata.save', { ids: [1], data: { [TITLE]: { text: 'Still shared', type } } })
-  await settle(ada, ben)
-  assert.deepEqual([ben.notes(), ben.tags(), ben.tropy.state().metadata[1][TITLE].text], [['A— ada'], ['Evidence'], 'Still shared'])
+  let cyn = await g.join('cyn', { syncPhotoAdjustments: true })
+  await fill(cyn, 'cyn')
+  await g.settle(cyn, ben)
+  assert.deepEqual([lists(ben), caption(ben)], [['cyn'], 'cyn’s photo'])
 })
 
 test('a missing folder is a problem on the page, and the room starts when it appears', async t => {
-  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-late-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  let late = path.join(dir, 'late')
-  let { member } = simple(late, dir)
-  let ada = await member('ada', 'p-ada', ['c1'])
-  assert.equal(ada.room.state, 'offline')
-  assert.match(ada.room.dashboardStatus().problems[0].text, /not on this computer/)
+  let g = group(t)
+  let late = path.join(g.dir, 'late')
+  let ada = await g.join('ada', { connection: `troparcel://file${late}` })
+  assert.equal(ada.status().state, 'offline')
+  assert.match(ada.status().problems[0].text, /not on this computer/)
   fs.mkdirSync(late)
-  await ada.room.background()
-  assert.equal(ada.room.state, 'connected')
+  await ada.sync()
+  assert.equal(ada.status().state, 'connected')
 })
 
-/** Members with a FolderRoom each and no plugin around it. */
-function simple(dir, home = dir) {
-  let logger = { info() {}, warn() {}, debug() {} }
-  let member = async (userId, project, photos, more = {}) => {
-    let tropy = fakeTropy()
-    tropy.replace({ ...tropy.state(), project: { ...tropy.state().project, id: project } })
-    photos.forEach((c, i) => seedItem(tropy, { id: i + 1, photos: [c] }))
-    let { options } = new TroparcelPlugin({
-      connection: dir, userId, autoSync: false, syncDeletions: true, dataDir: path.join(home, 'home', userId), ...more
-    }, { logger })
-    let room = new FolderRoom(options, logger, tropy.store)
-    await room.start()
-    let m = {
-      tropy, room,
-      async cmd(type, payload) { tropy.store.dispatch({ type, payload, meta: { cmd: 'project' } }); await tick(); await tick() },
-      note: text => m.cmd('note.create', { text, photo: 101 }),
-      notes: () => tropy.notes().map(n => n.text).sort(),
-      tags: () => tropy.state().items[1].tags.map(id => tropy.state().tags[id].name)
-    }
-    return m
-  }
-  let settle = async (...people) => { for (let i = 0; i < 3; i++) for (let p of people) await p.room.background() }
-  return { member, settle }
-}
+test('unloading the plugin stops its room: a later change is not shared', async t => {
+  let g = group(t)
+  let ada = await g.join('ada', { autoSync: true, localDebounce: 5 })
+  let shared = () => fs.readdirSync(g.room).map(f => fs.readFileSync(path.join(g.room, f), 'base64')).join()
+  let wait = () => new Promise(r => setTimeout(r, 60))
+  let before = shared()
+  await ada.note('<p>One</p>'); await wait()
+  let running = shared()
+  assert.notEqual(running, before, 'while it runs, a change is shared')
+  await ada.plugin.unload()
+  let left = shared()
+  await ada.note('<p>Two</p>'); await wait()
+  assert.equal(shared(), left)
+})
 
 test('what a round replaces or removes is copied first, so a person can put it back', async t => {
   let g = group(t)

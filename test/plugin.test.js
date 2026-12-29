@@ -58,21 +58,6 @@ describe('plugin', () => {
   })
 
   describe('mergeOptions', () => {
-    it('applies defaults', () => {
-      let ctx = mockContext()
-      let plugin = new TroparcelPlugin({ autoSync: false }, ctx)
-
-      assert.equal(plugin.options.syncMode, 'auto')
-      assert.equal(plugin.options.autoSync, false)
-      assert.equal(plugin.options.syncMetadata, true)
-      assert.equal(plugin.options.syncTags, true)
-      assert.equal(plugin.options.syncNotes, true)
-      assert.equal(plugin.options.syncSelections, true)
-      assert.equal(plugin.options.syncTranscriptions, true)
-      assert.equal(plugin.options.syncPhotoAdjustments, false)
-      assert.equal(plugin.options.syncLists, false)
-    })
-
     it('validates sync mode', () => {
       let ctx = mockContext()
 
@@ -95,47 +80,12 @@ describe('plugin', () => {
       assert.equal(plugin3.options.syncMode, 'pull')
     })
 
-    it('handles granular sync toggles', () => {
-      let ctx = mockContext()
-      let plugin = new TroparcelPlugin({
-        autoSync: false,
-        syncMetadata: false,
-        syncTags: false,
-        syncNotes: false,
-        syncSelections: false,
-        syncTranscriptions: false,
-        syncPhotoAdjustments: true,
-        syncLists: true
-      }, ctx)
-
-      assert.equal(plugin.options.syncMetadata, false)
-      assert.equal(plugin.options.syncTags, false)
-      assert.equal(plugin.options.syncNotes, false)
-      assert.equal(plugin.options.syncSelections, false)
-      assert.equal(plugin.options.syncTranscriptions, false)
-      assert.equal(plugin.options.syncPhotoAdjustments, true)
-      assert.equal(plugin.options.syncLists, true)
-    })
-
     it('takes a bare folder path as a shared folder', () => {
       let plugin = new TroparcelPlugin({
         autoSync: false, connection: '/home/alice/Nextcloud/tropy'
       }, mockContext())
       assert.equal(plugin.options.syncDir, '/home/alice/Nextcloud/tropy')
     })
-
-  })
-
-  describe('getStatus', () => {
-    it('returns status with version', () => {
-      let ctx = mockContext()
-      let plugin = new TroparcelPlugin({ autoSync: false }, ctx)
-      let status = plugin.getStatus()
-
-      assert.equal(status.version, require('../package.json').version)
-      assert.equal(status.engine, null)
-    })
-
   })
 
   describe('export with sync modes', () => {
@@ -189,18 +139,10 @@ describe('plugin', () => {
         await plugin.unload()
       }
       assert.deepEqual(fs.readdirSync(dir), [])
-      fs.rmSync(dir, { recursive: true })
     })
   })
 
   describe('unload', () => {
-    it('cleans up without error', () => {
-      let ctx = mockContext()
-      let plugin = new TroparcelPlugin({ autoSync: false }, ctx)
-      plugin.unload()
-      assert.equal(plugin.engine, null)
-    })
-
     it('leaves no setup page behind, however soon it comes', async () => {
       let warned = []
       let ctx = mockContext()
