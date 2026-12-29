@@ -15,6 +15,14 @@ const { Signer, RoomKey } = require('../../src/folder-room/keys')
 const KEY = RoomKey.generate()
 const MINUTE = 60 * 1000
 const fileOf = (r, p) => path.join(r.dir, 'room', p.sync.folder.own)
+/** This computer's record as it is now; the function returned puts it back. */
+function recordOf(r, p) {
+  let files = ['', '.log'].map(end => path.join(r.dir, `${p.me}.state${end}`)).filter(f => fs.existsSync(f)).map(f => [f, fs.readFileSync(f)])
+  return () => {
+    fs.rmSync(path.join(r.dir, `${p.me}.state.log`), { force: true })
+    for (let [f, bytes] of files) fs.writeFileSync(f, bytes)
+  }
+}
 const problems = p => p.sync.folder.problems().join('\n')
 /** Sign and write a file as anyone with their own key could. */
 async function forge(r, who, name, { roomKey = null, rev = Date.now(), entries = {}, items = {}, file = `${name}-forged.troparcel`, ...more } = {}) {
@@ -222,10 +230,9 @@ test('my record put back from a backup loses nothing for anyone', async t => {
   let r = room(t)
   let ada = r.join('ada'), ben = r.join('ben')
   await ada.note('<p>A</p>'); await ada.field('Old'); await r.settle()
-  let state = fs.readFileSync(path.join(r.dir, 'ada.state'))
+  let putBack = recordOf(r, ada)
   await ada.note('<p>B</p>'); await ada.field('New'); await r.settle()
-  fs.writeFileSync(path.join(r.dir, 'ada.state'), state)
-  ada.restart(); await r.settle()
+  putBack(); ada.restart(); await r.settle()
   assert.deepEqual([ada.notes(), ben.notes()], [['A', 'B'], ['A— ada', 'B— ada']])
   assert.deepEqual([ada.title(), ben.title()], ['New', 'New'])
   await ada.field('Newest'); await r.settle()
@@ -551,9 +558,9 @@ test('an edit still arrives after a crash between a change in Tropy and its reco
   let r = room(t)
   let ada = r.join('ada'), ben = r.join('ben')
   await ada.note('<p>v1</p>'); await r.settle()
-  let record = fs.readFileSync(path.join(r.dir, 'ben.state'))
+  let putBack = recordOf(r, ben)
   ada.rewrite('v2'); await ada.round(); await ben.round()
-  fs.writeFileSync(path.join(r.dir, 'ben.state'), record); ben.restart(); await r.settle()
+  putBack(); ben.restart(); await r.settle()
   ada.rewrite('v3'); await r.settle()
   assert.deepEqual(ben.notes(), ['v3— ada'])
 })
