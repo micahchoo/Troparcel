@@ -565,6 +565,9 @@ class StoreAdapter {
     }
   }
 
+  /** Is an import running, whoever started it? */
+  isImporting() { return isRunning(this._getState(), /^item\.import$/) }
+
   /** Does the field hold exactly this value? */
   holds(id, prop, { text, type }, s = this._getState()) {
     let now = s.metadata[id] && s.metadata[id][prop]
@@ -573,8 +576,7 @@ class StoreAdapter {
 
   /** Resolves when Tropy is saving no fields: what it shows until then, it may take back. */
   whenSaved() {
-    let saving = () => Object.values(runningCommands(this._getState()))
-      .some(a => /^metadata\.(save|restore)$/.test(String((a && a.type) || a)))
+    let saving = () => isRunning(this._getState(), /^metadata\.(save|restore)$/)
     if (!saving()) return Promise.resolve()
     return new Promise((resolve, reject) => {
       let unsub = this.store.subscribe(() => {
@@ -857,9 +859,11 @@ function runningCommands(state) {
   return activities.busy || activities
 }
 
-function isLoading(state) {
-  return Object.values(runningCommands(state)).some(a => /load$/i.test(String((a && a.type) || a)))
+function isRunning(state, types) {
+  return Object.values(runningCommands(state)).some(a => types.test(String((a && a.type) || a)))
 }
+
+function isLoading(state) { return isRunning(state, /load$/i) }
 
 /**
  * Select again what was selected (Tropy 1.18). The reducer takes the item

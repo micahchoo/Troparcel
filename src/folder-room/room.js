@@ -139,7 +139,7 @@ class FolderRoom {
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
-  receive() { return this.now({ send: false, receive: true }) }
+  receive() { return this.now({ send: false, receive: true, urgent: true }) }
 
   /** Rounds someone asked for, until the photos have travelled too. Say so if they could not run. */
   async now(what) {
@@ -170,7 +170,7 @@ class FolderRoom {
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || news
-      let retry = this.again || (what.receive && this.sync.due) || this.sync.unfinished
+      let retry = this.again || (what.receive && (this.sync.due || (!!this.photos && this.photos.due))) || this.sync.unfinished
       if (ifChanged && !changed && !retry) {
         if (what.send && this.photos) await this.photos.copy()
         if (typing) return []
