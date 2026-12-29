@@ -609,7 +609,7 @@ for (let slow of ['the item', 'the added photo']) {
     await rounds(ada, ben)
     assert.deepEqual(itemsOf(ben), [[a.md5.slice(0, 4), `${b.md5.slice(0, 4)} on b— ada`]])
     await ben.restart(); await rounds(ben, ada)
-    assert.deepEqual([itemsOf(ben).length, itemsOf(ada).length, imports], [1, 1, slow === 'the item' ? 2 : 1])
+    assert.deepEqual([itemsOf(ben).length, itemsOf(ada).length, imports], [1, 1, 1])
   })
 }
 
@@ -887,6 +887,72 @@ test('a new member gets an item and what others added to it in one go, whoever�
   let ben = g.join('ben')
   await ben.start()
   assert.deepEqual(itemsOf(ben), [[a, b].map(p => p.md5.slice(0, 4))])
+})
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
+  test(`${kind} room: a new member’s Tropy imports an item and its later photos at once, without those that are not here yet`, async t => {
+    let g = group(t, { roomKey })
+    let [a, b, c, d] = ['a', 'b', 'c', 'd'].map(g.photo)
+    let ada = g.join('ada', [[a]]), ben = g.join('ben')
+    await ada.start()
+    for (let p of [b, c, d]) { await add(ada, [p]); await rounds(ada) }
+    fs.renameSync(c.shared, `${c.shared}.late`)
+    let sent = []
+    let { dispatch } = ben.tropy.store
+    ben.tropy.store.dispatch = x => { sent.push(x.type); return dispatch(x) }
+    await ben.start()
+    let names = () => itemsOf(ben).map(([first, ...more]) => [first, more.sort()].flat().map(p => p.slice(0, 4)))
+    let [m, n, o, q] = [a, b, c, d].map(p => p.md5.slice(0, 4))
+    assert.deepEqual(names(), [[m, ...[n, q].sort()]])
+    assert.deepEqual(sent.filter(type => type.startsWith('item.')), ['item.import'])
+    assert.deepEqual([ben.waiting(), ben.room.dashboardStatus().recent[0].text], [1, 'ada added an item and added 2 photos'])
+    fs.renameSync(`${c.shared}.late`, c.shared)
+    await rounds(ben)
+    assert.deepEqual(names(), [[m, ...[n, o, q].sort()]])
+  })
+}
+
+test('what Tropy refused with its later photos is tried without them', async t => {
+  let g = group(t)
+  let [a, b] = ['a', 'b'].map(g.photo)
+  let ada = g.join('ada', [[a]]), ben = g.join('ben')
+  await ada.start(); await add(ada, [b]); await rounds(ada)
+  ben.tropy.fails = x => x.type === 'item.import' && x.payload.data.length === 1 && x.payload.data[0]['https://tropy.org/v1/tropy#photo'][0]['@list'].length > 1 ? 'no' : null
+  await ben.start(); await ben.room.receive(); await rounds(ben)
+  assert.deepEqual(itemsOf(ben), [[a.md5.slice(0, 4), `${b.md5.slice(0, 4)} on b— ada`]])
+})
+
+test('an item that I delete while photos arrive gets none of those that are still to come', async t => {
+  let g = group(t)
+  let N = 25
+  let fronts = Array.from({ length: N }, (_, i) => g.photo(`front ${i}`)), backs = Array.from({ length: N }, (_, i) => g.photo(`back ${i}`))
+  let ada = g.join('ada', fronts.map(p => [p])), ben = g.join('ben')
+  await ada.start(); await ben.start(); await rounds(ada, ben)
+  let s = ada.tropy.state()
+  let photos = { ...s.photos }, items = { ...s.items }
+  backs.forEach((p, i) => {
+    let id = 9000 + i, item = i + 1
+    photos[id] = { id, item, checksum: p.md5, page: 0, path: p.file, filename: `${p.name}.jpg`, protocol: 'file', notes: [], selections: [], transcriptions: [] }
+    items[item] = { ...items[item], photos: [...items[item].photos, id] }
+  })
+  ada.tropy.replace({ ...s, photos, items }); await ada.sync()
+  let imports = 0, gone = null
+  let { dispatch } = ben.tropy.store
+  ben.tropy.store.dispatch = x => {
+    if (x.type === 'item.import' && ++imports === 2) { // some are here, some are not: the last ones come with the third
+      let sent = JSON.stringify(x.payload)
+      let here = Object.values(ben.tropy.state().photos).map(p => p.checksum)
+      gone = backs.findIndex(p => !sent.includes(p.md5) && !here.includes(p.md5))
+      let { item } = Object.values(ben.tropy.state().photos).find(p => p.checksum === fronts[gone].md5)
+      dispatch({ type: 'item.delete', payload: [item], meta: { cmd: 'project' } })
+    }
+    return dispatch(x)
+  }
+  await rounds(ben)
+  assert.ok(gone >= 0)
+  let live = itemsOf(ben, i => !i.deleted)
+  assert.deepEqual([live.length, live.filter(i => i.length === 2).length], [N - 1, N - 1])
+  assert.ok(!Object.values(ben.tropy.state().photos).some(p => p.checksum === backs[gone].md5))
 })
 
 test('a photo that is in two items does not bring the second one’s photos into the first', async t => {

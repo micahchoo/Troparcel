@@ -309,8 +309,11 @@ class StoreAdapter {
   async importItems(nodes, names) {
     let want = new Set(names)
     let keepView = this._keepView()
+    let counted = null // Tropy tells ten things for each item, and there may be thousands of photos to count
     await this._command(this._cmd(ITEM.IMPORT, { data: nodes }), s => {
       keepView(s)
+      if (s.photos === counted) return false
+      counted = s.photos
       let found = 0
       for (let p of Object.values(s.photos)) if (want.has(photoName(p))) found++
       return found >= names.length

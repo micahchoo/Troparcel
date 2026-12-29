@@ -190,6 +190,7 @@ class Photos {
       if (added.length) await this.join()
       batch = []
     }
+    let later = laterPhotos(missing.filter(({ key }) => !this.failed.has(key))) // what failed goes alone: it may be the trouble
     for (let item of missing) {
       let { photos } = item.record
       if (!isMissing(item.record)) continue // another member describes it too
@@ -211,6 +212,14 @@ class Photos {
       }
       if (lacks.length) { this.lacking.push(lacks); continue }
       for (let p of photos) here.add(photoName(p))
+      // What was added to it later comes with it, if it is here in full: then nothing needs joining
+      for (let more of later.get(item) || []) {
+        if (this.stopped || Date.now() >= end) break
+        let { photos } = more.record
+        if (!isMissing(more.record) || (await this.fetch(photos, there).catch(() => photos)).length) continue // the loop comes to it
+        for (let p of photos) here.add(photoName(p))
+        item = { ...item, record: { ...item.record, photos: [...item.record.photos, ...photos] }, files: [...item.files, ...more.files], more: [...(item.more || []), more] }
+      }
       batch.push(item)
       if (batch.length < BATCH && Date.now() < next) continue
       await flush()
@@ -222,7 +231,15 @@ class Photos {
 
   /** The first item here with one of these photos. Not one in the trash: nobody sees it, and Tropy 1.18 joins nothing to it. */
   find(names) {
-    return this.adapter.getAllItemsFull().find(i => !i.deleted && i.photo.some(p => names.includes(photoName(p))))
+    let { items, photos } = this.adapter._getState()
+    if (!this.index || this.index.items !== items || this.index.photos !== photos) { // asked for each added photo, in a project of thousands
+      let live = this.adapter.getAllItemsFull().filter(i => !i.deleted)
+      let first = new Map() // photo → the number of its item in `live`
+      live.forEach((item, n) => { for (let p of item.photo) if (!first.has(photoName(p))) first.set(photoName(p), n) })
+      this.index = { items, photos, live, first }
+    }
+    let { live, first } = this.index
+    return live[Math.min(...names.map(name => first.get(name) ?? Infinity))]
   }
 
   /** Put imported photos in the item they were added to. Photos this person moved since stay where they are. */
@@ -255,7 +272,8 @@ class Photos {
     if (!batch.length) return []
     try {
       await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(photoName)))
-      return batch.map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by }))
+      return batch.flatMap(item => [item, ...(item.more || [])])
+        .map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by }))
     } catch (err) {
       this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)
       for (let { key, record } of batch) {
@@ -350,6 +368,20 @@ class Photos {
     this.failed.add(key)
     this.logger.warn(`Troparcel: ${text}`)
   }
+}
+
+/** For each item, what was added to it later: item → entries. */
+function laterPhotos(missing) {
+  let later = new Map()
+  let itemOf = new Map() // photo → its item
+  for (let entry of missing) { // whole items first
+    let { photos, with: others } = entry.record
+    let item = others ? others.map(name => itemOf.get(name)).find(Boolean) : entry
+    if (!item) continue
+    if (others) later.set(item, [...(later.get(item) || []), entry])
+    for (let p of photos) if (!itemOf.has(photoName(p))) itemOf.set(photoName(p), item)
+  }
+  return later
 }
 
 const exists = file => fs.promises.access(file).then(() => true, () => false)
