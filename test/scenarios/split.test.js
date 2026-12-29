@@ -242,6 +242,15 @@ test('a title Tropy made from a file name is nobody’s edit after a merge', asy
   assert.deepEqual([ada.see(), ben.see(), ada.sync.differences], [{ 'a+b': 'Both' }, { 'a+b': 'Both' }, []])
 })
 
+test('a typed title wins over the file name of the item it was merged into', async t => {
+  let r = group(t)
+  let ada = r.join('ada', [['a'], ['b']]), ben = r.join('ben', [['a'], ['b']])
+  for (let m of [ada, ben]) { let s = m.tropy.state(); m.tropy.replace({ ...s, metadata: { ...s.metadata, 2: { id: 2, [TITLE]: { text: 'b', type } } } }) }
+  await ada.title('a', 'Typed'); await r.settle()
+  await ada.merge('a', 'b'); await ben.merge('b', 'a'); await r.settle()
+  assert.deepEqual([ada.see(), ben.see()], [{ 'a+b': 'Typed' }, { 'a+b': 'Typed' }])
+})
+
 test('a split that is undone: the later title of the whole arrives, and an older one does not', async t => {
   let [r, ada, ben] = await shared(t, ['a', 'b', 'c'], 'ben')
   let undo = await ada.split('a'); await ada.title('b', 'Part b'); await r.settle()

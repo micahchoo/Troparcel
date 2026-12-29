@@ -233,14 +233,21 @@ function regroup({ me, known, local, former, canon }) {
       }
     }
   }
+  /** Did photos come to this item, or did it come from another, since my last file? */
+  let isNew = (key, list) => {
+    let item = itemPhoto(key), was = named.get(item)
+    if (list.every(e => e.moved)) return true
+    let had = former && [was, ...(former[was] || [])]
+    return !!had && [...local.items].some(([photo, rep]) => rep === item && !had.includes(photo))
+  }
   let result = new Map()
   for (let [key, list] of found) {
     let isChanged = changed.has(itemPhoto(key))
     let v = local.shared.get(key)
-    let now = isChanged || list[0].moved || list.length > 1 ? digest(kindOf(key), v) : null
+    let now = isChanged || list[0].moved || list.length > 1 || (v && v.auto) ? digest(kindOf(key), v) : null
     // Of several that are one item now, the one Tropy shows: another would make it look like an edit
     let shown = list.filter(({ k }) => k.seen === now)
-    if (now !== null && !shown.length && v && v.auto && list.every(e => e.moved)) continue // its file-name title came with it
+    if (now !== null && !shown.length && v && v.auto && itemPhoto(key) && isNew(key, list)) continue // the file-name title came with a photo
     let [{ k }] = (shown.length ? shown : list).sort((a, b) => b.k.at - a.k.at)
     // Its author said it of the item as it was, and may say it of none like this one: from now on I do
     if (isChanged && shown.length) k = { ...k, by: me, v: v ? { ...v, auto: undefined } : null, src: k.seen }

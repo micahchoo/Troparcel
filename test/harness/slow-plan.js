@@ -129,7 +129,14 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
       let k = best(asShown)
       known.set(key, { ...k, by: me, src: k.seen, v: v ? { ...v, auto: undefined } : null })
     } else if (asShown.length) known.set(key, best(asShown))
-    else if (!(v && v.auto) || all.some(w => w.from === key)) known.set(key, best(all))
+    else {
+      let first = was.filter(w => !w.copy && placeOf(w.key) === placeOf(key)).pop()
+      let from = first && placeOf(first.from).slice(2)
+      let had = first && [from, ...((former || {})[from] || [])]
+      let joined = former && had && [...local.items.keys()].some(p => `i:${local.items.get(p)}` === placeOf(key) && !had.includes(p))
+      let isNew = placeOf(key).startsWith('i:') && (joined || all.every(w => w.from !== key))
+      if (!(v && v.auto && isNew)) known.set(key, best(all))
+    }
   }
   /** Mine, and not in this Tropy: it must stay in my file, or others would delete it. */
   let park = (key, r) => { if (r && r.by === me && !known.has(key)) known.set(key, { by: me, at: r.at, v: r.v, on: r.v ? r.v.on : undefined, parked: true }) }
