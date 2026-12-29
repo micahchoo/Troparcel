@@ -604,3 +604,35 @@ test('a clock set back a year does not hold changes back', async t => {
   await ada.note('<p>B</p>'); await r.settle()
   assert.ok(ben.notes().includes('B— ada'))
 })
+
+test('a key that was half written when Tropy stopped does not shut its owner out', t => {
+  let r = room(t)
+  let keys = path.join(r.dir, 'new-keys')
+  let write = fs.writeFileSync
+  t.mock.method(fs, 'writeFileSync', (file, body, options) => {
+    write(file, body.slice(0, 40), options)
+    throw new Error('no space left')
+  })
+  assert.throws(() => Signer.load(keys, 'ada'), /no space left/)
+  t.mock.restoreAll()
+  let { key } = Signer.load(keys, 'ada')
+  assert.equal(Signer.load(keys, 'ada').key, key)
+  assert.equal(fs.readdirSync(keys).length, 1)
+})
+
+test('two windows that make the same person’s key at once use one key', t => {
+  for (let links of [true, false]) {
+    let r = room(t)
+    let keys = path.join(r.dir, 'new-keys')
+    let other = null
+    let link = fs.linkSync
+    t.mock.method(fs, 'linkSync', (from, to) => {
+      if (!other) { other = 'on its way'; other = Signer.load(keys, 'ada').key }
+      if (!links) throw Object.assign(new Error('not supported'), { code: 'EPERM' })
+      return link(from, to)
+    })
+    assert.equal(Signer.load(keys, 'ada').key, other)
+    assert.equal(Signer.load(keys, 'ada').key, other)
+    t.mock.restoreAll()
+  }
+})

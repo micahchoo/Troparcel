@@ -38,6 +38,8 @@
 - Fixed: after a lost record, your notes on regions were doubled.
 - Fixed: a computer without a photo could not sync at all if you had a note on a
   region of that photo.
+- Fixed: when Tropy stopped, or the disk was full, while your key was made, you
+  could never share under that name.
 - Fixed: in Tropy 1.17, a colleague's note on a region was put on whatever photo
   you were looking at, or nowhere.
 - A Tropy project put back from a backup takes the group's newer work, instead of
@@ -51,7 +53,7 @@
 - The setup page says when each person last shared.
 - An item received in a project room keeps the title Tropy made from its file
   name.
-- **Ready for Tropy 1.18**, checked against its source: a note that arrives does
+- **Ready for Tropy 1.18**, tested in its beta 10: a note that arrives does
   not move your view, sync waits for the project to load, and a command that
   fails is reported at once.
 - Fixed: while notes arrived, Tropy took back most of what you clicked. They
