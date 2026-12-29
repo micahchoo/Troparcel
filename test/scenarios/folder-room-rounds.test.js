@@ -168,6 +168,45 @@ test('a field Tropy cannot save is tried less and less often, with no rounds in 
   assert.equal(ben.titled(), 'Letter')
 })
 
+test('a note Tropy could not make is tried at every look until it is here', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  let broken = true
+  ben.tropy.fails = a => broken && a.type === 'note.create' ? 'SQLITE_BUSY' : null
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  for (let i = 0; i < 4; i++) await ben.sync()
+  assert.deepEqual(ben.notes(), [])
+  broken = false
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+  await ben.sync(); await ben.sync()
+  ben.rounds()
+  await ben.sync()
+  assert.equal(ben.rounds(), 0)
+})
+
+test('a restore that was interrupted is finished by the next look', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.note('<p>Draft</p>'); await ada.sync()
+  let backup = ada.tropy.state()
+  await new Promise(r => setTimeout(r, 2100)) // Tropy keeps some times in whole seconds
+  ada.tropy.edit(ada.tropy.notes()[0].id, '<p>Final</p>'); await ada.sync()
+  await ada.room.stop()
+  // The disk fails while the project put back from a backup is brought up to date
+  let { writeFileSync } = fs, full = true
+  t.mock.method(fs, 'writeFileSync', (file, ...args) => {
+    if (full && String(file).startsWith(path.join(g.dir, 'home-ada', 'rooms'))) throw new Error('ENOSPC')
+    return writeFileSync(file, ...args)
+  })
+  let again = await g.join('ada', { tropy: fakeTropy(backup) })
+  assert.deepEqual(again.notes(), ['Draft'])
+  full = false
+  await again.sync()
+  assert.deepEqual(again.notes(), ['Final'])
+})
+
 test('a note that Tropy saves needs no round, but the time is written down', async t => {
   let g = group(t)
   let ada = await g.join('ada')

@@ -160,7 +160,7 @@ class FolderRoom {
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || news
-      let retry = this.again || (what.receive && this.sync.due)
+      let retry = this.again || (what.receive && this.sync.due) || this.sync.unfinished
       if (ifChanged && !changed && !retry) {
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
@@ -284,8 +284,15 @@ class FolderRoom {
     })
   }
 
-  /** Items others wrote about whose photos are not in this project. */
+  /** The setup page asks every 2 s; only a round changes the answer. */
   unmatched() {
+    let { waiting } = this.sync // each round makes a new one
+    if (!this.counted || this.counted.waiting !== waiting) this.counted = { waiting, answer: this.countUnmatched() }
+    return this.counted.answer
+  }
+
+  /** Items others wrote about whose photos are not in this project. */
+  countUnmatched() {
     let places = [...this.sync.waiting].filter(p => p.startsWith('i:'))
     if (this.sync.photos) places = []
     let examples = places.slice(0, 5).map(place => {

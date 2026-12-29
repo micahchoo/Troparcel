@@ -69,7 +69,7 @@ function recognise(known, local) {
   let here = new Map(local.owned.map(e => [`${e.kind} ${e.id}`, e]))
   let strangers = []
   for (let [key, k] of known) {
-    if (k.id == null || k.parked) continue
+    if (k.id == null || k.parked || k.coming) continue
     let at = `${kindOf(key)} ${k.id}`
     let e = here.get(at)
     if (!e) {
@@ -86,6 +86,27 @@ function recognise(known, local) {
 }
 
 /**
+ * Tropy may close while something is being made in it, before its id is written
+ * down. Taken for new, it would get no later change of its author's, or go out
+ * as this person's own work. So: look what became of it.
+ */
+function arrived(known, local) {
+  let ids = new Map([...known].map(([key, k]) => [`${kindOf(key)} ${k.id}`, key]))
+  let result = new Map()
+  for (let [key, { coming, ...k }] of known) {
+    let kind = kindOf(key)
+    let isIts = e => e.kind === kind && (ids.get(`${kind} ${e.id}`) || key) === key
+    if (!coming || local.owned.some(e => isIts(e) && e.id === k.id)) { result.set(key, k); continue } // not begun
+    let made = local.owned.find(e => isIts(e) && (e.source === key.slice(kind.length + 1) || sameThing(kind, e.v, coming, k.by)))
+    if (made) {
+      ids.set(`${kind} ${made.id}`, key)
+      result.set(key, { ...k, id: made.id, on: coming.on, seen: digest(kind, made.v), src: digest(kind, coming) })
+    } // else the old one is gone and the new one was not made: make it
+  }
+  return result
+}
+
+/**
  * @param me      this member's id
  * @param local   { shared: Map key → value, owned: [{ kind, id, v }], items: Map checksum → rep }
  *                `rep` is the checksum that stands for the item: its smallest.
@@ -96,6 +117,8 @@ function recognise(known, local) {
  *                wrote it. v: only on my own entries, and what my file holds.
  *                parked: mine, but not in this Tropy (yet): kept in my file.
  *                gone: deleted here (recognise).
+ *                coming: the version that was being made here when we last wrote
+ *                this down (arrived).
  * @param files   [{ name, entries: { key: { at, v } }, items: { rep: [checksum] } }]
  * @param restore my own file may hold work this computer has no record of: bring it back
  * @param old     this Tropy project is older than what the group knows (put back from
@@ -119,7 +142,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     return rep ? key.replace(place, `i:${rep}`) : key
   }
   let parked = {}
-  for (let [key, k] of before) {
+  for (let [key, k] of arrived(before, local)) {
     if (k.parked) { parked[key] = { at: k.at, v: k.v }; continue }
     let c = canon(key)
     if (!known.has(c) || known.get(c).at < k.at) known.set(c, k)
@@ -140,7 +163,9 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     for (let [raw, e] of Object.entries(entries)) {
       let key = canon(raw, items)
       let now = theirs.get(key)
-      if (!now || e.at > now.at || (e.at === now.at && name > now.by)) theirs.set(key, { ...e, by: name })
+      // Everyone must see the same one of those that tie; a tag someone adds beats one that others remove
+      let wins = now && (kindOf(key) === 'field' || !e.v === !now.v ? name > now.by : !!e.v)
+      if (!now || e.at > now.at || (e.at === now.at && wins)) theirs.set(key, { ...e, by: name })
     }
   }
 
