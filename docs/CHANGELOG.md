@@ -24,6 +24,12 @@
   that version for ever: later edits did not come, and a deleted note stayed. In
   a project just put back from a backup, a note of yours could be deleted for
   everyone.
+- Fixed: an invite to a folder with brackets, quotes or a Windows network path in
+  its name was cut or misread, and so was one pasted with curly quotes.
+- Fixed: a new room could connect to a folder of the same name in another sync
+  app.
+- Fixed: the installer replaced Tropy's plugin settings when it could not read
+  them. It now stops and changes nothing.
 - Fixed: in Tropy 1.17, a colleague's note on a region was put on whatever photo
   you were looking at, or nowhere.
 - A Tropy project put back from a backup takes the group's newer work, instead of

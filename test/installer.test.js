@@ -39,6 +39,18 @@ test('keeps an existing entry and its name, backs up the old plugin, fills in wh
   assert.match(backups[0], /^troparcel-5\.0\.0-/)
 })
 
+test('settings it cannot read are left alone, and nothing is installed in any Tropy', () => {
+  for (let body of ['[{ "plugin": "csv", "options": { "a": 1 } },]', '{ "plugin": "csv" }']) {
+    let h = home()
+    fs.mkdirSync(path.join(h, '.config', 'tropy', 'plugins'), { recursive: true })
+    let file = path.join(h, '.config', 'tropy', 'plugins', 'config.json')
+    fs.writeFileSync(file, body)
+    assert.throws(() => install({ home: h, env: {} }), err => err.message.includes(file))
+    assert.equal(fs.readFileSync(file, 'utf8'), body)
+    for (let [, plugins] of tropys(h, {})) assert.ok(!fs.existsSync(path.join(plugins, 'troparcel')), plugins)
+  }
+})
+
 test('says what to do when Tropy is not installed', () => {
   let h = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'))
   assert.throws(() => install({ home: h, env: {} }), /found no Tropy on this computer/)
