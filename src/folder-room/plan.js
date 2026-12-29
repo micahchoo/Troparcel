@@ -51,13 +51,32 @@ const plain = html => String(html).replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' '
 /** A member's name: their id is `<name>~<project>`, one per project they share. */
 const nameOf = id => id.replace(/~[^~]*$/, '')
 
-/** Same thing made on two computers, or received here before our record was lost. */
-function sameThing(kind, mine, theirs, by) {
-  if (mine.on !== theirs.on) return false
-  if (kind !== 'note') return digest(kind, mine) === digest(kind, theirs)
-  let a = plain(mine.html)
-  let b = plain(theirs.html)
-  return a === b || a === `${b} — ${nameOf(by)}`
+/**
+ * Same thing made on two computers, or received here before our record was lost?
+ * One thing is compared with many, so what it says is read once.
+ */
+function comparer() {
+  let read = new Map()
+  let content = (kind, v) => {
+    if (!read.has(v)) read.set(v, kind === 'note' ? plain(v.html) : digest(kind, v))
+    return read.get(v)
+  }
+  return (kind, mine, theirs, by) => {
+    if (mine.on !== theirs.on) return false
+    let a = content(kind, mine)
+    let b = content(kind, theirs)
+    return a === b || (kind === 'note' && a.length > b.length && a === `${b} — ${nameOf(by)}`)
+  }
+}
+
+/** Finds the first of `things` under a key that is still `left`, without looking at them all. */
+function finder(things, left, keyOf) {
+  let lists = new Map()
+  for (let e of things) {
+    let list = lists.get(keyOf(e))
+    if (list) list.push(e); else lists.set(keyOf(e), [e])
+  }
+  return (key, fits = () => true) => (lists.get(key) || []).find(e => left.has(e) && fits(e))
 }
 
 /**
@@ -194,17 +213,27 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
   }
 
   // --- What only its author changes
-  let unclaimed = local.owned.filter(e => !knownIds.has(`${e.kind} ${e.id}`))
+  // A joining project may hold tens of thousands of these, and Tropy's window
+  // waits for this: look things up, never search through all of them.
+  let unclaimed = new Set(local.owned.filter(e => !knownIds.has(`${e.kind} ${e.id}`)))
+  let bySource = finder([...unclaimed].filter(e => e.source), unclaimed, e => `${e.kind} ${e.source}`)
+  let byPlace = finder(unclaimed, unclaimed, e => `${e.kind} ${e.v.on}`)
+  let sameThing = comparer()
+  let created = new Set() // the selections this round creates
+  let create = (key, r) => {
+    ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
+    if (kindOf(key) === 'selection') created.add(`s:${key.slice(10)}`)
+  }
+  let underMine = new Set([...known.values()].filter(k => k.by === me).map(k => k.on)) // where my notes and transcriptions sit
   for (let kind of OWNED) {
     for (let [key, r] of theirs) {
       if (kindOf(key) !== kind || r.v == null) continue
       let k = known.get(key)
-      let uuid = key.slice(kind.length + 1)
       if (k && k.by !== me && !here.has(`${kind} ${k.id}`)) {
         // Replaced here, and closed before that was written down: this is it.
-        let i = unclaimed.findIndex(e => e.kind === kind && e.source === uuid)
-        if (i >= 0) {
-          let [e] = unclaimed.splice(i, 1)
+        let e = bySource(key)
+        if (e) {
+          unclaimed.delete(e)
           here.set(`${kind} ${e.id}`, e)
           known.set(key, k = { ...k, gone: undefined, id: e.id, seen: digest(kind, e.v), src: null })
         }
@@ -220,21 +249,19 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
       let state = placeState(r.v.on)
       if (state === 'absent') {
         // It may sit on a selection that this same round creates
-        if (r.v.on.startsWith('s:') && ops.some(o => o.do === 'create' && o.key === `selection ${r.v.on.slice(2)}`)) {
-          ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
-        } else { waiting.add(r.v.on); park(key, r) }
+        if (created.has(r.v.on)) create(key, r)
+        else { waiting.add(r.v.on); park(key, r) }
         continue
       }
       if (state === 'gone') continue
-      let i = unclaimed.findIndex(e => e.kind === kind && e.source === uuid)
-      if (i < 0) i = unclaimed.findIndex(e => e.kind === kind && sameThing(kind, e.v, r.v, r.by))
-      if (i >= 0) {
-        let [e] = unclaimed.splice(i, 1)
+      let e = bySource(key) || byPlace(`${kind} ${r.v.on}`, e => sameThing(kind, e.v, r.v, r.by))
+      if (e) {
+        unclaimed.delete(e)
         known.set(key, {
           by: r.by, at: r.at, id: e.id, on: r.v.on, seen: digest(kind, e.v), src: digest(kind, r.v), ...(r.by === me ? { v: r.v } : {})
         })
         if (old && !sameThing(kind, e.v, r.v, r.by)) ops.push({ do: 'replace', key, id: e.id, v: r.v, by: r.by, at: r.at })
-      } else ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
+      } else create(key, r)
     }
 
     for (let [key, k] of [...known]) {
@@ -246,13 +273,13 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
         else if (!e && shareDeletions && placeState(k.on) !== 'absent') known.delete(key)
       } else if (!theirs.has(key) && authors.has(k.by)) {
         // Its author's file no longer holds it: they deleted it.
-        let mineOnIt = kind === 'selection' && [...known].some(([, o]) => o.by === me && o.on === `s:${key.slice(10)}`)
+        let mineOnIt = kind === 'selection' && underMine.has(`s:${key.slice(10)}`)
         if (!e) known.delete(key)
         else if (digest(kind, e.v) === k.seen && !mineOnIt) ops.push({ do: 'delete', key, id: k.id, by: k.by })
       }
     }
 
-    for (let e of unclaimed.filter(e => e.kind === kind && !e.source)) {
+    for (let e of [...unclaimed].filter(e => e.kind === kind && !e.source)) {
       if (kind === 'note' && !plain(e.v.html)) continue
       if (kind === 'transcription' && !e.v.text && !e.v.data) continue
       // `on` names a local selection until that selection has its uuid
