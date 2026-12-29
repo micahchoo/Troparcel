@@ -251,8 +251,15 @@ class FolderRoom {
     })
   }
 
-  /** Items others wrote about whose photos are not in this project. */
+  /** The setup page asks every 2 s; only a round changes the answer. */
   unmatched() {
+    let { waiting } = this.sync // each round makes a new one
+    if (!this.counted || this.counted.waiting !== waiting) this.counted = { waiting, answer: this.countUnmatched() }
+    return this.counted.answer
+  }
+
+  /** Items others wrote about whose photos are not in this project. */
+  countUnmatched() {
     let places = [...this.sync.waiting].filter(p => p.startsWith('i:'))
     if (this.sync.photos) places = []
     let examples = places.slice(0, 5).map(place => {
