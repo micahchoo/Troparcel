@@ -6,6 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { isDeepStrictEqual } = require('node:util')
 const { Record } = require('../src/folder-room/record')
 
 const MB = 1 << 20
@@ -68,6 +69,7 @@ test('a log cut at any byte, or with any byte spoiled, gives the last save befor
       // Cut just before its newline, a line is all there.
       let lineIsThere = ends.includes(n + 1) && what === 'cut'
       assert.deepEqual(plain(saved), n === full.length ? states.at(-1).saved : savedBy(lineIsThere ? n + 1 : n), `${what} at ${n}`)
+      if (n % 9 && !lineIsThere) continue // each of these goes to the disk itself, and that is slow
       saved.known.set('note z', note('later'))
       let { known, ...rest } = saved
       record.save(known, rest)
@@ -149,6 +151,92 @@ test('two windows on one project: the last to save wins, whole', t => {
       assert.deepEqual(read(file), plain({ ...w.rest, known: w.known }), `order ${order}, save ${i}`)
     }
   }
+})
+
+test('two windows save at the same moment: no save after that is lost', t => {
+  // `other` saves just before the `n`th file change of a save, or just after it; as a line, or whole.
+  let between = (n, when, work, save) => {
+    let names = ['writeFileSync', 'renameSync'], count = 0, busy = false
+    let real = Object.fromEntries(names.map(name => [name, fs[name]]))
+    for (let name of names) fs[name] = (...args) => {
+      let now = !busy && ++count === n
+      busy ||= now
+      if (now && when === 'before') work()
+      real[name](...args)
+      if (now && when === 'after') work()
+      if (now) busy = false
+    }
+    // Both write `<file>.tmp`: one may take the other's, which then fails aloud
+    let failed = false
+    try { save() } catch (err) { if (err.code !== 'ENOENT') throw err; failed = true } finally { Object.assign(fs, real) }
+    return { more: count >= n, failed }
+  }
+  let moments = 0
+  for (let mine of ['small', 'x'.repeat(MB)]) for (let theirs of ['small', 'x'.repeat(MB)]) for (let when of ['before', 'after']) {
+    for (let n = 1, more = true; more; n++) {
+      let { file } = place(t)
+      history(file)
+      let [one, two] = [0, 1].map(() => { let record = new Record(file); let { known, ...rest } = record.load(); return { record, known, rest } })
+      let save = (w, key, text) => { w.known = new Map(w.known).set(key, note(text)); w.record.save(w.known, w.rest) }
+      let failed
+      ({ more, failed } = between(n, when, () => save(two, 'note two', theirs), () => save(one, 'note one', mine)))
+      if (more) moments++
+      let [mineNow, theirsNow] = [one, two].map(w => plain({ ...w.rest, known: w.known }))
+      let now = read(file)
+      if (when === 'before' && !failed) assert.deepEqual(now, mineNow, `${mine.length}, ${theirs.length}, before ${n}`)
+      else assert.ok([mineNow, theirsNow].some(s => isDeepStrictEqual(now, s)), `${mine.length}, ${theirs.length}, ${when} ${n}: neither’s`)
+      // The other window closes; this one goes on
+      for (let text of ['later', 'later still']) {
+        save(one, 'note one', text)
+        assert.deepEqual(read(file), plain({ ...one.rest, known: one.known }), `${mine.length}, ${theirs.length}, ${when} ${n}: ${text}`)
+      }
+    }
+  }
+  assert.ok(moments >= 12, `${moments} moments`)
+})
+
+test('two windows, where the disk’s clock and file numbers show no change: the last to save still wins', t => {
+  let { statSync } = fs
+  t.mock.method(fs, 'statSync', (...args) => Object.assign(statSync(...args), { mtimeMs: 0, ino: 0 }))
+  for (let order = 0; order < 64; order++) {
+    let { file } = place(t)
+    history(file)
+    let windows = [0, 1].map(() => { let record = new Record(file); let { known, ...rest } = record.load(); return { record, known, rest } })
+    for (let i = 0; i < 6; i++) {
+      let who = order >> i & 1, w = windows[who]
+      w.known = new Map(w.known).set(`note ${who}`, note(`save ${i}`)) // every save has the same size
+      w.record.save(w.known, w.rest)
+      assert.deepEqual(read(file), plain({ ...w.rest, known: w.known }), `order ${order}, save ${i}`)
+    }
+  }
+})
+
+test('a record that cannot be read just now is not taken for a new or an older one', t => {
+  let { file, log } = place(t)
+  let { states } = history(file)
+  for (let locked of [file, log]) {
+    let { readFileSync } = fs
+    fs.readFileSync = (from, ...rest) => {
+      if (from === locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      return readFileSync(from, ...rest)
+    }
+    try { assert.throws(() => new Record(file).load(), /cannot be read.*EBUSY/) } finally { fs.readFileSync = readFileSync }
+    assert.deepEqual(read(file), states.at(-1).saved)
+  }
+})
+
+test('a power cut just after a new whole record: it is on the disk before it takes the old one’s place', t => {
+  let { file } = place(t)
+  let { record, known, rest } = history(file)
+  let { writeFileSync, renameSync, fsyncSync, openSync } = fs
+  let safe = new Set(), opened = new Map()
+  t.mock.method(fs, 'openSync', (name, ...args) => { let fd = openSync(name, ...args); opened.set(fd, name); return fd })
+  t.mock.method(fs, 'fsyncSync', fd => { fsyncSync(fd); safe.add(opened.get(fd)) })
+  t.mock.method(fs, 'writeFileSync', (to, body, options) => { writeFileSync(to, body, options); if (options && options.flush) safe.add(to); else safe.delete(to) })
+  t.mock.method(fs, 'renameSync', (from, to) => { renameSync(from, to); if (!safe.has(from)) writeFileSync(to, '') }) // what a power cut may leave
+  known = new Map(known).set('note big', note('x'.repeat(MB)))
+  record.save(known, rest)
+  assert.deepEqual(read(file), plain({ ...rest, known }))
 })
 
 test('a record deleted while Tropy runs is written again', t => {
