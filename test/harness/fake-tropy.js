@@ -143,6 +143,10 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       return { ...state, notes, photos, selections }
     },
 
+    // Into the trash: the item stays in the state, with its photos.
+    'item.delete': ids => ({ ...state, items: { ...state.items, ...Object.fromEntries(ids.map(i => [i, { ...state.items[i], deleted: true }])) } }),
+    'item.restore': ids => ({ ...state, items: { ...state.items, ...Object.fromEntries(ids.map(i => [i, { ...state.items[i], deleted: false }])) } }),
+
     // Notes as the database has them: what a failed note.delete took from the window is among them.
     'note.load'(ids) {
       let there = ids.filter(id => kept.has(id) || listed(id))
@@ -165,6 +169,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
     // then puts the photos in its list. 1.17 leaves the others as they were.
     'item.merge'([id, ...others]) {
       need(state.items[id] && others.length && others.every(i => state.items[i]), 'item.merge: unknown item')
+      need(!modern || [id, ...others].every(i => !state.items[i].deleted), 'item.merge: unknown item') // 1.17 does not look
       let moved = others.flatMap(i => state.items[i].photos)
       set({ ...state,
         photos: { ...state.photos, ...Object.fromEntries(moved.map(p => [p, { ...state.photos[p], item: id }])) },
