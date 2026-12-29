@@ -146,12 +146,13 @@ class Photos {
   async put(from, to) {
     // Not recursive: a drive that dropped must not come back as a plain folder
     await fs.promises.mkdir(this.room).catch(async err => { if (!await exists(this.room)) throw err })
+    let part = `${to}.part${this.drive.turn || ''}` // two copies sealed apart must not mix
     try {
-      if (this.roomKey) await fs.promises.writeFile(`${to}.part`, this.roomKey.sealPhoto(await fs.promises.readFile(from)))
-      else await fs.promises.copyFile(from, `${to}.part`)
-      await fs.promises.rename(`${to}.part`, to)
+      if (this.roomKey) await fs.promises.writeFile(part, this.roomKey.sealPhoto(await fs.promises.readFile(from)))
+      else await fs.promises.copyFile(from, part)
+      await fs.promises.rename(part, to)
     } catch (err) {
-      await fs.promises.rm(`${to}.part`, { force: true }).catch(() => {})
+      await fs.promises.rm(part, { force: true }).catch(() => {})
       throw err
     }
   }
@@ -315,6 +316,7 @@ class Photos {
       let to = this.local(p)
       if (fs.existsSync(to)) continue
       let bytes = await this.isNew(p, there) && await this.read(p.checksum)
+      if (this.drive.closed) return lacks
       if (!bytes) { lacks.push(p); continue }
       await fs.promises.mkdir(this.dir, { recursive: true })
       await fs.promises.writeFile(`${to}.part`, bytes)
