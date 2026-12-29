@@ -287,6 +287,41 @@ test('closing Tropy ends the copying after the photo in hand; the next start goe
   assert.equal(ben.items(), 3)
 })
 
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
+  test(`${kind} room: Tropy closes though the drive never answers while a photo is sent; the next start sends it whole`, async t => {
+    let g = group(t, { roomKey })
+    let photos = ['a', 'b', 'c'].map(g.photo)
+    let ada = g.join('ada', photos.map(p => [p]))
+    let name = roomKey ? 'writeFile' : 'copyFile', real = fs.promises[name], held = []
+    t.mock.method(fs.promises, name, async (...args) => {
+      let part = args.find(x => String(x).endsWith('.part'))
+      if (!part || !fs.existsSync(photos[0].shared)) return real.apply(fs.promises, args)
+      fs.writeFileSync(part, 'half') // of the second photo
+      return new Promise((resolve, reject) => held.push(reject))
+    })
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] }) // now: a timer of the real clock would keep the test alive
+    let started = ada.start()
+    while (!held.length) await new Promise(resolve => setImmediate(resolve))
+    let stopped = false
+    ada.room.stop({ isClosing: true }).then(() => { stopped = true })
+    let pass = async s => { for (; s; s--) { for (let i = 0; i < 9; i++) await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(1000) } }
+    await pass(9)
+    assert.ok(!stopped, 'a slow drive has time to end the photo in hand')
+    await pass(3)
+    assert.ok(stopped)
+    t.mock.timers.reset(); t.mock.restoreAll()
+
+    await ada.restart(); await ada.sync()
+    let ben = g.join('ben')
+    await ben.start(); await ben.sync()
+    assert.deepEqual([ben.items(), ben.waiting()], [3, 0])
+    assert.deepEqual(fs.readdirSync(path.join(g.folder, 'photos')).sort(), photos.map(p => path.basename(p.shared)).sort())
+    assert.deepEqual(g.warnings, [])
+    for (let end of held) end(new Error('the old process is gone')) // here it is the same one, and the next test copies, too
+    await started
+  })
+}
+
 test('a folder that drops out while photos are copied gets the rest when it is back', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   let g = group(t)
