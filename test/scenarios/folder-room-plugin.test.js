@@ -286,3 +286,59 @@ function simple(dir, home = dir) {
   let settle = async (...people) => { for (let i = 0; i < 3; i++) for (let p of people) await p.room.background() }
   return { member, settle }
 }
+
+test('what a round replaces or removes is copied first, so a person can put it back', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let ben = await g.join('ben')
+  await ada.title('Letter')
+  await ada.note('<p>Read the postmark</p>')
+  await g.settle(ada, ben)
+  let copies = () => {
+    let dir = path.join(g.dir, 'home-ben', 'backups')
+    return fs.existsSync(dir)
+      ? fs.readdirSync(dir).flatMap(f => fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n').map(l => JSON.parse(l))) : []
+  }
+  assert.deepEqual(copies(), [], 'new things replace nothing')
+
+  await ada.title('Postcard')
+  await ada.cmd('note.delete', ada.tropy.notes().map(n => n.id))
+  await g.settle(ada, ben)
+  assert.deepEqual(ben.notes(), [])
+  let [field, note] = copies()
+  assert.deepEqual([field.by, field.change, field.kind, field.item, field.was.text], ['ada', 'set', 'field', 'Letter', 'Letter'])
+  assert.deepEqual([note.by, note.change, note.kind], ['ada', 'delete', 'note'])
+  assert.match(note.was.html, /Read the postmark/)
+  assert.ok(Date.parse(note.at))
+})
+
+test('without room for the copy, the change waits', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let ben = await g.join('ben')
+  await ada.title('Letter')
+  await g.settle(ada, ben)
+  let backups = path.join(g.dir, 'home-ben', 'backups')
+  fs.rmSync(backups, { recursive: true, force: true })
+  fs.writeFileSync(backups, 'a file where the folder should be')
+  await ada.title('Postcard')
+  await g.settle(ada, ben)
+  assert.equal(ben.tropy.state().metadata[1][TITLE].text, 'Letter')
+  fs.rmSync(backups)
+  await ada.note('<p>Another change</p>') // a round runs when something changes
+  await g.settle(ada, ben)
+  assert.equal(ben.tropy.state().metadata[1][TITLE].text, 'Postcard')
+})
+
+test('the page says when each person last shared, once per person', async t => {
+  let g = group(t)
+  let before = Date.now()
+  let ada = await g.join('ada')
+  let again = await g.join('ada', { project: 'ada-two', dataDir: path.join(g.dir, 'home-ada-two') })
+  let ben = await g.join('ben')
+  await ada.note('<p>Hello</p>')
+  await g.settle(ada, again, ben)
+  let { members } = ben.status()
+  assert.deepEqual(members.map(m => m.name), ['ada'])
+  assert.ok(members[0].at >= before && members[0].at <= Date.now())
+})

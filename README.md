@@ -99,7 +99,7 @@ Shared: titles, dates and other fields; tags; notes; marked regions (selections)
 
 Never shared: where files are on your computer, your Tropy settings, and the marks Troparcel adds for you (`@name` tags, the **Troparcel: received** list).
 
-Troparcel never replaces a field you changed yourself: it asks (see below). In a server or private room it also saves a copy of what it will change, in `~/.troparcel/backups/`.
+Troparcel never replaces a field you changed yourself: it asks (see below). Before it changes or deletes anything else, it saves a copy of what was there, in `~/.troparcel/backups/`.
 
 ## When two people change the same thing
 

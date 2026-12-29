@@ -3,10 +3,13 @@
 const fs = require('fs')
 const path = require('path')
 const { randomUUID } = require('crypto')
-const { plan, fileOf, digest, kindOf, placeOf } = require('./plan')
+const { plan, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { Tropy } = require('./tropy')
 const { Photos } = require('./photos')
+const { Copies } = require('./copies')
+
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
  * Keeps one Tropy project and one shared folder in step. One round: read,
@@ -14,10 +17,11 @@ const { Photos } = require('./photos')
  *
  *   shares(key)      false for entries this member's settings keep apart
  *   shareDeletions   false: what is deleted here stays for the others
+ *   copiesFile       where what a round replaces or removes is copied first
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
-  constructor({ adapter, logger, dir, me, stateFile, shares = () => true, shareDeletions = true, photosDir = null }) {
+  constructor({ adapter, logger, dir, me, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
     Object.assign(this, { logger, me, stateFile, shares, shareDeletions, differences: [], waiting: new Set(), unreadable: [] })
     this.tropy = new Tropy(adapter)
     let saved = null
@@ -26,6 +30,7 @@ class Sync {
     this.known = new Map(saved ? saved.known : [])
     this.folder = new Folder(dir, me, saved ? saved.device : randomUUID())
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, had: saved && saved.had })
+    this.copies = new Copies(copiesFile)
     this.warned = new Set()
   }
 
@@ -88,6 +93,7 @@ class Sync {
     for (let op of ops) {
       let kind = kindOf(op.key)
       try {
+        this.copy(op, local)
         if (op.do === 'set') {
           let place = placeOf(op.key)
           let id = local.ids.get(place)
@@ -134,6 +140,19 @@ class Sync {
       }
     }
     return done
+  }
+
+  /** Before `op` replaces or removes something here, copy what is here. */
+  copy(op, local) {
+    let kind = kindOf(op.key)
+    let owned = op.id != null && local.owned.find(e => e.kind === kind && e.id === op.id)
+    let was = owned ? owned.v : local.shared.get(op.key)
+    if (!was || (op.do === 'set' && digest(kind, was) === digest(kind, op.v))) return
+    let place = owned ? was.on : placeOf(op.key)
+    let sel = place.startsWith('s:') && local.owned.find(e => e.kind === 'selection' && e.uuid === place.slice(2))
+    let rep = local.items.get((sel ? sel.v.on : place).slice(2))
+    let title = local.shared.get(`field i:${rep} ${TITLE}`)
+    this.copies.keep({ by: nameOf(op.by), change: op.do, kind, item: title ? title.text : null, key: op.key, was })
   }
 
   /** An entry that fails is tried every round; it is reported once. */

@@ -65,7 +65,7 @@ class Folder {
     let body = JSON.stringify(content)
     if (body === this.last) return false
     let tmp = `${this.own}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify({ name: this.me, device: this.device, rev: ++this.rev, ...content }))
+    fs.writeFileSync(tmp, JSON.stringify({ name: this.me, device: this.device, rev: ++this.rev, wrote: new Date().toISOString(), ...content }))
     fs.renameSync(tmp, this.own)
     this.last = body
     return true

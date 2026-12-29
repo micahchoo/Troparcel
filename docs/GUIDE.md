@@ -273,7 +273,9 @@ Each item becomes a manifest and each photo a canvas. Notes and transcriptions b
 
 ## 9. Maintenance and recovery
 
-**Backups.** In a server or private room, before applying anything, Troparcel saves a JSON copy of each item it is about to change, in `~/.troparcel/backups/<room>/`. The last 10 are kept; a large one is a folder of parts. They are plain JSON: open one to see the values before a change, and enter them again by hand.
+**Backups.** In a shared folder, before Troparcel changes or deletes something in your project, it adds what was there to `~/.troparcel/backups/<room>-<code>.jsonl`: one line each, with the time, who changed it, the item's title and the old value. If it cannot save the copy, it does not make the change. When the file passes 5 MB it becomes `.old` and a new one starts. To get something back, open the file and enter the value by hand.
+
+In a server or private room, before applying anything, Troparcel saves a JSON copy of each item it is about to change, in `~/.troparcel/backups/<room>/`. The last 10 are kept; a large one is a folder of parts. They are plain JSON: open one to see the values before a change, and enter them again by hand.
 
 **Starting the room again.** Stop the server, delete its data folder (`server/data`, or the Docker volume), start it again. Nobody's project is touched. Each member's Troparcel shares its annotations again at the next sync.
 
