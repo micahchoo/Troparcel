@@ -23,14 +23,12 @@ class Studio {
   static async open(names, { photos = [], connection, options = {}, first = 91, label = 'studio' } = {}) {
     let studio = new Studio()
     studio.run = new Run(label)
-    studio.run.room = `${label}-${Date.now()}`
     studio.displays = new Map()
     studio.recorders = []
     studio.xvfb = []
-    await studio.run.startServer()
-    // An overlay room unless told otherwise: in a project room, importing a
+    // Shared notes only, unless told otherwise: in a project room, importing a
     // photo the room already brought opens Tropy's duplicate dialog.
-    studio.connection = connection || `troparcel://ws/${studio.run.serverUrl.replace('ws://', '')}/${studio.run.room}`
+    studio.connection = connection || `troparcel://file${studio.run.room('letters')}`
     studio.options = options
     // Flatpak Tropy has a private /tmp: give it copies inside the run folder.
     studio.photos = photos.map(p => {
@@ -57,7 +55,7 @@ class Studio {
     await sleep(800)
     let tropy = this.run.tropy(name, {
       connection: this.connection, userId: name, dataDir: this.run.dir,
-      localDebounce: 300, remoteDebounce: 200, safetyNetInterval: 5, ...this.options
+      localDebounce: 300, filePollInterval: 500, ...this.options
     })
     tropy.display = display
     step('starting Tropy')
