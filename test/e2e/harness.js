@@ -14,6 +14,7 @@
  */
 
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const { spawn, execFileSync } = require('node:child_process')
@@ -22,6 +23,8 @@ const { DatabaseSync } = require('node:sqlite')
 
 const { Folder } = require('../../src/folder-room/folder')
 const { nameOf } = require('../../src/folder-room/plan')
+const { tagOf } = require('../../src/folder-room/member-file')
+const { Signer, RoomKey } = require('../../src/folder-room/keys')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const SCHEMA = fs.readFileSync(path.join(__dirname, 'project.sql'), 'utf8')
@@ -363,28 +366,34 @@ class Driver {
 /**
  * A member with no Tropy: writes their file in the shared folder as
  * FolderRoom does (src/folder-room/plan.js lists the entries). Call the
- * setters, then save(). `photo` is a photo's checksum.
+ * setters, then save(). `photo` is a photo's checksum; a uuid is unique
+ * within this member. Their signing key is new in every run.
  */
 class ScriptedMember {
-  constructor(folder, name) {
+  constructor(folder, name, { roomKey = null } = {}) {
     this.name = name
-    this.folder = new Folder(folder, `${name}~scripted`, name)
+    let me = `${name}~scripted`
+    let keys = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-keys-'))
+    this.folder = new Folder({ dir: folder, me, signer: Signer.load(keys, me), roomKey: roomKey && new RoomKey(roomKey) })
+    fs.rmSync(keys, { recursive: true })
+    this.own = uuid => `${tagOf(me)}-${uuid}`
     this.entries = {}
   }
 
   set(key, v) { this.entries[key] = { at: ((this.entries[key] || {}).at || 0) + 1, v } }
-  setNote(photo, uuid, html) { this.set(`note ${uuid}`, { on: `p:${photo}`, html }) }
-  removeNote(uuid) { delete this.entries[`note ${uuid}`] }
+  setNote(photo, uuid, html) { this.set(`note ${this.own(uuid)}`, { on: `p:${photo}`, html }) }
+  removeNote(uuid) { delete this.entries[`note ${this.own(uuid)}`] }
   setField(photo, prop, text) { this.set(`field i:${photo} ${prop}`, { text, type: 'http://www.w3.org/2001/XMLSchema#string' }) }
   setTag(photo, name) { this.set(`tag i:${photo} ${name.toLowerCase()}`, { name, color: null }) }
-  setTranscription(photo, uuid, text) { this.set(`transcription ${uuid}`, { on: `p:${photo}`, text, data: null }) }
+  setTranscription(photo, uuid, text) { this.set(`transcription ${this.own(uuid)}`, { on: `p:${photo}`, text, data: null }) }
 
-  async save() { this.folder.write({ entries: this.entries, items: {} }) }
+  save() { return this.folder.write({ entries: this.entries, items: {} }, { urgent: true, save() {} }) }
 }
 
 /** What each member's file in `folder` says: name → entries. */
 function sharedIn(folder) {
-  return Object.fromEntries(new Folder(folder, 'reader', 'reader').read().files.map(f => [nameOf(f.name), f.entries]))
+  let nobody = { key: 'none' }
+  return Object.fromEntries(new Folder({ dir: folder, me: 'reader', signer: nobody }).read().files.map(f => [nameOf(f.name), f.entries]))
 }
 
 class Run {

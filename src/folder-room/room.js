@@ -7,7 +7,7 @@ const { StoreAdapter } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
-const { Signer, RoomKey } = require('./keys')
+const { Signer, RoomKey, checkName } = require('./keys')
 const { kindOf, placeOf, nameOf } = require('./plan')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -34,7 +34,7 @@ class FolderRoom {
     this.journal = options.journal || new Journal()
     this.adapter = new StoreAdapter(store, logger)
     this.dataDir = options.dataDir || path.join(os.homedir(), '.troparcel')
-    this.user = String(options.userId || os.userInfo().username).normalize('NFC')
+    this.user = String(options.userId || os.userInfo().username).normalize('NFC').trim()
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
@@ -54,6 +54,7 @@ class FolderRoom {
     await this.background()
     if (!this.options.autoSync || this.stopping) return
     this.unsubscribe = this.adapter.subscribe(() => {
+      if (this.isOpen()) this.lastOpen = this.store.getState()
       clearTimeout(this.debounce)
       this.debounce = setTimeout(() => this.background(), this.options.localDebounce)
     })
@@ -68,7 +69,15 @@ class FolderRoom {
     clearInterval(this.poll)
     if (this.unsubscribe) this.unsubscribe()
     await this.queue
+    if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
+    if (this.sync && this.lastOpen && this.lastOpen.project.id === this.project) this.sync.close(this.lastOpen)
     this.state = 'idle'
+  }
+
+  /** While Tropy opens or closes a project, what is missing is not deleted. */
+  isOpen() {
+    let { project } = this.store.getState()
+    return !!project && !!project.path && !project.isClosing && !project.closed && this.adapter.isLoaded()
   }
 
   /** A round as the mode says. Never throws: the next one tries again. */
@@ -77,8 +86,16 @@ class FolderRoom {
     return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, true).catch(() => {})
   }
 
-  share() { return this.run({ send: true, receive: false, urgent: true }) }
-  receive() { return this.run({ send: false, receive: true }) }
+  share() { return this.now({ send: true, receive: false, urgent: true }) }
+  receive() { return this.now({ send: false, receive: true }) }
+
+  /** A round someone asked for: say so if it could not run. */
+  async now(what) {
+    let done = await this.run(what)
+    if (!this.sync || this.notNow) throw new Error('This project is still opening, or closing. Try again in a moment.')
+    if (this.sync.hold) throw new Error('Your sync app is still copying the others’ files. Nothing was shared or received yet. Troparcel does it by itself when they are here.')
+    return done
+  }
 
   run(what, ifChanged = false) {
     let round = this.queue.then(() => this.stopping ? [] : this.round(what, ifChanged))
@@ -88,9 +105,9 @@ class FolderRoom {
 
   async round(what, ifChanged) {
     try {
-      // While Tropy opens or closes a project, what is missing is not deleted.
+      this.notNow = !this.isOpen()
+      if (this.notNow) return []
       let { project } = this.store.getState()
-      if (!project || !project.path || project.isClosing || project.closed || !this.adapter.isLoaded()) return []
       if (!this.sync || this.project !== project.id) this.open(project)
 
       let stamp = this.sync.folder.stamp()
@@ -110,6 +127,10 @@ class FolderRoom {
         this.saidElsewhere = true
         this.journal.problem(`Your file in the shared folder was newer than what this computer knew: you also use this project on another computer, or it was put back from a backup. The two were joined. What you deleted on one of them may be back.`)
       }
+      if (this.sync.restored && !this.saidRestored) {
+        this.saidRestored = true
+        this.journal.problem('This Tropy project is older than what you shared: it was probably put back from a backup. The group’s newer work was brought back into it. Older values are in ~/.troparcel/backups.')
+      }
       if (this.state !== 'connected') this.logger.info(`Troparcel: in step with ${this.sync.folder.dir}`)
       this.state = 'connected'
       this.lastSync = new Date()
@@ -126,6 +147,7 @@ class FolderRoom {
     let { syncFolder, sharePhotos, syncDeletions, roomKey } = this.options
     let dir = syncFolder ? findRoomFolder(syncFolder) : this.options.syncDir
     if (!dir) throw new Error(`There is no folder named “${syncFolder}” in a sync folder on this computer.`)
+    checkName(this.user)
     // One person may share several projects in one room: a file for each.
     let me = `${this.user}~${String(project.id).slice(0, 8)}`
     let place = crypto.createHash('sha256').update([dir, me, project.id].join('\n')).digest('hex').slice(0, 16)

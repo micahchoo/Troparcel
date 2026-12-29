@@ -5,11 +5,16 @@ const fs = require('fs')
 const path = require('path')
 const { nameOf } = require('./plan')
 
-/** Who `ada~1a2b3c4d` is: names compare without case, in one Unicode form. */
-const personOf = member => nameOf(member).normalize('NFC').toLowerCase()
+const NAME_LIMIT = 60
+
+/**
+ * Who `ada~1a2b3c4d` is. Names compare without case, spaces and characters
+ * that do not show, so that two people whose names look the same are told.
+ */
+const personOf = member => nameOf(member).normalize('NFKC').toLowerCase().replace(/[\p{C}\s]/gu, '')
 
 /** `text` as a file name on every system. Two texts may give the same one. */
-const safeName = text => text.replace(/[^\p{L}\p{N}_.@~-]/gu, '_').slice(0, 80)
+const safeName = text => text.replace(/[^\p{L}\p{N}_.@~-]/gu, '_').slice(0, 40)
 
 const hash16 = text => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
 
@@ -20,9 +25,11 @@ const SPKI = Buffer.from('302a300506032b6570032100', 'hex')
 function verify(key, bytes, sig) {
   try {
     let raw = Buffer.from(key, 'base64url')
-    if (raw.length !== 32 || raw.toString('base64url') !== key) return false
+    let signature = Buffer.from(sig, 'base64url')
+    // One way to write each: a second would look like a second version
+    if (raw.length !== 32 || raw.toString('base64url') !== key || signature.toString('base64url') !== sig) return false
     let pub = crypto.createPublicKey({ key: Buffer.concat([SPKI, raw]), format: 'der', type: 'spki' })
-    return crypto.verify(null, bytes, pub, Buffer.from(sig, 'base64url'))
+    return crypto.verify(null, bytes, pub, signature)
   } catch { return false }
 }
 
@@ -72,7 +79,8 @@ class RoomKey {
     if (raw.length !== 32) throw new Error('The key in this invite is not complete. Copy the whole invite again.')
     let derive = (label, n = 32) => Buffer.from(crypto.hkdfSync('sha256', raw, Buffer.alloc(0), `troparcel ${label}`, n))
     this.keys = { file: derive('file'), photo: derive('photo'), photoIv: derive('photo iv'), name: derive('name') }
-    this.head = Buffer.concat([Buffer.from('TPS1'), derive('key id', 8)])
+    this.id = derive('key id', 8)
+    this.head = Buffer.concat([Buffer.from('TPS1'), this.id])
   }
 
   static generate() { return crypto.randomBytes(32).toString('base64url') }
@@ -110,4 +118,10 @@ class RoomKey {
   }
 }
 
-module.exports = { Signer, RoomKey, verify, personOf, safeName, hash16 }
+/** Throws when others could not read, or would refuse, this name. */
+function checkName(name) {
+  if (!personOf(name)) throw new Error('Choose a name others will see on your work.')
+  if (name.length > NAME_LIMIT) throw new Error(`Choose a shorter name, of at most ${NAME_LIMIT} characters.`)
+}
+
+module.exports = { checkName, Signer, RoomKey, verify, personOf, safeName, hash16 }

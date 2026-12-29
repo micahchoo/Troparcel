@@ -20,7 +20,7 @@
     "pack": "node esbuild.config.mjs && zip -r troparcel.zip package.json index.js icon.svg",
     "watch": "node esbuild.config.mjs --watch",
     "test": "node --test --import ./test/setup.js \"test/*.test.js\" \"test/scenarios/*.test.js\"",
-    "e2e": "node --test --test-force-exit --test-concurrency=4 \"test/e2e/*.e2e.js\"",
+    "e2e": "node --test --test-concurrency=4 \"test/e2e/*.e2e.js\"",
     "soak": "node --no-warnings test/e2e/soak.js",
     "film": "node --no-warnings test/e2e/film.js .e2e/footage && node test/e2e/edit.js .e2e/footage .e2e/footage/troparcel.mp4",
     "prepare": "node esbuild.config.mjs"

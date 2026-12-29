@@ -104,8 +104,9 @@ test('items whose photos were added, merged or split still find each other', asy
 
 /** A sync app between four folders: late, out of order, half-written. */
 test('random groups always end in step', async t => {
-  let seeds = Number(process.env.SEEDS) || 150
-  for (let seed = 1; seed <= seeds; seed++) {
+  // SEEDS=300 FROM=301 runs seeds 301 to 600: more groups, side by side
+  let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 150
+  for (let seed = from; seed < from + seeds; seed++) {
     let x = seed * 2654435761 >>> 0
     let rand = n => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
     let r = room(t)
@@ -128,7 +129,7 @@ test('random groups always end in step', async t => {
         case 2: await p.field(`t${++n}`, i); break
         case 3: await p.cmd('tag.create', { name: `g${++n}`, items: [i + 1] }); break
         case 4: { let mine = p.tropy.notes().filter(q => own.get(q.text) === p.me); if (mine.length) { let q = mine[rand(mine.length)]; await p.cmd('note.delete', [q.id]); expect.delete(q.text) } break }
-        case 5: p.restart(); break
+        case 5: p.sync.close(p.tropy.state()); p.restart(); break
         default: await p.round(); carry(p.me, names[rand(4)], rand(5) === 0)
       }
     }

@@ -16,8 +16,8 @@ const MINUTE = 60 * 1000
 const fileOf = (r, p) => path.join(r.dir, 'room', p.sync.folder.own)
 const problems = p => p.sync.folder.problems().join('\n')
 /** Sign and write a file as anyone with their own key could. */
-async function forge(r, who, name, { rev = Date.now(), entries = {}, items = {}, file = `${name}-forged.troparcel`, ...more } = {}) {
-  let { bytes } = await pack({ name, rev, wrote: new Date().toISOString(), items, entries, ...more }, Signer.load(path.join(r.dir, `keys-${who}`), who))
+async function forge(r, who, name, { roomKey = null, rev = Date.now(), entries = {}, items = {}, file = `${name}-forged.troparcel`, ...more } = {}) {
+  let { bytes } = await pack({ name, rev, wrote: new Date().toISOString(), items, entries, ...more }, Signer.load(path.join(r.dir, `keys-${who}`), who), roomKey && new RoomKey(roomKey))
   fs.writeFileSync(path.join(r.dir, 'room', file), bytes)
 }
 
@@ -272,8 +272,10 @@ test('a name that is taken writes nothing, until its key is copied here', async 
   await assert.rejects(other.round(), /Someone called Ada is already here.*Ada-laptop/)
   assert.deepEqual(fs.readdirSync(path.join(r.dir, 'room')), before)
   fs.copyFileSync(path.join(r.dir, 'keys', 'ada.json'), path.join(r.dir, 'keys-other', 'ada.json'))
-  other.restart(); await r.settle()
-  assert.deepEqual(other.notes(), ['A— ada'])
+  await assert.rejects(r.join('Ada').round(), /already here as “ada”/)
+  let same = r.join('ada', ['c1'], { keys: 'keys-other', home: 'laptop' })
+  await same.round(); await same.round()
+  assert.deepEqual(same.notes(), ['A'])
 })
 
 test('a damaged key file is never replaced by a new key', async t => {
@@ -340,9 +342,9 @@ test('a newer format asks for an update, and a bomb does not fill the memory', a
 
 test('names that look alike as file names get a file each', async t => {
   let r = room(t)
-  for (let n of ['a/b', 'a:b', 'Ada', 'ada']) { let p = r.join(n); await p.round() }
+  for (let n of ['a/b', 'a:b', 'a?b']) { let p = r.join(n); await p.round() }
   let names = fs.readdirSync(path.join(r.dir, 'room'))
-  assert.equal(new Set(names.map(n => n.toLowerCase())).size, 4)
+  assert.equal(new Set(names.map(n => n.toLowerCase())).size, 3)
 })
 
 test('a newcomer waits for a file still being copied, but not for ever', async t => {
@@ -375,4 +377,219 @@ test('a large file waits before it is written again; “share now” does not', 
   assert.equal(ada.sync.folder.due, true)
   await ada.round()
   assert.equal(size(), 3)
+})
+
+// --- What a member, or anyone who can write to the folder, could do to the others
+
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
+const T = 'http://www.w3.org/2001/XMLSchema#string'
+/** Change a note as its editor does: same id, new text. */
+const rewrite = (p, text, was = p.tropy.notes()[0].text) => {
+  let s = p.tropy.state(), { id } = p.tropy.notes().find(n => n.text === was)
+  p.tropy.replace({ ...s, notes: { ...s.notes, [id]: { ...s.notes[id], text, html: `<p>${text}</p>`, modified: new Date() } } })
+}
+/** The project as it was `days` ago, or put back later: every stamp moves. */
+const aged = (s, days) => {
+  let old = x => ({ ...x, modified: new Date(Date.now() - days * 24 * 60 * MINUTE), created: new Date(Date.now() - days * 24 * 60 * MINUTE) })
+  let all = slice => Object.fromEntries(Object.entries(slice).map(([k, v]) => [k, old(v)]))
+  return { ...s, items: all(s.items), photos: all(s.photos), selections: all(s.selections), notes: all(s.notes) }
+}
+
+test('a region that its author resizes keeps everyone’s notes on it', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.cmd('selection.create', { photo: ada.photo(), x: 1, y: 2, width: 3, height: 4, angle: 0 })
+  let region = p => p.tropy.state().photos[p.photo()].selections[0]
+  await ada.cmd('note.create', { text: '<p>A</p>', photo: ada.photo(), selection: region(ada) }); await r.settle()
+  await ben.cmd('note.create', { text: '<p>B</p>', photo: ben.photo(), selection: region(ben) }); await r.settle()
+  await ada.cmd('selection.save', { id: region(ada), data: { width: 99 } }); await r.settle()
+  assert.equal(ben.tropy.state().selections[region(ben)].width, 99)
+  assert.deepEqual([ada.notes(), ben.notes()], [['A', 'B— ben'], ['A— ada', 'B']])
+})
+
+for (let shareDeletions of [false, true]) {
+  test(`a project put back from a backup takes the group’s newer work, and undoes none of it (deletions ${shareDeletions ? '' : 'not '}shared)`, async t => {
+    let r = room(t)
+    let ada = r.join('ada'), ben = r.join('ben')
+    let set = () => { for (let p of r.group) p.sync.shareDeletions = shareDeletions }
+    set()
+    await ada.field('Draft'); await ada.note('<p>v1</p>'); await ben.note('<p>w1</p>'); await r.settle()
+    let backup = aged(ada.tropy.state(), 1)
+    await ben.field('Corrected'); rewrite(ada, 'v2', 'v1'); rewrite(ben, 'w2', 'w1')
+    await ada.note('<p>new A</p>'); await ben.note('<p>new B</p>'); await r.settle()
+    ada.tropy.replace(backup); ada.restart(); set(); await r.settle()
+    assert.deepEqual([ada.title(), ben.title()], ['Corrected', 'Corrected'])
+    assert.deepEqual(ada.notes(), ['new A', 'new B— ben', 'v2', 'w2— ben'])
+    assert.deepEqual(ben.notes(), ['new A— ada', 'new B', 'v2— ada', 'w2'])
+    assert.equal(ada.sync.restored, true)
+    ada.restart(); await ada.round()
+    assert.equal(ada.sync.restored, false)
+  })
+}
+
+for (let [whose, shareDeletions] of [['ben', false], ['ada', false], ['ada', true]]) {
+  test(`a new note that gets the id of ${whose}’s deleted one is a new note (deletions ${shareDeletions ? '' : 'not '}shared)`, async t => {
+    let r = room(t)
+    let ada = r.join('ada'), ben = r.join('ben')
+    for (let p of r.group) p.sync.shareDeletions = shareDeletions
+    await (whose === 'ada' ? ada : ben).note('<p>first</p>'); await r.settle()
+    let { id } = ada.tropy.notes()[0]
+    await ada.cmd('note.delete', [id]); await r.settle()
+    let s = ada.tropy.state(), p = ada.photo()
+    ada.tropy.replace({ ...s, notes: { ...s.notes, [id]: { id, text: 'second', html: '<p>second</p>', photo: p, selection: null, created: new Date() } }, photos: { ...s.photos, [p]: { ...s.photos[p], notes: [id] } } })
+    await r.settle()
+    assert.deepEqual(ada.notes(), ['second'])
+    assert.deepEqual(ben.notes(), whose === 'ben' ? ['first', 'second— ada'] : shareDeletions ? ['second— ada'] : ['first— ada', 'second— ada'])
+  })
+}
+
+test('undoing a delete brings back the same note, not a second one', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  for (let p of r.group) p.sync.shareDeletions = false
+  await ada.note('<p>A</p>'); await ben.note('<p>B</p>'); await r.settle()
+  let before = ada.tropy.state()
+  await ada.cmd('note.delete', ada.tropy.notes().map(n => n.id)); await r.settle()
+  ada.tropy.replace({ ...ada.tropy.state(), photos: before.photos }); await r.settle()
+  assert.deepEqual([ada.notes(), ben.notes()], [['A', 'B— ben'], ['A— ada', 'B']])
+  rewrite(ada, 'A2', 'A'); rewrite(ben, 'B2', 'B'); await r.settle()
+  assert.deepEqual([ada.notes(), ben.notes()], [['A2', 'B2— ben'], ['A2— ada', 'B2']])
+})
+
+test('an entry that Tropy or the page could choke on refuses its file, and stops nobody', async t => {
+  let mt = tagOf('mallory')
+  let deep = JSON.parse('['.repeat(1000) + ']'.repeat(1000))
+  let photo = { checksum: '0'.repeat(32) }
+  let bad = {
+    'a field with no address': { entries: { 'field i:c1 lists': { at: 1, v: { text: 'x', type: 't' } } } },
+    'a field called @id': { entries: { 'field i:c1 @id': { at: 1, v: { text: 'x', type: 't' } } } },
+    'an angle that is no number': { entries: { [`selection ${mt}-1`]: { at: 1, v: { on: 'p:c1', x: 1, y: 1, width: 1, height: 1, angle: { toString: 1, valueOf: 1 } } } } },
+    'a deep value': { entries: { [`transcription ${mt}-1`]: { at: 1, v: { on: 'p:c1', text: 't', data: deep } } } },
+    'a file name that is no text': { entries: { 'item zz': { at: 1, v: { photos: [{ ...photo, filename: 5 }] } } } },
+    'a template with no fields': { entries: { 'item zz': { at: 1, v: { photos: [photo], template: 'urn:x', definition: {} } } } },
+    'a time that is no text': { wrote: { toString: 1, valueOf: 1 } },
+    'an endless note': { entries: { [`note ${mt}-1`]: { at: 1, v: { on: 'p:c1', html: 'a'.repeat(2 ** 20 + 1) } } } }
+  }
+  for (let [what, more] of Object.entries(bad)) {
+    let r = room(t)
+    let ada = r.join('ada', ['c1'], { photosDir: 'pa' }), ben = r.join('ben', ['c1'], { photosDir: 'pb' })
+    await r.settle(1); await forge(r, 'mallory', 'mallory', more)
+    await ada.note('<p>A</p>'); await r.settle()
+    assert.deepEqual(ben.notes(), ['A— ada'], what)
+    assert.match(problems(ben), /mallory-forged/, what)
+    assert.deepEqual(r.warnings.filter(w => !/could not share photo/.test(w)), [], what) // these photos have no file
+  }
+})
+
+test('a number at the limit does not shut out whoever corrects it', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await forge(r, 'mallory', 'mallory', { entries: { [`field i:c1 ${TITLE}`]: { at: 2 ** 48, v: { text: 'x', type: T } } } })
+  await r.settle()
+  await ada.field('Letter'); await ada.note('<p>A</p>'); await r.settle()
+  assert.deepEqual(ben.notes(), ['A— ada'])
+  await ada.field('Letter, again'); await r.settle()
+  assert.deepEqual([problems(ada), problems(ben)], ['', ''])
+  assert.equal(ada.title(), 'Letter, again')
+})
+
+test('a junk file, or one of the other kind, does not stop the members of a room', async t => {
+  for (let [roomKey, name, bytes] of [[null, 'x.sealed', ''], [KEY, 'x.troparcel', ''], [KEY, 'x.sealed', 'TPS1' + '0'.repeat(20)]]) {
+    let r = room(t, { roomKey })
+    let ada = r.join('ada'), ben = r.join('ben')
+    await ada.note('<p>A</p>'); await r.settle()
+    let dir = path.join(r.dir, 'room')
+    for (let n of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, n))
+    fs.writeFileSync(path.join(dir, name), bytes)
+    await ada.note('<p>B</p>'); await r.settle()
+    assert.deepEqual(ben.notes(), ['A— ada', 'B— ada'])
+  }
+})
+
+test('a note made only of “<” takes no time', async t => {
+  let r = room(t)
+  let ben = r.join('ben'); await r.settle(1)
+  await forge(r, 'mallory', 'mallory', { entries: { [`note ${tagOf('mallory')}-1`]: { at: 1, v: { on: 'p:c1', html: '<'.repeat(200000) } } } })
+  await ben.note('<p>B</p>')
+  let from = Date.now(); await ben.round()
+  assert.ok(Date.now() - from < 2000)
+})
+
+test('a file from another room, or taken out of a private one, is not believed', async t => {
+  let other = RoomKey.generate()
+  for (let [here, there] of [[KEY, other], [null, KEY], [KEY, null]]) {
+    let r = room(t, { roomKey: here })
+    fs.mkdirSync(path.join(r.dir, 'there'))
+    let ada = r.join('ada'), ben = r.join('ben')
+    await ada.note('<p>A</p>'); await r.settle()
+    let away = r.join('ada', ['c1'], { folder: 'there', home: 'away', key: there })
+    await away.note('<p>Secret</p>'); await away.round(); r.group.pop()
+    let bytes = fs.readFileSync(path.join(r.dir, 'there', away.sync.folder.own))
+    if (there) bytes = new RoomKey(there).openFile(bytes)
+    fs.writeFileSync(path.join(r.dir, 'room', here ? 'z.sealed' : 'z.troparcel'), here ? new RoomKey(here).sealFile(bytes) : bytes)
+    await r.settle()
+    assert.deepEqual([ada.notes(), ben.notes()], [['A'], ['A— ada']])
+  }
+})
+
+test('a signature written another way is not the signature', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.note('<p>A</p>'); await r.settle()
+  let plain = zlib.gunzipSync(fs.readFileSync(fileOf(r, ada))), end = plain.indexOf(10), head = JSON.parse(plain.subarray(0, end))
+  head.sig = '~' + head.sig
+  fs.writeFileSync(fileOf(r, ada), zlib.gzipSync(Buffer.concat([Buffer.from(JSON.stringify(head) + '\n'), plain.subarray(end + 1)])))
+  await ben.round()
+  assert.match(problems(ben), /changed by someone other than its author/)
+})
+
+test('an edit still arrives after a crash between a change in Tropy and its record', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.note('<p>v1</p>'); await r.settle()
+  let record = fs.readFileSync(path.join(r.dir, 'ben.state'))
+  rewrite(ada, 'v2'); await ada.round(); await ben.round()
+  fs.writeFileSync(path.join(r.dir, 'ben.state'), record); ben.restart(); await r.settle()
+  rewrite(ada, 'v3'); await r.settle()
+  assert.deepEqual(ben.notes(), ['v3— ada'])
+})
+
+test('a lost key says so before anything is shared under a new one', async t => {
+  let r = room(t)
+  let ada = r.join('ada'); await ada.note('<p>A</p>'); await r.settle()
+  fs.rmSync(path.join(r.dir, 'keys'), { recursive: true })
+  assert.throws(() => ada.restart(), /not the key you used in this room before/)
+})
+
+test('a name that only looks like someone else’s is taken', async t => {
+  for (let name of ['ada\u200b~x', 'a da~x', 'ＡDA~x']) {
+    let r = room(t)
+    let ada = r.join('ada~1'), ben = r.join('ben~2')
+    await ada.note('<p>A</p>'); await r.settle()
+    await forge(r, 'mallory', name, { entries: { [`note ${tagOf(name)}-1`]: { at: 1, v: { on: 'p:c1', html: '<p>I resign</p>' } } }, file: 'm.troparcel' })
+    await r.settle()
+    assert.deepEqual(ben.notes(), ['A— ada'], JSON.stringify(name))
+  }
+})
+
+test('a note too large to share stays here, says so, and does not take the rest with it', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  let huge = 'x'.repeat(2 ** 20 + 1)
+  await ada.note('<p>A</p>'); await r.settle()
+  await ada.note(`<p>Long ${huge}</p>`); await ada.note('<p>B</p>'); await r.settle()
+  assert.deepEqual(ben.notes(), ['A— ada', 'B— ada'])
+  assert.match(problems(ada), /do not see it: note “Long xxx/)
+  rewrite(ada, huge, 'A'); await r.settle()
+  assert.deepEqual(ben.notes(), ['A— ada', 'B— ada'])
+})
+
+test('a clock set back a year does not hold changes back', async t => {
+  let clock = Date.now() + 365 * 24 * 60 * MINUTE
+  let r = room(t, { now: () => clock })
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.note(`<p>${crypto.randomBytes(200000).toString('base64')}</p>`); await ada.round()
+  clock = Date.now()
+  await ada.note('<p>B</p>'); await r.settle()
+  assert.ok(ben.notes().includes('B— ada'))
 })

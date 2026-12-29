@@ -23,6 +23,11 @@
  * computer and the group last agreed on) and `files` (what each member says).
  */
 
+// An entry's number may not pass this, or one bad number would shut out
+// everyone who corrects it. Two entries at the limit are a tie.
+const MAX_AT = 2 ** 48
+const after = at => Math.min(at + 1, MAX_AT)
+
 const OWNED = ['selection', 'note', 'transcription'] // selections first: the others sit on them
 const kindOf = key => key.slice(0, key.indexOf(' '))
 const placeOf = key => key.split(' ', 2)[1]
@@ -41,7 +46,7 @@ function digest(kind, v) {
   }
 }
 
-const plain = html => String(html).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+const plain = html => String(html).replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** A member's name: their id is `<name>~<project>`, one per project they share. */
 const nameOf = id => id.replace(/~[^~]*$/, '')
@@ -56,6 +61,31 @@ function sameThing(kind, mine, theirs, by) {
 }
 
 /**
+ * Once a project is pruned, a new note can get a deleted one's id. So: what was missing
+ * and is back unchanged was undeleted; anything else under its id is new.
+ * @returns the local things, `<kind> <id>`, that our record was wrong about
+ */
+function recognise(known, local) {
+  let here = new Map(local.owned.map(e => [`${e.kind} ${e.id}`, e]))
+  let strangers = []
+  for (let [key, k] of known) {
+    if (k.id == null || k.parked) continue
+    let at = `${kindOf(key)} ${k.id}`
+    let e = here.get(at)
+    if (!e) {
+      // With its photo gone too, nobody deleted this one
+      if (!k.gone && (k.on.startsWith('s:') || local.items.has(k.on.slice(2)))) known.set(key, { ...k, gone: true })
+    } else if (k.gone) {
+      let { gone, ...back } = k
+      let same = e.v.on === k.on && digest(e.kind, e.v) === k.seen
+      known.set(key, same ? back : { ...back, id: null })
+      if (!same) strangers.push(at)
+    }
+  }
+  return strangers
+}
+
+/**
  * @param me      this member's id
  * @param local   { shared: Map key → value, owned: [{ kind, id, v }], items: Map checksum → rep }
  *                `rep` is the checksum that stands for the item: its smallest.
@@ -65,12 +95,15 @@ function sameThing(kind, mine, theirs, by) {
  *                seen/src: digests of the value as Tropy holds it / as its author
  *                wrote it. v: only on my own entries, and what my file holds.
  *                parked: mine, but not in this Tropy (yet): kept in my file.
+ *                gone: deleted here (recognise).
  * @param files   [{ name, entries: { key: { at, v } }, items: { rep: [checksum] } }]
  * @param restore my own file may hold work this computer has no record of: bring it back
+ * @param old     this Tropy project is older than what the group knows (put back from
+ *                a backup): where they differ, the group is right
  * @param shareDeletions  false: what I delete stays in my file, so others keep it
  * @returns { known, ops, differences, waiting }
  */
-function plan({ me, local, known: before, files, restore = false, shareDeletions = true }) {
+function plan({ me, local, known: before, files, restore = false, old = false, shareDeletions = true }) {
   let known = new Map()
   let ops = []
   let differences = []
@@ -141,21 +174,21 @@ function plan({ me, local, known: before, files, restore = false, shareDeletions
     // Tropy fills in a title from the file name. Nobody said that; ignore it.
     if (v && v.auto && !k) v = null
     let now = digest(kind, v)
-    let edited = k ? now !== k.seen : v !== null
+    let edited = k ? now !== k.seen : v !== null && !(old && r)
     if (!v && kind !== 'field' && !shareDeletions) edited = false
     let tie = r && k && r.at === k.at && digest(kind, r.v) !== k.src
     let ahead = r && (!k || r.at > k.at)
 
     if (ahead && now === digest(kind, r.v)) known.set(key, { by: r.by, at: r.at, seen: now, src: now, ...(r.by === me ? { v: r.v } : {}) })
     else if (ahead && !edited) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
-    else if (edited) mine(key, ahead || tie ? r.at + (r.by === me ? 1 : 0) : (k ? k.at : 0) + 1, v && { ...v, auto: undefined })
+    else if (edited) mine(key, ahead || tie ? (r.by === me ? after(r.at) : r.at) : after(k ? k.at : 0), v && { ...v, auto: undefined })
     // The two who tie each keep their own; everyone else follows the same one of them.
     // A tie with my own file is another computer of mine: follow it.
     else if (tie && (k.by !== me || r.by === me)) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
     else if (tie && kind !== 'field' && r.v && !v) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at }) // adding beats removing
 
-    let after = known.get(key)
-    if (kind === 'field' && r && r.by !== me && after && after.by === me && r.at === after.at && digest(kind, r.v) !== after.src) {
+    let kept = known.get(key)
+    if (kind === 'field' && r && r.by !== me && kept && kept.by === me && r.at === kept.at && digest(kind, r.v) !== kept.src) {
       differences.push({ key, mine: v && v.text, theirs: r.v && r.v.text, by: r.by, at: r.at })
     }
   }
@@ -166,6 +199,16 @@ function plan({ me, local, known: before, files, restore = false, shareDeletions
     for (let [key, r] of theirs) {
       if (kindOf(key) !== kind || r.v == null) continue
       let k = known.get(key)
+      let uuid = key.slice(kind.length + 1)
+      if (k && k.by !== me && !here.has(`${kind} ${k.id}`)) {
+        // Replaced here, and closed before that was written down: this is it.
+        let i = unclaimed.findIndex(e => e.kind === kind && e.source === uuid)
+        if (i >= 0) {
+          let [e] = unclaimed.splice(i, 1)
+          here.set(`${kind} ${e.id}`, e)
+          known.set(key, k = { ...k, gone: undefined, id: e.id, seen: digest(kind, e.v), src: null })
+        }
+      }
       if (k) {
         let e = here.get(`${kind} ${k.id}`)
         // Changed here, or deleted here: that is this person's own affair.
@@ -183,7 +226,6 @@ function plan({ me, local, known: before, files, restore = false, shareDeletions
         continue
       }
       if (state === 'gone') continue
-      let uuid = key.slice(kind.length + 1)
       let i = unclaimed.findIndex(e => e.kind === kind && e.source === uuid)
       if (i < 0) i = unclaimed.findIndex(e => e.kind === kind && sameThing(kind, e.v, r.v, r.by))
       if (i >= 0) {
@@ -191,6 +233,7 @@ function plan({ me, local, known: before, files, restore = false, shareDeletions
         known.set(key, {
           by: r.by, at: r.at, id: e.id, on: r.v.on, seen: digest(kind, e.v), src: digest(kind, r.v), ...(r.by === me ? { v: r.v } : {})
         })
+        if (old && !sameThing(kind, e.v, r.v, r.by)) ops.push({ do: 'replace', key, id: e.id, v: r.v, by: r.by, at: r.at })
       } else ops.push({ do: 'create', key, v: r.v, by: r.by, at: r.at })
     }
 
@@ -199,7 +242,7 @@ function plan({ me, local, known: before, files, restore = false, shareDeletions
       let e = here.get(`${kind} ${k.id}`)
       if (k.parked) continue
       if (k.by === me) {
-        if (e && digest(kind, e.v) !== k.seen) mine(key, k.at + 1, e.v, { id: k.id, on: e.v.on })
+        if (e && digest(kind, e.v) !== k.seen) mine(key, after(k.at), e.v, { id: k.id, on: e.v.on })
         else if (!e && shareDeletions && placeState(k.on) !== 'absent') known.delete(key)
       } else if (!theirs.has(key) && authors.has(k.by)) {
         // Its author's file no longer holds it: they deleted it.
@@ -228,4 +271,4 @@ function fileOf(me, known) {
   return entries
 }
 
-module.exports = { plan, fileOf, digest, kindOf, placeOf, nameOf }
+module.exports = { plan, recognise, MAX_AT, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf }

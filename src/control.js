@@ -3,7 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const { parseConnectionString, generateConnectionString } = require('./connection-string')
-const { RoomKey } = require('./folder-room/keys')
+const { RoomKey, checkName } = require('./folder-room/keys')
 const { syncRoots, findRoomFolder, createRoomFolder } = require('./sync-folders')
 
 /**
@@ -30,7 +30,7 @@ function invite({ syncFolder, syncDir, sharePhotos, roomKey }) {
   // Outside every sync folder Troparcel knows, a member's copy may sit
   // anywhere: tell them how to name theirs (readInvite accepts it).
   let elsewhere = syncDir && !client
-    ? ` Troparcel looks for it in their Nextcloud, Dropbox or other sync folder; if their copy is somewhere else, they write file and its path in place of folder/${name}, for example ${text.replace(/folder\/[^?]*/, `file${syncDir}`)}`
+    ? ` Troparcel looks for it in their Nextcloud, Dropbox or other sync folder; if their copy is somewhere else, they write file and its path in place of folder/${name}, for example ${text.replace(/folder\/[^?]*/, generateConnectionString({ syncDir }).slice('troparcel://'.length))}`
     : ''
   return {
     text,
@@ -77,7 +77,7 @@ function readInvite(pasted, roots = syncRoots()) {
   }
   let options = parseConnectionString(text)
   if (!options) throw new Error('That is not an invite. An invite starts with troparcel://, for example troparcel://folder/tropy-letters')
-  if (options.roomKey) new RoomKey(options.roomKey) // throws when the invite was cut
+  if (options.roomKey !== undefined) new RoomKey(options.roomKey) // throws when the invite was cut
 
   if (options.syncFolder && !findRoomFolder(options.syncFolder, roots)) {
     let where = roots.length ? `in ${[...new Set(roots.map(r => r[0]))].join(' or ')}` : 'on this computer, and no Nextcloud, Dropbox or other sync folder either'
@@ -122,13 +122,14 @@ async function perform(plugin, action, input) {
     case 'setup': {
       let connection = readInvite(input.connection)
       let userId = String(input.userId || '').trim()
-      if (!userId) throw new Error('Choose a name others will see on your work.')
+      checkName(userId)
       writeSettings(plugin, { connection, userId })
       return 'Saved. Troparcel is connecting…'
     }
     case 'create-room': {
       let userId = String(input.userId || plugin.options.userId || '').trim()
       if (!userId) throw new Error('Fill in “Your name” first: others see it on your work.')
+      checkName(userId)
       let { connection, name } = newRoom(input)
       writeSettings(plugin, { connection, userId })
       return `Room “${name}” created. Share its folder with your group, then send them the invite below.`

@@ -131,18 +131,6 @@ class StoreAdapter {
       lists: item.lists || []
     }
 
-    let meta = state.metadata[itemId]
-    if (meta) {
-      for (let [key, value] of Object.entries(meta)) {
-        if (key === 'id') continue
-        if (typeof value === 'object' && value !== null) {
-          enriched[key] = { '@value': value.text || '', '@type': value.type || '' }
-        } else if (value != null) {
-          enriched[key] = value
-        }
-      }
-    }
-
     enriched.tag = []
     for (let tid of (item.tags || [])) {
       let tag = state.tags[tid]
@@ -404,9 +392,10 @@ class StoreAdapter {
       ? s => s.selections[selection] && s.selections[selection].notes
       : s => s.photos[photo] && s.photos[photo].notes
 
-    let payload = { text: html || '' }
+    // Always the photo too: without it, Tropy 1.17 ignores `selection` and puts
+    // the note on whatever the person is looking at.
+    let payload = { text: html || '', photo: selection ? state.selections[selection].photo : photo }
     if (selection) payload.selection = selection
-    else payload.photo = photo
     if (language) payload.language = language
 
     let id = await this._command(this._cmd(NOTE.CREATE, payload),
@@ -431,6 +420,40 @@ class StoreAdapter {
       this._cmd(SELECTION.CREATE, { photo, x, y, width, height, angle: angle || 0 }),
       this._newChild(s => s.photos[photo] && s.photos[photo].selections, s => s.selections))
     return { id }
+  }
+
+  /** Move or resize a selection. What sits on it stays. */
+  saveSelection(id, { x, y, width, height, angle }) {
+    let data = { x, y, width, height, angle: angle || 0 }
+    return this._command(this._cmd(SELECTION.SAVE, { id, data }), s =>
+      s.selections[id] && Object.keys(data).every(k => (s.selections[id][k] || 0) === data[k]))
+  }
+
+  /**
+   * When anything in this project last changed, in ms, as Tropy stamps it.
+   * It goes back only when the project is put back from a backup, or when
+   * the thing changed last is deleted.
+   */
+  latestChange(s = this._getState()) {
+    let latest = 0
+    let see = (...things) => {
+      for (let { created, modified } of things.filter(Boolean)) {
+        latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
+      }
+    }
+    // Only what is listed: Tropy keeps a deleted note in its state until it closes.
+    let written = thing => {
+      see(thing, ...(thing.notes || []).map(id => s.notes[id]), ...(thing.transcriptions || []).map(id => s.transcriptions[id]))
+    }
+    for (let item of Object.values(s.items)) {
+      if (item.deleted) continue
+      see(item)
+      for (let photo of (item.photos || []).map(id => s.photos[id]).filter(Boolean)) {
+        written(photo)
+        for (let id of photo.selections || []) if (s.selections[id]) written(s.selections[id])
+      }
+    }
+    return latest
   }
 
   /** `data`: { [propertyUri]: { text, type } } on an item, photo or selection. */

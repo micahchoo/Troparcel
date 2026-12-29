@@ -7,8 +7,8 @@ How Troparcel is built, the rules the code depends on, and how to test a change.
 ```
 Tropy project window                    the shared folder
 ┌──────────────────────┐               ┌──────────────────────┐
-│ Redux store          │               │ ada~1f3c9a2b.json    │  one file per member
-│   getState/dispatch  │               │ ben~77e0d1c4.json    │  and project
+│ Redux store          │               │ ada~1f3c….troparcel  │  one file per member
+│   getState/dispatch  │               │ ben~77e0….troparcel  │  and project
 └─────────▲────────────┘               │ photos/<md5>         │
           │ store-adapter.js           └──────────▲───────────┘
           │ (alone knows Tropy)                   │
@@ -31,7 +31,9 @@ Tropy project window                    the shared folder
 | `folder-room/sync.js` | One round |
 | `folder-room/plan.js` | Every merge decision, as a pure function |
 | `folder-room/tropy.js` | A Tropy project as entries, and entries written to Tropy |
-| `folder-room/folder.js` | The members' files |
+| `folder-room/folder.js` | The members' files: which to trust, which is newest, when to write |
+| `folder-room/member-file.js` | The bytes of one file: pack, and unpack with every check |
+| `folder-room/keys.js` | A person's signing key, and a private room's keys |
 | `folder-room/photos.js`, `item-jsonld.js` | Project rooms: photos out, missing items in |
 | `folder-room/copies.js` | Copies of what a round replaces |
 | `note-footer.js` | The "— alice" line of a received note |
@@ -55,6 +57,24 @@ Tropy offers plugins no API that changes a project. Troparcel uses the project w
 
 Only its member writes a file, whole, through a temporary name. Everything else follows from that: no merge, no lock, no order of arrival. A file that is missing, cut or older must never read as "deleted": say nothing instead. `test/scenarios/folder-room.test.js` runs random groups against this.
 
+### The member file, format 1
+
+```
+signed  = {"format":1,"key","sig"} "\n" {"name","rev","wrote","items","entries"}
+open    = gzip(signed)          <name>-<tag>.troparcel    photos/<md5>
+private = seal(gzip(signed))    <32 hex>.sealed           photos/<32 hex>
+seal(x) = "TPS1" | key id (8) | iv (12) | GCM tag (16) | AES-256-GCM(x)
+```
+
+- The ed25519 signature covers the format, the private room's key id (or `open`) and the second line, so a file from one private room proves nothing in another. `tag` is the start of SHA-256 of the member's name; the notes, selections and transcriptions they own have it in their key, so no one else's file can hold them.
+- **One wrong entry refuses the whole file.** Skipping it would read as "its author deleted it". So `write` holds back what the others would refuse, and the page says so. `member-file.js` checks every value: what passes may not make a round throw.
+- For a member, a file that does not fit the room is one more file to ignore. Only someone joining stops at it: otherwise one junk file could stop the group.
+- `rev` orders versions. The highest seen is saved before the file is written; a file newer than the record means another computer, or a restored backup.
+- A sealed photo's iv comes from its content, so two members who share one photo write the same bytes.
+- A whole file is written for every change, gzip makes it small (about 0.3 MB for 1,000 described items), and a large one waits: its size at 25 KB/s.
+
+`test/scenarios/member-file.test.js` holds what a sync app, a stranger or bad luck can do to these files.
+
 ### Tropy internals that have bitten
 
 Every one of these was a shipped defect. Each was checked against Tropy's source.
@@ -67,6 +87,8 @@ Every one of these was a shipped defect. Each was checked against Tropy's source
 - **A deleted selection stays in `state.selections`.** Tropy's selections reducer has no delete case; only the photo's `selections` list loses it. Read a photo's children through its lists.
 - **`item.import` with `payload.data` takes Tropy's JSON-LD export** and trusts it: each photo's checksum, mimetype and size come from the JSON, not the file, and no duplicate check runs. `item-jsonld.js` writes full IRIs, so no context is needed. The import also resets the view mode and search (`nav.update`); `importItems` puts them back.
 - **Tropy's import form is parsed with `qs`**, which turns more than 20 repeated `file` keys into an object; the import then fails inside Tropy. Send 20 at a time.
+- **A note on a selection needs its `photo` too.** Without it Tropy 1.17 ignores `selection` and puts the note on what the person is looking at.
+- **Change a selection with `selection.save`,** never by making it again: notes and transcriptions sit on it.
 - **Tag colours are preset names** (`red`, `green`, …), not hex values.
 - **The photo checksum is the MD5 of the stored file**, computed after any conversion at import.
 - **Templates are read raw** from `state.ontology.template`, not through `getAllTemplates`, which resolves and flattens them.

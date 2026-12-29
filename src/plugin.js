@@ -157,7 +157,7 @@ class TroparcelPlugin {
       syncFolder: conn.syncFolder || null,
       syncDir: conn.syncDir || (conn.syncFolder ? findRoomFolder(conn.syncFolder) : null),
       sharePhotos: flag(options.sharePhotos, conn.sharePhotos === true),
-      roomKey: conn.roomKey || null,
+      roomKey: conn.roomKey ?? null,
       iiifFolder: options.iiifFolder || null,
       iiifBaseUrl: options.iiifBaseUrl || null,
       userId: options.userId || '',
@@ -221,7 +221,7 @@ class TroparcelPlugin {
 
   _newEngine() {
     let { connectionGiven, syncFolder, syncDir, roomKey } = this.options
-    if (roomKey) new RoomKey(roomKey) // an invite cut short is no private room
+    if (roomKey !== null) new RoomKey(roomKey) // an invite cut short is no private room
     if (!syncFolder && !syncDir) throw new Error(`“${connectionGiven}” is not an invite to a shared folder. It starts with troparcel://folder/ or troparcel://file/.`)
     return new FolderRoom(this.options, this.context.logger, this._store())
   }

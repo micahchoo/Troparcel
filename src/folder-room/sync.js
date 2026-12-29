@@ -2,13 +2,14 @@
 
 const fs = require('fs')
 const path = require('path')
-const { plan, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { plan, recognise, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
 const { Photos } = require('./photos')
 const { Copies } = require('./copies')
 
+const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -29,6 +30,8 @@ class Sync {
     let saved = null
     try { saved = JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { /* first time here */ }
     this.fresh = !saved
+    // This Tropy project was put back from a backup. Asked before anyone edits it.
+    this.old = this.restored = !!saved && saved.latest > adapter.latestChange() + SLACK
     this.known = new Map(saved ? saved.known : [])
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had })
@@ -51,12 +54,15 @@ class Sync {
       let { ops } = this.plan(files, true)
       await this.apply(ops.filter(op => op.by === this.me), this.local)
     }
-    let { ops, differences, waiting } = this.plan(files, this.fresh)
+    let { old } = this
+    if (old) this.forget()
+    this.old = false
+    let { ops, differences, waiting } = this.plan(files, this.fresh || old, old)
     let { known, local } = this
     this.differences = differences
     this.waiting = waiting
     if (send) {
-      if (this.photos) await this.photos.share({ known, files, me: this.me, restore: this.fresh || newer })
+      if (this.photos) await this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
       await this.folder.write({ entries: fileOf(this.me, known), items: local.groups }, { urgent, save: () => this.save() })
     }
@@ -66,9 +72,30 @@ class Sync {
     return done
   }
 
+  /**
+   * The project went back in time, so the record is of a later one. Fields
+   * and tags are asked of the group again. A note that is here is brought to
+   * the version in its author's file; one that is not here is made again.
+   */
+  forget() {
+    let here = new Map(this.tropy.read(this.known).owned.map(e => [`${e.kind} ${e.id}`, digest(e.kind, e.v)]))
+    for (let [key, k] of this.known) {
+      if (k.parked) continue
+      let seen = OWNED.includes(kindOf(key)) && here.get(`${kindOf(key)} ${k.id}`)
+      if (!seen) this.known.delete(key)
+      else if (seen !== k.seen) this.known.set(key, { ...k, seen, src: null })
+    }
+    if (this.photos) this.photos.had = new Set()
+  }
+
   /** Read Tropy, and decide. Sets `local` and `known`. */
-  plan(files, restore) {
+  plan(files, restore, old) {
     this.local = this.tropy.read(this.known)
+    let strangers = recognise(this.known, this.local)
+    if (strangers.length) {
+      this.tropy.rename(strangers)
+      this.local = this.tropy.read(this.known)
+    }
     // What the settings keep apart is not read, and what is known of it is
     // kept: a setting turned off must not look like everything deleted.
     let shared = entries => [...entries].filter(([key]) => this.shares(key))
@@ -79,6 +106,7 @@ class Sync {
       known: new Map(shared(this.known)),
       files: files.map(f => ({ ...f, entries: Object.fromEntries(shared(Object.entries(f.entries))) })),
       restore,
+      old,
       shareDeletions: this.shareDeletions
     })
     for (let [key, k] of apart) known.set(key, k)
@@ -120,6 +148,11 @@ class Sync {
           this.known.delete(op.key)
           done.push(op)
         } else {
+          if (op.do === 'replace' && kind === 'selection') { // in place: notes sit on it
+            await this.tropy.adapter.saveSelection(op.id, op.v)
+            settled(op, { id: op.id, on: op.v.on, seen: null })
+            continue
+          }
           if (op.do === 'replace') await this.tropy.remove(kind, op.id)
           let uuid = op.key.slice(kind.length + 1)
           let id = await this.tropy.create(kind, uuid, op.v, local.ids.get(op.v.on), op.by === this.me ? null : op.by)
@@ -171,7 +204,7 @@ class Sync {
   async settle({ key, by, at }, whose) {
     let k = this.known.get(key)
     if (whose === 'mine') {
-      k.at = at + 1
+      k.at = after(at)
     } else {
       let theirs = this.folder.read().files.find(f => f.name === by).entries[key]
       await this.apply([{ do: 'set', key, v: theirs.v, by, at }], this.tropy.read(this.known))
@@ -180,10 +213,19 @@ class Sync {
     this.save()
   }
 
-  save() {
+  /**
+   * Tropy closes; `state` is the last one it had with the project open. Write
+   * down when that project last changed: a note deleted since the last round
+   * would make it look like an older copy next time.
+   */
+  close(state) {
+    if (!this.fresh && !this.old) this.save(state)
+  }
+
+  save(state) {
     fs.mkdirSync(path.dirname(this.stateFile), { recursive: true })
     fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({
-      ...this.folder.state(), known: [...this.known], ...(this.photos ? { had: [...this.photos.had] } : {})
+      ...this.folder.state(), known: [...this.known], latest: this.tropy.adapter.latestChange(state), ...(this.photos ? { had: [...this.photos.had] } : {})
     }))
     fs.renameSync(`${this.stateFile}.tmp`, this.stateFile)
   }

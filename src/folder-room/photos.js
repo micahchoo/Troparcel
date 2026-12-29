@@ -3,6 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
+const { nameOf } = require('./plan')
 const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
 
 const BATCH = 20
@@ -90,9 +91,12 @@ class Photos {
     }
     let done = []
     for (let i = 0; i < ready.length; i += BATCH) {
-      let batch = ready.slice(i, i + BATCH)
+      let batch = []
+      for (let r of ready.slice(i, i + BATCH)) {
+        try { await this.addTemplate(r.record); batch.push(r) } catch (err) { this.warn(r.key, `could not add ${nameOf(r.by)}’s template: ${err.message}`) }
+      }
+      if (!batch.length) continue
       try {
-        for (let { record } of batch) await this.addTemplate(record)
         await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(p => p.checksum)))
         for (let { key, by } of batch) done.push({ do: 'create', key, by })
       } catch (err) { this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`) }

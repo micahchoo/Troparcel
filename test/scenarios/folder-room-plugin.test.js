@@ -10,6 +10,7 @@ const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
+const control = require('../../src/control')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
@@ -324,4 +325,31 @@ test('the page says when each person last shared, once per person', async t => {
   let { members } = ben.status()
   assert.deepEqual(members.map(m => m.name), ['ada'])
   assert.ok(members[0].at >= before && members[0].at <= Date.now())
+})
+
+test('“share now” says so when nothing could be shared', async t => {
+  let g = group(t)
+  fs.writeFileSync(path.join(g.room, 'cyn-1.troparcel'), 'half')
+  let ada = await g.join('ada')
+  let share = () => control.perform(ada.plugin, 'share', {})
+  await assert.rejects(share(), /still copying/)
+  fs.unlinkSync(path.join(g.room, 'cyn-1.troparcel'))
+  await share()
+  let s = ada.tropy.state()
+  ada.tropy.replace({ ...s, project: { ...s.project, isClosing: true } })
+  await assert.rejects(share(), /opening, or closing/)
+})
+
+test('a note deleted just before Tropy closes stays deleted', async t => {
+  let g = group(t)
+  let ada = await g.join('ada', { autoSync: true })
+  await ada.note('A'); await ada.sync()
+  await ada.cmd('note.delete', [ada.tropy.notes()[0].id])
+  let s = ada.tropy.state()
+  ada.tropy.replace({ ...s, project: { ...s.project, isClosing: true } })
+  await ada.plugin.unload()
+  // Tropy reads the project again: what was deleted is not in it
+  let again = await g.join('ada', { tropy: fakeTropy({ ...s, notes: {} }), photos: [] })
+  await again.sync(); await again.sync()
+  assert.deepEqual(again.notes(), [])
 })

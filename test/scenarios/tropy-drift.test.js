@@ -45,6 +45,7 @@ test('every mirrored constant matches Tropy', async () => {
     [MIRROR.NOTE.DELETE, (await upstream('note.js')).DELETE],
     ...(MODERN ? [] : [[MIRROR.NAV.UPDATE, (await upstream('nav.js')).UPDATE]]),
     [MIRROR.SELECTION.CREATE, (await upstream('selection.js')).CREATE],
+    [MIRROR.SELECTION.SAVE, (await upstream('selection.js')).SAVE],
     [MIRROR.SELECTION.DELETE, (await upstream('selection.js')).DELETE],
     [MIRROR.LIST.CREATE, (await upstream('list.js')).CREATE],
     [MIRROR.LIST.ITEM.ADD, (await upstream('list.js')).ITEM.ADD],
@@ -97,4 +98,8 @@ test('Tropy still deletes a note only from its parent, leaving it in state.notes
   assert.doesNotMatch(reducer, /NOTE\.DELETE/, 'store-adapter.js#liveNote reads a delete from the parent list only')
   let cmd = fs.readFileSync(path.join(SRC, 'commands', 'note', 'create.js'), 'utf8')
   assert.match(cmd, /put\(act\[type\]\.notes\.remove\(\{ id, notes \}\)\)/)
+})
+
+test('Tropy still moves a selection in place from { id, data }', () => {
+  assert.match(read('commands', 'selection', 'save.js'), /let \{ id, data \} = payload/)
 })

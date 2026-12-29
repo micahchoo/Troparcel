@@ -16,11 +16,21 @@ Each computer compares three things: Tropy now, what it last agreed on with the 
 | Two people change one field at once | Same number, different values: each keeps their own and both pages ask. "Keep mine" and "Use theirs" settle it for everyone |
 | Two people add and remove a tag at once | Adding wins |
 | Note, selection, transcription | Only its author's file holds it. When it leaves that file, it is deleted for the others, unless they edited their copy or wrote on it |
-| A file that is missing or half copied | Says nothing. Nothing is deleted because of it |
+| A file that is missing, half copied, damaged, or signed with the wrong key | Says nothing. Nothing is deleted because of it |
+| An older version of a file comes back | The newest version seen counts, also after a restart |
+| My own file is newer than my record (a second computer, a backup put back) | It is taken in first, then the round goes on. What was deleted on one side may be back |
+| A Tropy project put back from a backup | Troparcel sees that its newest change is older than the one it wrote down. The group's values and notes win, and nobody loses anything newer. A tag you added or removed since the backup counts as the group last saw it |
+| Something of mine is too large to share (over a million characters) | It stays in my project, my page says so, and the rest is shared |
 | A photo that is not in this project | What the others wrote about it waits |
 | A title Tropy made from a file name | Nobody wrote it, so it is not shared as a field. It travels with the photos of a project room |
 
 Before a value in Tropy is replaced or deleted, it is copied to `~/.troparcel/backups/`.
+
+## What this does not solve
+
+- Work done in a project after a backup was put back, but before Troparcel first runs in it, hides that it was put back. An old value can then win. Start Tropy once with Troparcel on before you go on working.
+- In an open room, someone who can write to the folder can copy a member's file in from another open room. It is that member's real work, in the wrong place. A private room refuses it.
+- Letters of two alphabets can look the same: a Cyrillic "аda" is not "ada". Look at who is in the folder when you join.
 
 ## Matching items
 

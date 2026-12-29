@@ -89,9 +89,7 @@ The [Group Guide](docs/GUIDE.md) covers everyday work, deleting, backups, and wh
 | **Shared notes** (the default) | Stay on each computer. Everyone imports the same files | Your photos may not be copied, for example under archive rules |
 | **Project room** | Travel with the room. A newcomer can start from an empty project | The group may share its photos |
 
-On the setup page, **Photos** chooses between them.
-
-Private rooms, encrypted so that the sync service cannot read them, were in 6.1 and are being rebuilt for shared folders. Until then Troparcel refuses a private invite and writes nothing.
+On the setup page, **Photos** chooses between them. **Private** encrypts either kind, photos too: the sync service then holds nothing it can read. Only people with the invite can.
 
 ## What is shared
 
@@ -111,7 +109,9 @@ Troparcel never replaces a field you changed yourself: it asks (see below). Befo
 
 ## Is it safe?
 
-- **The room is as closed as the folder.** Anyone who can read the folder can read the group's work, and anyone who can edit it can change the files in it. Share it only with people you trust.
+- **The room is as closed as the folder.** Anyone who can read the folder can read the group's work, unless the room is **private**. The service still sees who syncs the folder, and how many files there are, how large and when they change.
+- **Your work is signed** with a key made on your computer (`~/.troparcel/keys/`). Nobody else can write in your name, or change or remove your notes, even with the invite. Fields and tags are different: anyone in the group may change those.
+- **A name belongs to whoever used it first.** Troparcel trusts the first key it sees for a name, so check who is in the folder when you join. To use your name on a second computer, copy your key file there.
 - **Notes from others are cleaned** before they reach Tropy: only formatting Tropy's editor knows gets through.
 
 ## Publish your work as IIIF
@@ -124,7 +124,7 @@ Each item below has run in real Tropy, started by the test suite:
 
 - every kind of data travels both ways, once, and Tropy saves it, through a restart;
 - a newcomer sets Troparcel up from the setup page, and settings take effect without restarting Tropy;
-- an empty project receives a whole project room, photos included;
+- an empty project receives a whole project room, photos included, private or not;
 - three Tropys and two scripted members make random changes for 10 minutes, while Tropys restart and the sync app goes offline, delivers late, or leaves half a file or a conflicted copy. At the end every project holds the same.
 
 Not yet checked:

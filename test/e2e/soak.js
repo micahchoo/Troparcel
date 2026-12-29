@@ -17,6 +17,9 @@
  * sync app is offline for 20 s, one member's or everyone's, so people work
  * on and catch up.
  *
+ * SOAK_KEY=1 makes the room private. At the end every file in it is searched
+ * for every text and name of the run: none may be readable.
+ *
  * SOAK_PHOTOS=1 makes it a project room. alice starts with the photos;
  * bob's and carol's projects start empty and must receive every item, and
  * now and then a Tropy imports a new photo that must reach everyone. A
@@ -36,12 +39,16 @@
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
+const zlib = require('node:zlib')
 const { Run, ScriptedMember, build, until, sleep } = require('./harness')
 const { SyncApp } = require('./sync-app')
+const { generateConnectionString } = require('../../src/connection-string')
+const { RoomKey } = require('../../src/folder-room/keys')
 const { read, summarize } = require('./timeline')
 
 const MINUTES = Number(process.env.SOAK_MINUTES) || 20
 const MEMBERS = ['alice', 'bob', 'carol', 'dave', 'erin']
+const KEY = process.env.SOAK_KEY === '1' ? RoomKey.generate() : null
 const PROJECT = process.env.SOAK_PHOTOS === '1'
 const PHOTOS = 12
 const DC = 'http://purl.org/dc/elements/1.1/'
@@ -72,7 +79,7 @@ async function main() {
     app = new SyncApp(folders)
     app.start()
     let tropys = ['alice', 'bob', 'carol'].map(name => run.tropy(name, {
-      connection: folders.get(name), userId: name, syncDeletions: true, sharePhotos: PROJECT,
+      connection: generateConnectionString({ syncDir: folders.get(name), roomKey: KEY }), userId: name, syncDeletions: true, sharePhotos: PROJECT,
       localDebounce: 300, filePollInterval: 2000, dataDir: run.dir
     }))
     let files = Array.from({ length: PHOTOS }, (_, i) => run.photo(1000 + i))
@@ -95,7 +102,7 @@ async function main() {
         for (let i = 0; i < files.length; i++) await importOne(t, files[i], checksums[i])
       }
     }
-    let peers = ['dave', 'erin'].map(name => new ScriptedMember(folders.get(name), name))
+    let peers = ['dave', 'erin'].map(name => new ScriptedMember(folders.get(name), name, { roomKey: KEY }))
     for (let p of peers) await p.save()
     log(`${tropys.length} Tropys and ${peers.length} scripted members on ${PHOTOS} photos; ` +
       `soaking for ${MINUTES} min`)
@@ -292,6 +299,22 @@ async function main() {
     try {
       await until('every Tropy to hold what the ledger says', check, { timeout: 300000, every: 10000 })
     } catch { /* report below */ }
+
+    // Search the room as the sync service holds it. In an open room the same
+    // search must find the texts, or it proves nothing.
+    let texts = [
+      ...[...ledger.notes.values()].filter(n => !n.deleted).map(n => n.text), ...ledger.fields.values(), ...MEMBERS, ...checksums,
+      ...[...ledger.tags.keys(), ...ledger.transcriptions.keys()].map(k => k.slice(k.indexOf('|') + 1))
+    ]
+    let held = fs.readdirSync(folders.get('alice'), { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => {
+      let bytes = fs.readFileSync(path.join(e.parentPath, e.name))
+      try { bytes = zlib.gunzipSync(bytes) } catch { /* sealed, or a photo */ }
+      return `${e.name}\n${bytes.toString('latin1')}`
+    })
+    let readable = texts.filter(tx => held.some(h => h.includes(tx)))
+    log(`${held.length} files, ${texts.length} texts searched, ${readable.length} readable`)
+    if (KEY) for (let tx of readable.slice(0, 20)) problems.push(`readable without the key: ${tx}`)
+    else if (readable.length < texts.length / 2) problems.push('an open room should be readable: the search is broken')
 
     for (let t of tropys) {
       for (let p of t.problems()) problems.push(`${t.name} logged: ${p}`)

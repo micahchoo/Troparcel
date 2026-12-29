@@ -3,8 +3,9 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 
+const { parseConnectionString, generateConnectionString } = require('../src/connection-string')
+
 describe('an invite', () => {
-  const { parseConnectionString, generateConnectionString } = require('../src/connection-string')
 
   it('names a folder by path', () => {
     assert.deepEqual(parseConnectionString('troparcel://file/home/a/sync'), { syncDir: '/home/a/sync' })
@@ -14,7 +15,7 @@ describe('an invite', () => {
 
   it('is written as it was read', () => {
     let key = 'k'.repeat(43)
-    for (let s of ['troparcel://file/home/a/sync?photos=1', 'troparcel://file/C:/Users/a/sync', `troparcel://folder/old%20letters?photos=1&key=${key}`]) {
+    for (let s of ['troparcel://file/home/a/sync?photos=1', 'troparcel://file/C:/Users/a/sync', `troparcel://folder/old%20letters?key=${key}&photos=1`, 'troparcel://file/mnt/Letters%201890%3F']) {
       assert.equal(generateConnectionString(parseConnectionString(s)), s)
     }
   })
@@ -28,7 +29,6 @@ describe('an invite', () => {
 
 describe('folder-first rooms', () => {
   const fs = require('fs'), os = require('os'), path = require('path')
-  const { parseConnectionString, generateConnectionString } = require('../src/connection-string')
   const { findRoomFolder, syncRoots } = require('../src/sync-folders')
 
   it('troparcel://folder/<name> names a folder, not a path', () => {
@@ -75,6 +75,20 @@ describe('reading a pasted invite', () => {
     assert.throws(() => readInvite('tropy-letters', roots), /starts with troparcel:\/\//)
   })
 
+  it('refuses a private invite that was cut short, wherever it was cut', () => {
+    let key = 'k'.repeat(42) + 'A'
+    let whole = generateConnectionString({ syncFolder: 'tropy-letters', roomKey: key, sharePhotos: true })
+    assert.equal(parseConnectionString(readInvite(whole, roots)).roomKey, key)
+    let from = whole.indexOf('key=') + 4
+    for (let end = from; end < from + 43; end++) assert.throws(() => readInvite(whole.slice(0, end), roots), /not complete/, `${end}`)
+  })
+
+  it('takes a path with a space, whole', () => {
+    let key = 'k'.repeat(42) + 'A'
+    let c = parseConnectionString(readInvite(generateConnectionString({ syncDir: '/mnt/share/Letters 1890', roomKey: key }), roots))
+    assert.deepEqual(c, { syncDir: '/mnt/share/Letters 1890', roomKey: key })
+  })
+
   it('refuses a folder room this computer does not have yet', () => {
     assert.throws(() => readInvite('troparcel://folder/tropy-ledgers', roots), /no folder named “tropy-ledgers” in Nextcloud/)
   })
@@ -83,7 +97,6 @@ describe('reading a pasted invite', () => {
 describe('starting a room from the setup page', () => {
   const fs = require('fs'), os = require('os'), path = require('path')
   const { newRoom } = require('../src/control')
-  const { parseConnectionString } = require('../src/connection-string')
   const { syncRoots } = require('../src/sync-folders')
   let home = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'))
   fs.mkdirSync(path.join(home, 'Nextcloud'), { recursive: true })

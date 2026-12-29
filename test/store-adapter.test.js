@@ -64,7 +64,6 @@ describe('store-adapter', () => {
   it('nests an item: its fields, tags, photos and selections', () => {
     let [item] = new StoreAdapter(mockStore(mockState()), quiet).getAllItemsFull()
     assert.equal(item['@id'], 1)
-    assert.equal(item['http://purl.org/dc/elements/1.1/title']['@value'], 'Test Item')
     assert.deepEqual(item.tag.map(t => t.name), ['Important'])
     assert.deepEqual(item.photo.map(p => p.checksum), ['abc123'])
     assert.equal(item.photo[0].selection[0].x, 10)
