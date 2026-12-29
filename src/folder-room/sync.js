@@ -1,6 +1,6 @@
 'use strict'
 
-const { plan, recognise, findSelections, after, HIDDEN, OWNED, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { plan, recognise, findSelections, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { isDue } = require('./due')
 const { Record } = require('./record')
@@ -29,7 +29,7 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  */
 class Sync {
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
+    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
     adapter.stay() // this record is of the project open now
     this.tropy = new Tropy(adapter, tagOf(me))
     this.record = new Record(stateFile)
@@ -65,6 +65,8 @@ class Sync {
     this.files = files
     this.hold = hold
     if (hold) return [] // never join half a room
+    let own = files.find(f => f.name === this.me)
+    this.former = own && !newer && !this.fresh && !this.old ? own.items : undefined
     if (newer) { // take in what my file knows and my record does not, before I write it again
       this.elsewhere = true
       await this.tropy.adapter.whenSaved()
@@ -74,14 +76,16 @@ class Sync {
     await this.tropy.adapter.whenSaved()
     let { old } = this
     if (old) this.forget()
-    let { ops, differences, waiting } = this.plan(files, this.fresh || old, old)
+    let restore = this.fresh || old
+    let { ops, differences, waiting, apart, skipped } = this.plan(files, restore, old)
     let { known, local } = this
-    this.differences = differences
-    this.waiting = waiting
+    Object.assign(this, { differences, waiting, apart })
     if (send) {
+      // My file says it no more after this: keep it for me
+      if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.keep({ do: 'set', key, by: this.me, at }, v, local)
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
-      await this.folder.write({ entries: this.mine.from(known), items: local.groups }, { urgent, save: () => this.save() })
+      await this.folder.write({ entries: this.mine.from(known), items: itemsOf(this.me, local, files) }, { urgent, save: () => this.save() })
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
@@ -137,6 +141,7 @@ class Sync {
       local: { ...this.local, shared: new Map(shared(this.local.shared)), owned: this.local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) },
       known: new Map(shared(this.known)),
       files: files.map(f => ({ ...f, entries: Object.fromEntries(shared(Object.entries(f.entries))) })),
+      former: this.former,
       restore,
       old,
       shareDeletions: this.shareDeletions
@@ -151,7 +156,7 @@ class Sync {
 
   async apply(ops, local) {
     let done = []
-    let assign = new Map() // one command per tag or list, however many items
+    let assign = new Map() // few commands per tag or list, however many items
     let settled = (op, more) => {
       let mine = op.by === this.me ? { v: op.v } : {}
       let src = digest(kindOf(op.key), op.v)
@@ -217,8 +222,11 @@ class Sync {
     this.retryLater(failed, early)
     for (let [name, { kind, v, ids, ops }] of assign) {
       try {
-        await this.tropy.assign(kind, v, ids)
-        for (let op of ops) settled(op)
+        let most = this.tropy.mostAtOnce(kind, v.name)
+        for (let i = 0; i < ids.length; i += most) {
+          await this.tropy.assign(kind, v, ids.slice(i, i + most))
+          for (let op of ops.slice(i, i + most)) settled(op) // these are saved, whatever comes of the rest
+        }
       } catch (err) {
         if (err.left) throw err
         this.missed = true

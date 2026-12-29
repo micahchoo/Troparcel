@@ -31,6 +31,7 @@ Tropy project window                    the shared folder
 | `folder-room/sync.js` | One round |
 | `folder-room/plan.js` | Every merge decision, as a pure function |
 | `folder-room/tropy.js` | A Tropy project as entries, and entries written to Tropy |
+| `folder-room/due.js` | Whether a waiting time is over, also when the clock was set back |
 | `folder-room/folder.js` | The members' files: which to trust, which is newest, when to write |
 | `folder-room/record.js` | What was last agreed, on disk: a whole record and a log of changes |
 | `folder-room/mine.js` | The entries of this member's file, kept from round to round |
@@ -38,6 +39,7 @@ Tropy project window                    the shared folder
 | `folder-room/keys.js` | A person's signing key, and a private room's keys |
 | `folder-room/photos.js`, `item-jsonld.js` | Project rooms: photos out, missing items in |
 | `folder-room/copies.js` | Copies of what a round replaces |
+| `photo-name.js` | A photo's name in every Tropy: its checksum, and its page in a PDF |
 | `note-footer.js` | The "— alice" line of a received note |
 | `store-adapter.js`, `tropy-action-types.js` | Every read of Tropy's state and every action dispatched |
 | `sanitize.js` | Note HTML from others |
@@ -111,7 +113,7 @@ Every one of these was a shipped defect. Each was checked against Tropy's source
 
 The scenario tests run real rooms over **fake Tropy stores** (`test/harness/fake-tropy.js`) and a real folder. The fake enforces the Tropy rules above: a wrong payload throws, `done: true` changes nothing, history adds undo entries, `note.create` moves the view. A test that dispatches a bad action fails here before it can fail in Tropy. When you learn something new about Tropy, encode it in the fake and add the e2e check that proves it.
 
-The e2e harness (`test/e2e/harness.js`) never touches your own Tropy: each instance gets its own `--data` folder under `.e2e/`, runs on Xvfb with Wayland disabled, and is killed by process group when the test ends. Logs and projects stay in `.e2e/<run>/` for inspection.
+The e2e harness (`test/e2e/harness.js`) never touches your own Tropy: each instance gets its own `--data` folder under `.e2e/`, and runs on Xvfb with Wayland disabled. When the test ends, Tropy's main process is asked to quit first and stops its own helpers; what is left after 2 seconds is killed. (Stopping all of them at once makes Tropy dump core.) A command sent before the project has loaded is lost, so `start()` waits until the driver plugin says it has. Logs and projects stay in `.e2e/<run>/` for inspection.
 
 CI (`.github/workflows/test.yml`) runs `npm test` against Tropy 1.17.3 and `main`.
 
@@ -124,6 +126,15 @@ CI (`.github/workflows/test.yml`) runs `npm test` against Tropy 1.17.3 and `main
 
 ## Building and releasing
 
-`npm run build` bundles `src/plugin.js` and its dependencies into `index.js` (esbuild, CommonJS, Node target). `npm run pack` makes `troparcel.zip` with `package.json`, `index.js` and `icon.svg`, the three files Tropy needs.
+`npm run build` bundles `src/plugin.js` and its dependencies into `index.js` (esbuild, CommonJS, Node target). `npm run pack` makes `troparcel.zip` with the three files Tropy needs, `package.json`, `index.js` and `icon.svg`, in a folder `troparcel`. Without that folder, Tropy does not find the plugin.
 
-Bump `version` in `package.json` and add a `CHANGELOG.md` entry. If the member file changes in a way older versions cannot read, say in the changelog that a group must upgrade together.
+The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.0.0` to the address for a release. So `main` must always work.
+
+To release:
+
+1. Set `version` in `package.json` and `package-lock.json`. In `docs/CHANGELOG.md`, turn "Unreleased" into the version, and list the known limits. Name the new version at the end of "How far to trust it" in the README.
+2. Run `npm test` against both Tropy sources, and `npm run e2e` with the released Tropy and the current beta.
+3. Merge, then run `npm run pack` on `main`. Extract the zip into the plugins folder of a Tropy and start it: the setup page must open. (`npm run e2e` makes its own bundle, so it does not test the zip.)
+4. Tag that commit `v<version>`, and publish a GitHub release with `troparcel.zip` attached.
+
+If the member file changes in a way older versions cannot read, say in the changelog that a group must upgrade together.

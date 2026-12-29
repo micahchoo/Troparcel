@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+- Fixed: Tropy stopped for seconds when a colleague put a tag you already have on
+  thousands of items. This was a known limit of 7.0.0.
 - Fixed: a tag or list you took an item off, while a colleague had just put it
   on again, stayed off for you alone until something else changed. This was a
   known limit of 7.0.0.
+- Fixed: after one of you split or merged a shared item, titles, tags and lists
+  landed on the wrong part, for everyone. This was a known limit of 7.0.0.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 
@@ -122,6 +126,10 @@
 
 ### Known limits
 
+- Split or merge items before you share them. When one of you splits or merges an
+  item that is shared, titles, other fields, tags and lists can land on the wrong
+  part, for everyone. Notes and regions stay on their photo. (Found after the
+  release.)
 - If Tropy is killed right after you delete a note of your own, the note can come
   back, for everyone.
 - When you take a tag off just as a colleague takes it off and puts it back,

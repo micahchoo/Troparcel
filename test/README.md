@@ -47,3 +47,9 @@ which prints when the project opened, when loads ran, each command type with cou
 ## Footage for the explainer
 
 `npm run film` records real Tropy windows (`test/e2e/film.js`: alice, bob and a newcomer, carol, each on a 1280×800 Xvfb display through `test/e2e/studio.js`), then cuts the film (`test/e2e/edit.js`: zooms, pans, captions and crossfades with ffmpeg; camera moves are the `SHOTS` table). It needs `ffmpeg`, `Xvfb` and `xdotool`. The letter scans are public domain (`test/fixtures/letters/SOURCES.md`). `--rehearse` takes screenshots instead of recording, to check each scene. `TROPARCEL_BUNDLE=<file>` films a bundle other than `./index.js`, e.g. while another run uses it.
+
+The README's preview is the note scene of that film:
+
+```
+ffmpeg -i .e2e/footage/edit/03-note.mp4 -vf "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" docs/media/note-arrives.gif
+```

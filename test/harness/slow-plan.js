@@ -66,7 +66,24 @@ function arrived(known, local) {
   return result
 }
 
-function plan({ me, local, known: before, files, restore = false, old = false, shareDeletions = true }) {
+/** What this member calls the item that holds each photo, in a plain object. */
+function theirGroups(entries, items) {
+  let groups = {}
+  for (let rep in items) for (let photo of items[rep]) groups[photo] = rep
+  for (let key in entries) {
+    let place = placeOf(key)
+    if (place.startsWith('i:') && !(place.slice(2) in groups)) groups[place.slice(2)] = place.slice(2)
+  }
+  return groups
+}
+
+/** Do we and they put any two photos of my item `rep`, or of one of theirs that reaches into it, together differently? */
+function isApart(rep, groups, items) {
+  let both = Object.keys(groups).filter(p => items.has(p))
+  return both.some(p => items.get(p) === rep && both.some(q => (items.get(q) === rep) !== (groups[q] === groups[p])))
+}
+
+function plan({ me, local, known: before, files, former, restore = false, old = false, shareDeletions = true }) {
   let known = new Map()
   let ops = []
   let differences = []
@@ -82,10 +99,46 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     return rep ? key.replace(place, `i:${rep}`) : key
   }
   let parked = {}
-  for (let [key, k] of arrived(before, local)) {
-    if (k.parked) { parked[key] = { at: k.at, v: k.v }; continue }
-    let c = canon(key)
-    if (!known.has(c) || known.get(c).at < k.at) known.set(c, k)
+  let last = new Map()
+  for (let [key, k] of arrived(before, local)) if (k.parked) parked[key] = { at: k.at, v: k.v }; else last.set(key, k)
+  /** Were the photos of my item in several items when I wrote my last file? */
+  let isJoined = place => {
+    let groups = theirGroups({}, former || {})
+    let photos = [...local.items.keys()].filter(p => `i:${local.items.get(p)}` === place)
+    return !!former && new Set(photos.map(p => groups[p] || p)).size > 1
+  }
+  let was = [...last].map(([key, k]) => ({ from: key, key: canon(key, former), k }))
+  for (let { from, k } of [...was]) {
+    let photo = placeOf(from).slice(2)
+    if (!placeOf(from).startsWith('i:') || !former || !former[photo]) continue
+    let now = [...new Set([photo, ...former[photo]].map(p => local.items.get(p)).filter(Boolean))]
+    for (let part of now.slice(1)) {
+      if (was.some(w => !w.copy && placeOf(w.key) === `i:${part}`)) continue
+      let key = from.replace(placeOf(from), `i:${part}`)
+      was.push({ from, key, copy: true, k: { ...k, at: 1 } })
+    }
+  }
+  for (let { key } of was) {
+    if (known.has(key)) continue
+    let all = was.filter(w => w.key === key)
+    let v = local.shared.get(key)
+    let best = list => list.reduce((a, b) => b.k.at > a.k.at ? b : a).k
+    let asShown = all.filter(w => w.k.seen === digest(kindOf(key), v))
+    let rep = placeOf(key).slice(2)
+    let isSplit = Object.entries(former || {}).some(([first, photos]) => {
+      let items = [first, ...photos].map(p => local.items.get(p)).filter(Boolean)
+      return items.includes(rep) && items.some(item => item !== rep)
+    })
+    let isMerged = new Set(was.filter(w => !w.copy && placeOf(w.key) === placeOf(key)).map(w => placeOf(w.from))).size > 1
+    let changed = placeOf(key).startsWith('i:') && (isSplit || isMerged)
+    if (asShown.length && changed) {
+      let k = best(asShown)
+      known.set(key, { ...k, by: me, src: k.seen, v: v ? { ...v, auto: undefined } : null })
+    } else if (asShown.length) known.set(key, best(asShown))
+    else {
+      let isNew = placeOf(key).startsWith('i:') && (isJoined(placeOf(key)) || all.every(w => w.from !== key))
+      if (!(v && v.auto && isNew)) known.set(key, best(all))
+    }
   }
   /** Mine, and not in this Tropy: it must stay in my file, or others would delete it. */
   let park = (key, r) => { if (r && r.by === me && !known.has(key)) known.set(key, { by: me, at: r.at, v: r.v, on: r.v ? r.v.on : undefined, parked: true }) }
@@ -98,15 +151,37 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
   let theirs = new Map() // key → the latest { at, v, by }
   let authors = new Set()
   let said = files.filter(f => f.name !== me || restore)
-  for (let { name, entries, items } of [...said, { name: me, entries: parked }]) {
+  let apart = []
+  let skipped = {}
+  let passed = [] // [key, number] of what was skipped
+  let regrouped = [] // [key, author]: said with a lower number than when we agreed
+  for (let { name, entries, items = {} } of [...said, { name: me, entries: parked }]) {
     authors.add(name)
+    let groups = theirGroups(entries, items)
+    let differ = new Set(entries === parked ? [] : [...local.items.values()].filter(rep => isApart(rep, groups, local.items)))
+    if (name !== me) for (let rep of differ) apart.push({ place: `i:${rep}`, by: name })
     for (let [raw, e] of Object.entries(entries)) {
       let key = canon(raw, items)
+      let place = placeOf(key)
+      if (place.startsWith('i:') && differ.has(place.slice(2))) {
+        if (name === me) skipped[raw] = e
+        let photo = placeOf(raw).slice(2)
+        for (let p of [photo, ...(items[photo] || [])]) if (local.items.has(p)) passed.push([raw.replace(placeOf(raw), `i:${local.items.get(p)}`), e.at])
+        continue
+      }
+      if (known.has(key) && known.get(key).by === name && e.at < known.get(key).at) regrouped.push([key, name])
       let now = theirs.get(key)
       // Everyone must see the same one of those that tie; a tag someone adds beats one that others remove
       let wins = now && (kindOf(key) === 'field' || !e.v === !now.v ? name > now.by : !!e.v)
       if (!now || e.at > now.at || (e.at === now.at && wins)) theirs.set(key, { ...e, by: name })
     }
+  }
+
+  /** Does a file of theirs name exactly the photos of my item as an item? */
+  let isNamed = (name, place) => {
+    let mine = [...local.items.keys()].filter(p => `i:${local.items.get(p)}` === place).sort()
+    let file = files.find(f => f.name === name)
+    return Object.values((file && file.items) || {}).some(photos => mine.length && String([...photos].sort()) === String(mine))
   }
 
   let knownIds = new Map()
@@ -140,6 +215,17 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     // Tropy fills in a title from the file name. Nobody said that; ignore it.
     if (v && v.auto && !k) v = null
     let now = digest(kind, v)
+    let isSaid = r && k && r.at >= k.at
+    if (isSaid && r.at === k.at && digest(kind, r.v) === k.src && isJoined(placeOf(key))) {
+      let groups = r.by === me ? {} : theirGroups(...(({ entries, items }) => [entries, items])(files.find(f => f.name === r.by)))
+      let mine = [...local.items.keys()].filter(p => `i:${local.items.get(p)}` === placeOf(key))
+      isSaid = new Set(mine.map(p => groups[p])).size === 1 && mine.every(p => p in groups)
+    }
+    let isDropped = k && k.by !== me && (isJoined(placeOf(key)) || regrouped.some(([what, by]) => by === k.by && what === key) || isNamed(k.by, placeOf(key))) && !isSaid
+    if (isDropped && now === k.seen) {
+      k = { ...k, by: me, v: v && { ...v, auto: undefined }, src: k.seen }
+      known.set(key, k)
+    }
     let edited = k ? now !== k.seen : v !== null && !(old && r)
     if (!v && kind !== 'field' && !shareDeletions) edited = false
     let tie = r && k && r.at === k.at && digest(kind, r.v) !== k.src
@@ -151,7 +237,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     if (ahead && now === digest(kind, r.v)) known.set(key, { by: r.by, at: r.at, seen: now, src: now, ...(r.by === me ? { v: r.v } : {}) })
     else if (ahead && !edited) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
     else if (staysOn) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
-    else if (edited) mine(key, ahead || tie ? (r.by === me ? after(r.at) : r.at) : after(k ? k.at : 0), v && { ...v, auto: undefined })
+    else if (edited) mine(key, ahead || tie ? (r.by === me ? after(r.at) : r.at) : after(Math.max(k ? k.at : 0, ...(former ? passed.filter(([to]) => to === key).map(([, at]) => at) : []))), v && { ...v, auto: undefined })
     // The two who tie each keep their own; everyone else follows the same one of them.
     // A tie with my own file is another computer of mine: follow it.
     else if (tie && (k.by !== me || r.by === me)) ops.push({ do: 'set', key, v: r.v, by: r.by, at: r.at })
@@ -236,7 +322,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
   }
 
   for (let op of ops) park(op.key, op) // until it is done
-  return { known, ops, differences, waiting }
+  return { known, ops, differences, waiting, apart, skipped }
 }
 
 module.exports = { plan }
