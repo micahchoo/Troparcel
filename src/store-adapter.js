@@ -3,6 +3,7 @@
 const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
+const photoName = require('./photo-name')
 
 /**
  * StoreAdapter — the one module that knows how to talk to Tropy.
@@ -290,24 +291,24 @@ class StoreAdapter {
     return (title && title.text) || null
   }
 
-  /** The checksum of every photo in the project. */
-  getAllChecksums() {
-    return Object.values(this._getState().photos).map(p => p.checksum).filter(Boolean)
+  /** The name (photo-name.js) of every photo in the project. */
+  getPhotoNames() {
+    return Object.values(this._getState().photos).filter(p => p.checksum).map(photoName)
   }
 
   /**
-   * Import items given as Tropy JSON-LD nodes. `checksums`: one for each photo
+   * Import items given as Tropy JSON-LD nodes. `names`: one for each photo
    * they have. Done when that many are here: the pages of a PDF are photos
    * with one checksum, and one item arrives after another.
    */
-  async importItems(nodes, checksums) {
-    let want = new Set(checksums)
+  async importItems(nodes, names) {
+    let want = new Set(names)
     let keepView = this._keepView()
     await this._command(this._cmd(ITEM.IMPORT, { data: nodes }), s => {
       keepView(s)
       let found = 0
-      for (let p of Object.values(s.photos)) if (want.has(p.checksum)) found++
-      return found >= checksums.length
+      for (let p of Object.values(s.photos)) if (want.has(photoName(p))) found++
+      return found >= names.length
     }, Math.max(StoreAdapter.TIMEOUT, nodes.length * 2000))
   }
 

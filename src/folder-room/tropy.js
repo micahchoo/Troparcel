@@ -4,6 +4,7 @@ const { randomUUID } = require('crypto')
 const { sanitizeHtml, escapeHtml } = require('../sanitize')
 const { noteFooter, footerUuid } = require('../note-footer')
 const { nameOf } = require('./plan')
+const photoName = require('../photo-name')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const STRING = 'http://www.w3.org/2001/XMLSchema#string'
@@ -48,22 +49,20 @@ class Tropy {
     }
 
     for (let item of this.adapter.getAllItemsFull()) {
-      let photos = item.photo.filter(p => p.checksum && !items.has(p.checksum))
+      let photos = item.photo.filter(p => p.checksum && !items.has(photoName(p)))
       if (!photos.length) continue
-      let rep = photos.map(p => p.checksum).sort()[0]
+      let names = [...new Set(photos.map(photoName))].sort()
+      let [rep] = names
       let place = `i:${rep}`
-      let checksums = [...new Set(photos.map(p => p.checksum))]
-      if (checksums.length > 1) groups[rep] = checksums
+      if (names.length > 1) groups[rep] = names
       let auto = new Set(photos.flatMap(p => { let f = (state.photos[p['@id']] || {}).filename; return [f, stem(f)] }))
       ids.set(place, item['@id'])
       fields(place, state.metadata[item['@id']], auto)
       for (let tag of item.tag) shared.set(`tag ${place} ${tag.name.toLowerCase()}`, { name: tag.name, color: tag.color })
       for (let l of item.lists) if (state.lists[l]) shared.set(`list ${place} ${state.lists[l].name}`, { name: state.lists[l].name })
       for (let p of photos) {
-        let name = p.page ? `${p.checksum}.${p.page}` : p.checksum // the pages of a PDF have one checksum
-        items.set(p.checksum, rep)
-        items.set(name, rep)
-        let on = `p:${name}`
+        items.set(photoName(p), rep)
+        let on = `p:${photoName(p)}`
         ids.set(on, p['@id'])
         fields(on, p.metadata, auto)
         written(on, p)
