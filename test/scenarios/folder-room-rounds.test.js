@@ -514,15 +514,20 @@ function stuck(t, folder) {
   return { answer, reached, asked: () => asked }
 }
 
-/** A round that changed nothing in Tropy is followed by none: what a second plan would still send, nobody gets. */
+/**
+ * A round that changed nothing in Tropy is followed by none: what a second plan
+ * would still send or do, nobody gets. One exception: a note that Tropy could
+ * not delete, on a region that is gone. Nobody sees it, and it goes when the
+ * project is opened again.
+ */
 function nothingLeft({ room: { sync } }, message) {
   if (sync.trouble || sync.hold || sync.failed.size) return // tried again, now or later
   let { known, local } = sync
   let sent = fileOf(sync.me, known)
-  sync.plan(sync.files)
+  let { ops } = sync.plan(sync.files)
   let now = fileOf(sync.me, sync.known)
   Object.assign(sync, { known, local })
-  assert.deepEqual(now, sent, message)
+  assert.deepEqual([ops.filter(op => !(op.do === 'delete' && known.get(op.key).gone)), now], [[], sent], message)
 }
 
 test('random groups that look every 5 s, and skip what they can, end in step, whatever people edit', async t => {
@@ -1042,3 +1047,48 @@ test('a title written on a colleague’s region that just arrived goes out in th
   assert.deepEqual([says(ada)[0], says(ben)[0]], ['The seal of Bern', 'The seal of Bern'])
   assert.deepEqual([await look(ada, 5), await look(ben, 5)], [0, 0])
 })
+
+for (let kind of ['tag', 'list']) {
+  test(`a ${kind} taken off while a colleague puts it on again is on for everyone, whoever looks first, and then all is quiet`, async t => {
+    let on = m => m.tropy.state().items[1][`${kind}s`].length === 1
+    let put = async (m, isOn) => {
+      let made = Object.values(m.tropy.state()[`${kind}s`]).find(x => x.name === 'Seals')
+      if (kind === 'tag') await m.cmd(!made ? 'tag.create' : isOn ? 'item.tag.create' : 'item.tag.delete', made ? { id: [1], tags: [made.id] } : { name: 'Seals', items: [1] })
+      else {
+        if (!made) await m.cmd('list.create', { name: 'Seals', parent: 0 })
+        made = Object.values(m.tropy.state().lists).find(x => x.name === 'Seals')
+        await m.cmd(isOn ? 'list.item.add' : 'list.item.remove', { id: made.id, items: [1] })
+      }
+      assert.equal(on(m), isOn)
+    }
+    let look = m => m.room.background({ polled: true })
+    // What ada does look by look, then what ben and cyn do before they hear of it
+    for (let [start, adas, bens, cyns] of [
+      [true, [false, true], false, null],
+      [true, [false, true], false, false],
+      [true, [false, true, false, true], false, false],
+      [false, [true, false], true, null],
+      [false, [true, false], true, true]
+    ]) {
+      for (let order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+        let g = group(t), people = []
+        for (let name of ['ada', 'ben', 'cyn']) people.push(await g.join(name, { syncLists: true }))
+        let [ada, ben, cyn] = people
+        await put(ada, true); await g.settle(...people)
+        if (!start) { await put(ada, false); await g.settle(...people) }
+        for (let isOn of adas) { await put(ada, isOn); await look(ada) }
+        await put(ben, bens)
+        if (cyns !== null) await put(cyn, cyns)
+        for (let i = 0; i < 6; i++) for (let k of order) await look(people[k])
+        let said = `${JSON.stringify([start, adas, bens, cyns])}, order ${order}`
+        assert.deepEqual(people.map(on), [true, true, true], said)
+        for (let m of people) m.rounds()
+        for (let k of order) await look(people[k])
+        assert.deepEqual(people.map(m => m.rounds()), [0, 0, 0], said)
+        await put(ben, false) // now that he has seen it
+        for (let i = 0; i < 3; i++) for (let k of order) await look(people[k])
+        assert.deepEqual(people.map(on), [false, false, false], said)
+      }
+    }
+  })
+}
