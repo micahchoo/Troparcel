@@ -144,10 +144,12 @@ class Sync {
     let isField = op => kindOf(op.key) === 'field'
     let early = this.now() < this.tryAt
     let failed = await this.applyFields(ops.filter(isField), local, settled, early)
+    let read = new Map(ops.some(op => op.id != null) ? local.owned.map(e => [`${e.kind} ${e.id}`, e]) : [])
     for (let op of ops.filter(op => !isField(op))) {
       let kind = kindOf(op.key)
       try {
-        this.copy(op, local)
+        if (op.id != null && !this.isUntouched(op, read)) { this.leave(op, local); continue }
+        this.copy(op, local) // no await from the check to the command: nothing can be typed in between
         if (op.do === 'set') {
           let place = placeOf(op.key)
           let id = local.ids.get(place)
@@ -167,14 +169,16 @@ class Sync {
         } else {
           if (op.do === 'replace' && kind === 'selection') { // in place: notes sit on it
             await this.tropy.adapter.saveSelection(op.id, op.v)
-            settled(op, { id: op.id, on: op.v.on, seen: null })
+            settled(op, { id: op.id, on: op.v.on, seen: this.tropy.digestNow(kind, op.id) || '' })
             continue
           }
           if (op.do === 'replace') await this.tropy.remove(kind, op.id)
           let uuid = op.key.slice(kind.length + 1)
           let id = await this.tropy.create(kind, uuid, op.v, local.ids.get(op.v.on), op.by === this.me ? null : op.by)
           if (kind === 'selection') local.ids.set(`s:${uuid}`, id)
-          settled(op, { id, on: op.v.on, seen: null })
+          // Tropy rewrites a note's HTML: what counts as unedited is what it
+          // stored. Asked at once: later, it could be what the person typed.
+          settled(op, { id, on: op.v.on, seen: this.tropy.digestNow(kind, id) || '' })
         }
       } catch (err) {
         if (op.do === 'create' || op.do === 'replace') failed.push([op.key, null])
@@ -188,17 +192,32 @@ class Sync {
         for (let op of ops) settled(op)
       } catch (err) { this.warn(name, `${kind} “${v.name}”: ${err.message}`) }
     }
-    // Tropy rewrites a note's HTML: what counts as unedited is what it stored.
-    if (done.some(op => 'v' in op)) {
-      let stored = new Map(this.tropy.read(this.known).owned.map(e => [`${e.kind} ${e.id}`, e]))
-      for (let op of done) {
-        let k = this.known.get(op.key)
-        if (!k || k.seen !== null) continue
-        let e = stored.get(`${kindOf(op.key)} ${k.id}`)
-        this.known.set(op.key, { ...k, seen: e ? digest(e.kind, e.v) : '' })
-      }
-    }
     return done
+  }
+
+  /** Is what `op` replaces or deletes still as this round read it, with all that sits on it? */
+  isUntouched(op, read) {
+    let isSame = (kind, id) => {
+      let e = read.get(`${kind} ${id}`)
+      return !!e && this.tropy.digestNow(kind, id) === digest(kind, e.v)
+    }
+    return isSame(kindOf(op.key), op.id) &&
+      (kindOf(op.key) !== 'selection' || op.do !== 'delete' || this.tropy.whatIsOn(op.id).every(([kind, id]) => isSame(kind, id)))
+  }
+
+  /**
+   * The person changed it while this round was running. The next round sees
+   * that, and keeps it, as any change of a reader's. The version that did not
+   * go in is the others' to keep, but my own (from a backup's future, or my
+   * other computer) would be written over by what was typed: copy it.
+   */
+  leave(op, local) {
+    let k = this.known.get(op.key)
+    if (k && k.coming) {
+      let { coming, ...rest } = k
+      this.known.set(op.key, rest)
+    }
+    if (op.by === this.me && op.v) this.keep(op, op.v, local)
   }
 
   /**
@@ -296,7 +315,12 @@ class Sync {
     let owned = op.id != null && local.owned.find(e => e.kind === kind && e.id === op.id)
     let was = owned ? owned.v : local.shared.get(op.key)
     if (!was || (op.do === 'set' && digest(kind, was) === digest(kind, op.v))) return
-    let place = owned ? was.on : placeOf(op.key)
+    this.keep(op, was, local)
+  }
+
+  keep(op, was, local) {
+    let kind = kindOf(op.key)
+    let place = was.on || placeOf(op.key)
     let sel = place.startsWith('s:') && local.owned.find(e => e.kind === 'selection' && e.uuid === place.slice(2))
     let rep = local.items.get((sel ? sel.v.on : place).slice(2))
     let title = local.shared.get(`field i:${rep} ${TITLE}`)

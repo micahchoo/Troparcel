@@ -238,6 +238,9 @@ class StoreAdapter {
     return liveNote(this._getState(), id)
   }
 
+  /** What a note says, from the document its editor shows. */
+  htmlOf(note) { return this._noteStateToHtml(note) }
+
   /**
    * Resolves once Tropy has loaded the project into its state.
    *
