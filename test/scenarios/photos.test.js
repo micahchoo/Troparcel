@@ -521,6 +521,133 @@ test('templates that load only after the first round: the items arrive with the 
   assert.equal(ben.items(), 1)
 })
 
+test('an import that takes longer than Troparcel waits does not bring the item twice', async t => {
+  let g = group(t)
+  await g.join('ada', [[g.photo('a')]]).start()
+  let ben = g.join('ben')
+  let { dispatch } = ben.tropy.store
+  let imports = 0, end
+  ben.tropy.store.dispatch = action => {
+    if (action.type !== 'item.import' || imports++) return dispatch(action)
+    let real = global.setImmediate
+    global.setImmediate = work => { end = work } // a slow disk: not done until we say so
+    try { return dispatch(action) } finally { global.setImmediate = real }
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let started = ben.start()
+  while (!end) await new Promise(setImmediate)
+  t.mock.timers.tick(15000)
+  await started
+  t.mock.timers.reset()
+  await ben.sync(); await ben.sync()
+  assert.equal(ben.items(), 0)
+  end()
+  await isDone(() => ben.items() === 1)
+  await isDone(() => !Object.keys(ben.tropy.state().activities).length)
+  await ben.sync(); await ben.sync()
+  assert.deepEqual([ben.items(), imports], [1, 1])
+})
+
+for (let slow of ['the item', 'the added photo']) {
+  test(`an import of ${slow} that takes longer than Troparcel waits: one item, with the added photo and all notes`, async t => {
+    let g = group(t)
+    let [a, b] = ['a', 'b'].map(g.photo)
+    let ada = g.join('ada', [[a]]), ben = g.join('ben')
+    await ada.start()
+    if (slow === 'the added photo') { await ben.start(); await rounds(ada, ben) }
+    let { dispatch } = ben.tropy.store
+    let imports = 0, end
+    ben.tropy.store.dispatch = action => {
+      if (action.type !== 'item.import' || imports++) return dispatch(action)
+      let real = global.setImmediate
+      global.setImmediate = work => { end = work }
+      try { return dispatch(action) } finally { global.setImmediate = real }
+    }
+    await add(ada, [b]); await ada.sync()
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let round = slow === 'the item' ? ben.start() : ben.sync()
+    while (!end) await new Promise(setImmediate)
+    t.mock.timers.tick(15000)
+    await round
+    t.mock.timers.reset()
+    await rounds(ben)
+    end()
+    await isDone(() => !Object.keys(ben.tropy.state().activities).length)
+    await rounds(ada, ben)
+    assert.deepEqual(itemsOf(ben), [[a.md5.slice(0, 4), `${b.md5.slice(0, 4)} on b— ada`]])
+    await ben.restart(); await rounds(ben, ada)
+    assert.deepEqual([itemsOf(ben).length, itemsOf(ada).length, imports], [1, 1, slow === 'the item' ? 2 : 1])
+  })
+}
+
+test('an item Tropy refuses is tried less and less often, whatever else people do, and arrives when Tropy takes it', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let ada = g.join('ada', [[g.photo('a')], [g.photo('b')]])
+  await ada.start()
+  let ben = g.join('ben')
+  let tries = 0, refuses = true
+  ben.tropy.fails = a => a.type === 'item.import' && refuses && ++tries ? 'no' : null
+  await ben.start()
+  for (let i = 0; i < 120; i++) { // 10 minutes in which ada writes all the time
+    ada.note(`<p>${i}</p>`)
+    await isDone(() => ada.tropy.notes().length > i)
+    await ada.sync()
+    await ben.looks(5)
+  }
+  assert.ok(tries > 3 && tries < 30, `${tries} tries in 10 minutes`)
+  refuses = false
+  assert.ok(await ben.looks(3600) < 6)
+  assert.equal(ben.items(), 2)
+})
+
+test('a full disk on this computer: what others wrote still arrives, and the photos do when there is room', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let b = g.photo('b')
+  await g.join('ada', [[g.photo('a')]]).start()
+  let ben = g.join('ben', [[b]])
+  let real = fs.promises.writeFile, full = true
+  t.mock.method(fs.promises, 'writeFile', async (to, ...rest) => {
+    if (full && String(to).includes('home-ben')) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+    return real(to, ...rest)
+  })
+  await ben.start()
+  assert.equal(ben.room.getStatus().state, 'connected')
+  assert.ok(await ben.looks(600) < 12)
+  assert.equal(g.warnings.length, 1, g.warnings.join())
+  full = false
+  await ben.looks(600)
+  assert.equal(ben.items(), 2)
+})
+
+test('a drive that drops just before a photo is copied does not come back as a plain folder', async t => {
+  let g = group(t)
+  let ada = g.join('ada', [[g.photo('a')]])
+  let real = fs.promises.readdir
+  t.mock.method(fs.promises, 'readdir', async (dir, ...rest) => {
+    if (path.basename(dir) !== 'photos') return real(dir, ...rest)
+    fs.renameSync(g.folder, `${g.folder}-away`)
+    throw new Error('ENOENT')
+  })
+  await ada.start()
+  assert.equal(fs.existsSync(g.folder), false)
+})
+
+test('photos travel also when listing the shared folder takes longer than a turn', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let photos = ['a', 'b'].map(g.photo)
+  let ada = g.join('ada', photos.map(p => [p]))
+  let real = fs.promises.readdir
+  t.mock.method(fs.promises, 'readdir', async (dir, ...rest) => {
+    if (path.basename(dir) === 'photos') t.mock.timers.tick(3000)
+    return real(dir, ...rest)
+  })
+  await ada.start(); await ada.looks(10)
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+})
+
 test('a full folder is tried less and less often, and leaves no half file', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   let g = group(t)

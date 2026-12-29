@@ -81,7 +81,7 @@ class Sync {
     this.old = false
     // Photos last: a large one takes longer than everything above
     if (send && this.photos) await this.photos.copy({ urgent })
-    if (receive && this.photos) done.push(...await this.photos.importMissing(files, () => this.save()))
+    if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent }))
     if (this.photos && this.photos.failing) this.trouble = true
     this.save()
     return done
