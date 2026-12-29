@@ -128,6 +128,7 @@ class StoreAdapter {
 
     let enriched = {
       '@id': itemId,
+      deleted: !!item.deleted, // in the trash
       template: item.template,
       lists: item.lists || []
     }

@@ -43,6 +43,9 @@
   colleague's newer version of that note arrived just then. Your words now stay.
 - Fixed: in a project room, a photo added to an item that was shared already
   reached nobody. It now goes into everyone's copy of the item.
+- Fixed: a photo added to an item that you had deleted went into the trash, also
+  when you had a second item with the same photo. It now goes into that second
+  item, or waits until you take the deleted one out of the trash.
 - Fixed: a PDF split into an item per page arrived as its first page alone.
 - Fixed: an item whose import took longer than 15 seconds could arrive twice.
 - Fixed: when the list of shared photos took over 2 seconds to read, no photo was
