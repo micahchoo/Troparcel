@@ -23,6 +23,8 @@ const { StoreAdapter } = require('../../src/store-adapter')
 const TroparcelPlugin = require('../../src/plugin')
 const { Journal } = require('../../src/journal')
 const { unpack } = require('../../src/folder-room/member-file')
+const { Changed } = require('../../src/folder-room/changed')
+const { pace } = require('../../src/folder-room/slices')
 
 const DC = 'http://purl.org/dc/elements/1.1/'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
@@ -408,6 +410,57 @@ test('the shared folder answers late, and the project is left meanwhile: nothing
   }
 
 })
+
+// What works beside the rounds, a few ms at a time (slices.js), needs no drive and must not keep Tropy open either
+for (let what of ['earlier rounds are checked', 'the links for the next change are made']) {
+  test(`Tropy quits while ${what}, and the drive never answers: it closes, and the next start shares the rest`, async t => {
+    let g = await arriving(t), b = await g.ben(), ben = b.start()
+    let settled = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)) }
+    let { id } = Object.values(b.tropy.state().photos)[0]
+    let write = text => b.tropy.run('note.create', { text: `<p>${text}</p>`, photo: id })
+    await ben.start(); await write('Shared'); await ben.background(); await ben.background()
+    let { sync } = ben
+    Object.assign(sync.folder, { wroteAt: 0, nextWrite: Date.now() + 1e6 }) // a large file, written just now
+    await write('Waits'); await ben.background()
+    assert.ok(sync.parts && sync.folder.waiting)
+    let every = pace.every, slow = f => function (...args) { let end = performance.now() + 3; while (performance.now() < end); return f.apply(this, args) }
+    pace.every = 1; t.after(() => { pace.every = every })
+    let slowed = [[StoreAdapter.prototype, '_buildItemFull'], [Changed.prototype, 'linkItem']].map(([of, name]) => t.mock.method(of, name, slow(of[name])))
+
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let isBusy, drive
+    if (what.includes('checked')) {
+      Object.assign(ben, { still: b.tropy.state(), stillSince: 0, checkAt: 0, debounce: null })
+      ben.check(); await settled()
+      drive = hold(t, g.letters, 1)
+      isBusy = () => ben.checking
+    } else {
+      sync.folder.nextWrite = 0
+      let reached = new Promise(resolve => { // the round has planned everything, and writes
+        let mock = t.mock.method(fs.promises, 'writeFile', () => { resolve(); return new Promise(() => {}) })
+        drive = { off: () => mock.mock.restore() }
+      })
+      ben.share().catch(() => {}); await reached
+      isBusy = () => !!sync.changed.linking
+    }
+    t.mock.timers.tick(20); await settled()
+    assert.ok(isBusy(), 'it is in the middle of it')
+    let stopped = false
+    ben.stop({ isClosing: true }).then(() => { stopped = true })
+    let s = 0
+    for (; s < 15 && !stopped; s++) { await settled(); t.mock.timers.tick(1000) }
+    await settled()
+    assert.ok(stopped && s >= 10, `Tropy can close, after ${s} s`)
+    assert.equal(ben.checking, false)
+    t.mock.timers.reset(); slowed.forEach(m => m.mock.restore())
+    let mine = b.tropy.close()
+    drive.off(); clearTimeout(ben.silence); clearTimeout(ben.turn) // the process ends: the old round does not go on
+    await b.tropy.open(mine).opened
+    let got = await startsAgain(g, b)
+    assert.match(JSON.stringify(sharedIn(g.letters).ben), /Shared.*Waits|Waits.*Shared/)
+    assert.deepEqual([got.claims.length, got.problems, got.warnings, ben.warnings], [2, [], [], []])
+  })
+}
 
 test('only when Tropy closes is a silent drive given up: a round that is left could write over the work of the next one', async t => {
   let g = await arriving(t)
