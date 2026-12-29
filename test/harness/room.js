@@ -33,6 +33,14 @@ function room(t, { roomKey = null, now } = {}) {
       photo: (i = 0) => tropy.state().items[i + 1].photos[0],
       field: (v, i = 0, prop = TITLE) => p.cmd('metadata.save', { ids: [i + 1], data: { [prop]: { text: v, type } } }),
       note: (html, i = 0) => p.cmd('note.create', { text: html, photo: p.photo(i) }),
+      /** Put a tag on an item, or take it off, by name: Tropy has one tag for each. */
+      tag(name, i = 0) {
+        let tag = Object.values(tropy.state().tags).find(x => x.name === name)
+        return tag ? p.cmd('item.tag.create', { id: [i + 1], tags: [tag.id] }) : p.cmd('tag.create', { name, items: [i + 1] })
+      },
+      untag: (name, i = 0) => p.cmd('item.tag.delete', { id: [i + 1], tags: Object.values(tropy.state().tags).filter(x => x.name === name).map(x => x.id) }),
+      /** Edit the note that says `was` (or the only one), as Tropy's editor does. */
+      rewrite: (text, was = tropy.notes()[0].text) => tropy.edit(tropy.notes().find(n => n.text === was).id, `<p>${text}</p>`),
       title: (i = 0) => tropy.state().metadata[i + 1][TITLE].text,
       notes: () => tropy.notes().map(n => n.text).sort(),
       tags: (i = 0) => (tropy.state().items[i + 1].tags || []).map(x => tropy.state().tags[x].name).sort()

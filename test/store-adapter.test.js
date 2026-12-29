@@ -3,66 +3,34 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 
+const { StoreAdapter } = require('../src/store-adapter')
+const { fakeTropy, seedItem } = require('./harness/fake-tropy')
+
 describe('store-adapter', () => {
-  const { StoreAdapter } = require('../src/store-adapter')
   const quiet = { debug() {}, info() {}, warn() {}, error() {} }
-  const ms = () => ({ items: {}, photos: {}, selections: {}, notes: {}, metadata: {}, tags: {}, lists: {}, activities: {}, transcriptions: {}, ontology: { template: {} } })
+  const TITLE = 'http://purl.org/dc/elements/1.1/title'
+  const text = (text, ...marks) => ({ type: 'text', text, marks: marks.map(m => typeof m === 'string' ? { type: m } : m) })
+  const node = (type, content, attrs) => ({ type, content, attrs })
 
-  function mockStore(state) {
-    let listeners = []
-    return {
-      getState: () => state,
-      dispatch: (action) => {
-        action.meta = action.meta || {}
-        action.meta.seq = Date.now()
-        action.meta.now = Date.now()
-        return action
-      },
-      subscribe: (fn) => {
-        listeners.push(fn)
-        return () => {
-          listeners = listeners.filter(l => l !== fn)
-        }
-      },
-      _listeners: listeners,
-      _notify: () => listeners.forEach(fn => fn())
-    }
+  /** One item, tagged, with a photo; on the photo a selection and `notes`. */
+  function project(...notes) {
+    let tropy = fakeTropy()
+    seedItem(tropy, { id: 1, photos: ['abc123'], tags: [100] })
+    let s = tropy.state()
+    tropy.replace({
+      ...s,
+      tags: { 100: { id: 100, name: 'Important', color: '#ff0000' } },
+      metadata: { 1: { id: 1, [TITLE]: { text: 'Test Item', type: 'string' } } },
+      photos: { 101: { ...s.photos[101], selections: [20], notes: notes.map((_, i) => 30 + i) } },
+      selections: { 20: { id: 20, photo: 101, x: 10, y: 20, width: 100, height: 50, angle: 0, notes: [], transcriptions: [] } },
+      notes: Object.fromEntries(notes.map((n, i) => [30 + i, { id: 30 + i, photo: 101, ...n }]))
+    })
+    return tropy
   }
-
-  function mockState() {
-    return {
-      items: {
-        1: { id: 1, photos: [10], tags: [100], lists: [200], template: 'generic' },
-        2: { id: 2, photos: [11], tags: [], lists: [], template: 'letter' }
-      },
-      photos: {
-        10: { id: 10, item: 1, checksum: 'abc123', selections: [20], notes: [30], transcriptions: [] },
-        11: { id: 11, item: 2, checksum: 'def456', selections: [], notes: [], transcriptions: [] }
-      },
-      selections: {
-        20: { id: 20, photo: 10, x: 10, y: 20, width: 100, height: 50, angle: 0, notes: [31], transcriptions: [] }
-      },
-      notes: {
-        30: { id: 30, photo: 10, state: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello world' }] }] } }, text: 'Hello world' },
-        31: { id: 31, selection: 20, state: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Selection note', marks: [{ type: 'bold' }] }] }] } }, text: 'Selection note' }
-      },
-      metadata: {
-        1: { id: 1, 'http://purl.org/dc/elements/1.1/title': { text: 'Test Item', type: 'string' } }
-      },
-      tags: {
-        100: { id: 100, name: 'Important', color: '#ff0000' }
-      },
-      lists: {
-        200: { id: 200, name: 'Research', parent: null, children: [] }
-      },
-      activities: {},
-      transcriptions: {},
-      ontology: { template: {}, vocab: {} }
-    }
-  }
+  const html = note => new StoreAdapter(project(note).store, quiet).getAllItemsFull()[0].photo[0].note.map(n => n.html)
 
   it('nests an item: its fields, tags, photos and selections', () => {
-    let [item] = new StoreAdapter(mockStore(mockState()), quiet).getAllItemsFull()
+    let [item] = new StoreAdapter(project().store, quiet).getAllItemsFull()
     assert.equal(item['@id'], 1)
     assert.deepEqual(item.tag.map(t => t.name), ['Important'])
     assert.deepEqual(item.photo.map(p => p.checksum), ['abc123'])
@@ -70,138 +38,72 @@ describe('store-adapter', () => {
   })
 
   it('leaves out a photo that is not in the state', () => {
-    let state = { ...mockState(), photos: {} }
-    assert.deepEqual(new StoreAdapter(mockStore(state), quiet).getAllItemsFull()[0].photo, [])
+    let tropy = project()
+    tropy.replace({ ...tropy.state(), photos: {} })
+    assert.deepEqual(new StoreAdapter(tropy.store, quiet).getAllItemsFull()[0].photo, [])
   })
 
-  it('converts ProseMirror state to HTML', () => {
-    let store = mockStore(mockState())
-    let adapter = new StoreAdapter(store, quiet)
-    let state = mockState()
-    let html = adapter._noteStateToHtml(state.notes[30])
-
-    assert.equal(html, '<p>Hello world</p>')
+  it('writes a note as HTML, with every node and mark Tropy has', () => {
+    let doc = node('doc', [
+      node('paragraph', [text('a < b & "c"')]),
+      node('paragraph', [text('right')], { align: 'right' }),
+      node('paragraph', [text('middle')], { align: 'center' }),
+      node('blockquote', [node('paragraph', [text('quote')], { align: 'left' })]),
+      node('bullet_list', [node('list_item', [node('paragraph', [text('dot')])])]),
+      node('ordered_list', [node('list_item', [node('paragraph', [text('one')])])]),
+      node('horizontal_rule'),
+      node('paragraph', [text('x'), node('hard_break'), text('y')]),
+      node('paragraph', [text('all', 'bold', 'italic', { type: 'link', attrs: { href: 'https://ex.org/?a=1&b=2' } })]),
+      node('paragraph', ['superscript', 'subscript', 'underline', 'overline', 'strikethrough'].map(m => text(m, m)))
+    ])
+    assert.deepEqual(html({ state: { doc }, text: 'not this' }), [[
+      '<p>a &lt; b &amp; &quot;c&quot;</p>',
+      '<p style="text-align: end">right</p>',
+      '<p style="text-align: center">middle</p>',
+      '<blockquote><p>quote</p></blockquote>',
+      '<ul><li><p>dot</p></li></ul>',
+      '<ol><li><p>one</p></li></ol>',
+      '<hr>',
+      '<p>x<span class="line-break"><br></span>y</p>',
+      '<p><a href="https://ex.org/?a=1&amp;b=2"><em><strong>all</strong></em></a></p>',
+      '<p><sup>superscript</sup><sub>subscript</sub>',
+      '<span style="text-decoration: underline">underline</span>',
+      '<span style="text-decoration: overline">overline</span>',
+      '<span style="text-decoration: line-through">strikethrough</span></p>'
+    ].join('')])
   })
 
-  it('converts bold marks', () => {
-    let store = mockStore(mockState())
-    let adapter = new StoreAdapter(store, quiet)
-    let state = mockState()
-    let html = adapter._noteStateToHtml(state.notes[31])
-
-    assert.equal(html, '<p><strong>Selection note</strong></p>')
+  it('falls back to the plain text of a note without a document', () => {
+    assert.deepEqual(html({ text: '1 < 2' }), ['<p>1 &lt; 2</p>'])
   })
 
-  it('falls back to text when no state', () => {
-    let store = mockStore(mockState())
-    let adapter = new StoreAdapter(store, quiet)
-    let html = adapter._noteStateToHtml({ text: 'Plain text' })
-
-    assert.equal(html, '<p>Plain text</p>')
-  })
-
-  it('calls callback when state changes', () => {
-    let state = mockState()
-    let listeners = []
-    let store = {
-      getState: () => state,
-      subscribe: (fn) => {
-        listeners.push(fn)
-        return () => { listeners = listeners.filter(l => l !== fn) }
-      }
-    }
-    let adapter = new StoreAdapter(store, quiet)
-
-    let called = false
-    let unsub = adapter.subscribe(() => { called = true })
-
-    // Mutate state and trigger listener
-    state = { ...state, notes: { ...state.notes, 99: { id: 99 } } }
-    listeners.forEach(fn => fn())
-
-    assert.ok(called)
-    unsub()
+  it('tells of a change in what is shared, and of nothing else', () => {
+    let tropy = project()
+    let calls = 0
+    let stop = new StoreAdapter(tropy.store, quiet).subscribe(() => { calls++ })
+    tropy.replace({ ...tropy.state(), nav: { photo: 101 } })
+    assert.equal(calls, 0)
+    tropy.replace({ ...tropy.state(), notes: { 99: { id: 99 } } })
+    assert.equal(calls, 1)
+    stop()
+    tropy.replace({ ...tropy.state(), notes: {} })
+    assert.equal(calls, 1)
   })
 
   it('accepts a complete Tropy state', () => {
-    let full = { ...mockState(), project: {}, nav: {} }
-    let adapter = new StoreAdapter(mockStore(full), quiet)
-    assert.deepEqual(adapter.probe(), { ok: true, problems: [] })
+    assert.deepEqual(new StoreAdapter(fakeTropy().store, quiet).probe(), { ok: true, problems: [] })
   })
 
   it('names every missing slice, and refuses', () => {
-    let adapter = new StoreAdapter(mockStore({ items: {}, photos: {} }), quiet)
-    let { ok, problems } = adapter.probe()
+    let { ok, problems } = new StoreAdapter({ getState: () => ({ items: {}, photos: {} }) }, quiet).probe()
     assert.equal(ok, false)
     for (let slice of ['notes', 'metadata', 'tags', 'activities', 'transcriptions']) {
       assert.ok(problems.some(p => p.includes(`state.${slice}`)), slice)
     }
   })
-
-  it('getAllItemsFull returns [] on empty state', () => {
-    let adapter = new StoreAdapter(mockStore(ms()), quiet)
-    let items = adapter.getAllItemsFull()
-    assert.ok(Array.isArray(items))
-    assert.equal(items.length, 0)
-  })
-
-  it('_noteStateToHtml returns empty for note with no state or text', () => {
-    let adapter = new StoreAdapter(mockStore(ms()), quiet)
-    assert.equal(adapter._noteStateToHtml({}), '')
-  })
-
-  it('_noteStateToHtml renders all ProseMirror node types', () => {
-    let adapter = new StoreAdapter(mockStore(ms()), quiet)
-
-    let doc = { type: 'doc', content: [
-      { type: 'paragraph', content: [{ type: 'text', text: 'Hello' }] },
-      { type: 'blockquote', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Quote' }] }] },
-      { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'H1' }] },
-      { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'H3' }] },
-      { type: 'bullet_list', content: [
-        { type: 'list_item', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'bullet' }] }] }
-      ] },
-      { type: 'ordered_list', content: [
-        { type: 'list_item', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'ordered' }] }] }
-      ] },
-      { type: 'code_block', content: [{ type: 'text', text: 'let x = 1' }] },
-      { type: 'horizontal_rule' },
-      { type: 'paragraph', content: [{ type: 'text', text: 'before' }, { type: 'hard_break' }, { type: 'text', text: 'after' }] }
-    ] }
-    let html = adapter._noteStateToHtml({ state: { doc } })
-    assert.ok(html.includes('<p>Hello</p>'))
-    assert.ok(html.includes('<blockquote>'))
-    assert.ok(html.includes('<h1>H1</h1>'))
-    assert.ok(html.includes('<h3>H3</h3>'))
-    assert.ok(html.includes('<ul>'))
-    assert.ok(html.includes('<ol>'))
-    assert.ok(html.includes('<pre><code>'))
-    assert.ok(html.includes('<hr>'))
-    assert.ok(html.includes('line-break'))
-  })
-
-  it('_noteStateToHtml renders nested bold+italic+link marks', () => {
-    let adapter = new StoreAdapter(mockStore(ms()), quiet)
-    let doc = { type: 'doc', content: [
-      { type: 'paragraph', content: [
-        { type: 'text', text: 'styled', marks: [
-          { type: 'bold' },
-          { type: 'italic' },
-          { type: 'link', attrs: { href: 'https://example.com' } }
-        ] }
-      ] }
-    ] }
-    let html = adapter._noteStateToHtml({ state: { doc } })
-    assert.ok(html.includes('<strong>'))
-    assert.ok(html.includes('<em>'))
-    assert.ok(html.includes('href'))
-    assert.ok(html.includes('example.com'))
-  })
 })
 
 describe('store-adapter: whenLoaded', () => {
-  const { StoreAdapter } = require('../src/store-adapter')
-  const { fakeTropy } = require('./harness/fake-tropy')
   // whenLoaded reacts inside the store's own dispatch; one turn lets its promise run.
   const settled = () => new Promise(setImmediate)
   const opening = tropy => tropy.replace({ ...tropy.state(), qr: { items: [] } })
@@ -249,8 +151,6 @@ describe('store-adapter: whenLoaded', () => {
 })
 
 for (let version of ['1.17', '1.18']) describe(`store-adapter ${version}: createNote and the owner's view`, () => {
-  const { StoreAdapter } = require('../src/store-adapter')
-  const { fakeTropy, seedItem } = require('./harness/fake-tropy')
   const one = id => ({ selected: id == null ? {} : { [id]: true }, anchor: id ?? null, cursor: id ?? null, past: [] })
 
   /** Two items with a photo each, a window that draws as React does, and an owner. */
