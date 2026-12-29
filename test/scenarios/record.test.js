@@ -45,8 +45,8 @@ for (let who of ['ada', 'ben']) for (let whole of [false, true]) {
         await ben.field('Other', 1); await ben.note('<p>ben’s new</p>')
         let p = who === 'ada' ? ada : ben
         if (p === ada) await ben.round(); else await ada.round() // something to take in, too
-        // Changed by someone else: this window writes a whole record.
-        if (whole) fs.utimesSync(files(r, p)[0], 1, 1)
+        // Something else is in the log: this window writes a whole record.
+        if (whole) fs.appendFileSync(files(r, p)[1], 'x')
         more = await stopped(n, when, p.round)
         if (more) moments++
         p.restart(); await r.settle()
@@ -193,5 +193,25 @@ test('a project put back from a backup, and killed while the newer work comes ba
     more = await killed(ben, n); await r.settle()
     assert.deepEqual([ada.title(), ben.title()], ['New', 'New'], `killed at ${n}`)
     assert.deepEqual([ada.notes(), ben.notes()], [['A', 'B2— ben', 'B— ben'], ['A— ada', 'B', 'B2']], `killed at ${n}`)
+  }
+})
+
+test('a record that is locked just as Tropy opens does not bring back what I deleted from my project', async t => {
+  for (let end of ['', '.log']) {
+    let r = room(t)
+    let ada = r.join('ada'), ben = r.join('ben')
+    await ben.note('<p>Theirs</p>'); await r.settle()
+    await ada.cmd('note.delete', [ada.tropy.notes()[0].id]); await r.settle()
+    assert.deepEqual(ada.notes(), [])
+    let { readFileSync } = fs
+    fs.readFileSync = (from, ...rest) => {
+      if (from === path.join(r.dir, `ada.state${end}`)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      return readFileSync(from, ...rest)
+    }
+    let opened = true
+    try { ada.restart() } catch (err) { assert.match(err.message, /EBUSY/); opened = false } finally { fs.readFileSync = readFileSync }
+    if (!opened) ada.restart() // as FolderRoom does at the next look
+    await r.settle()
+    assert.deepEqual(ada.notes(), [], `ada.state${end}`)
   }
 })
