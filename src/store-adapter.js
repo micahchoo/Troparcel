@@ -272,7 +272,9 @@ class StoreAdapter {
 
   /** What a note says, from the document its editor shows. */
   htmlOf(note) {
-    if (note.state && note.state.doc) return renderNode(note.state.doc)
+    let doc = note.state && note.state.doc
+    // Typed since the project was opened: the editor's own object, not yet JSON
+    if (doc) return renderNode(doc.toJSON ? doc.toJSON() : doc)
     return note.text ? `<p>${escapeHtml(note.text)}</p>` : ''
   }
 

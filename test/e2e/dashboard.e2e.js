@@ -89,7 +89,7 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
     }, { timeout: 30000 })
     assert.match(s.invite.text, /^troparcel:\/\/folder\/tropy-ledgers\?key=[A-Za-z0-9_-]{43}&photos=1$/)
     assert.match(s.invite.how, /as you would a password/)
-    let files = await until('erin’s file', () => { let l = fs.readdirSync(path.join(share, 'tropy-ledgers')); return l.length ? l : null })
+    let files = await until('erin’s file', () => { let l = fs.readdirSync(path.join(share, 'tropy-ledgers')); return l.length && !l.some(f => f.endsWith('.tmp')) ? l : null }) // .tmp: still being written
     assert.ok(files.every(f => /^[0-9a-f]{32}\.sealed$/.test(f)), files.join())
     assert.match(s.invite.how, /troparcel:\/\/file\//, 'says how a member whose copy is elsewhere names it')
     await erin.stop()
