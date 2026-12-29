@@ -20,6 +20,10 @@
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - Fixed: when one of you added a tag while two others removed it, you could keep
   different tags for ever. The tag stays, for everyone.
+- Fixed: a tag, a list or a removal that Tropy refused twice did not arrive until
+  someone edited something. It is now tried again, less and less often.
+- Fixed: a colleague's file that the sync app filled late, without a new time or
+  size, was not read until they shared again. It is now looked at once a minute.
 - Fixed: when Tropy was killed while a colleague's note arrived, you could keep
   that version for ever: later edits did not come, and a deleted note stayed. In
   a project just put back from a backup, a note of yours could be deleted for
