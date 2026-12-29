@@ -57,7 +57,7 @@ test('every mirrored constant matches Tropy', async () => {
 })
 
 test('the transcriptions slice still creates with "transcriptions/create"', () => {
-  let src = fs.readFileSync(path.join(SRC, 'slices', 'transcriptions.js'), 'utf8')
+  let src = read('slices', 'transcriptions.js')
   assert.match(src, /name: 'transcriptions'/)
   assert.match(src, /^\s+create: cmdReducer\(/m)
   assert.match(src, /^\s+remove: cmdReducer\(/m)
@@ -95,9 +95,9 @@ test('Tropy still puts a selection back as _restoreNav asks', () => {
 })
 
 test('Tropy still deletes a note only from its parent, leaving it in state.notes (liveNote)', () => {
-  let reducer = fs.readFileSync(path.join(SRC, 'reducers', 'notes.js'), 'utf8')
+  let reducer = read('reducers', 'notes.js')
   assert.doesNotMatch(reducer, /NOTE\.DELETE/, 'store-adapter.js#liveNote reads a delete from the parent list only')
-  let cmd = fs.readFileSync(path.join(SRC, 'commands', 'note', 'create.js'), 'utf8')
+  let cmd = read('commands', 'note', 'create.js')
   assert.match(cmd, /put\(act\[type\]\.notes\.remove\(\{ id, notes \}\)\)/)
 })
 

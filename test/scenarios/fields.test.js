@@ -16,7 +16,7 @@ const STRING = 'http://www.w3.org/2001/XMLSchema#string'
 const BUSY = 'SQLITE_BUSY: database is locked'
 const idsOf = ({ payload }) => payload.ids || Object.keys(payload).map(Number)
 const isSave = ({ type }) => type === 'metadata.save' || type === 'metadata.restore'
-const saves = p => p.tropy.commands.filter(isSave)
+const saves = p => p.sent.filter(isSave)
 
 /** Rounds with time between them, as in Tropy: a command that failed has ended by the next one. */
 async function inStep(r) {
@@ -36,7 +36,10 @@ async function letters(t, n, tropyOfBen) {
       items: Object.fromEntries(photos.map((_, i) => [i + 1, { id: i + 1, photos: [10001 + i], tags: [], lists: [] }])),
       photos: Object.fromEntries(photos.map((checksum, i) => [10001 + i, { id: 10001 + i, item: i + 1, checksum, notes: [], selections: [], transcriptions: [] }]))
     }, how)
-    return r.join(me, photos, { tropy })
+    let { dispatch } = tropy.store
+    let sent = []
+    tropy.store.dispatch = action => { sent.push(action); return dispatch(action) }
+    return Object.assign(r.join(me, photos, { tropy }), { sent })
   }
   let ada = join('ada'), ben = join('ben', tropyOfBen)
   let all = f => photos.map((_, i) => f(i))
@@ -44,7 +47,7 @@ async function letters(t, n, tropyOfBen) {
   await inStep(r)
   for (let i of all(i => i)) await ada.field(`new ${i}`, i)
   await ada.round()
-  ben.tropy.commands.length = ben.tropy.actions.length = 0
+  ben.sent.length = 0
   let backups = () => {
     let file = path.join(r.dir, 'ben.state.copies')
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l).was.text) : []
@@ -80,7 +83,7 @@ test('fields of many items arrive in few commands; one that fails holds up no ot
   assert.equal(ben.sync.due, true)
   await inStep(r)
   assert.deepEqual([titles(ada), titles(ben)], [want, want])
-  ben.tropy.commands.length = 0
+  ben.sent.length = 0
   for (let i = 0; i < 250; i++) await ada.field(`newer ${i}`, i)
   await r.settle(1)
   assert.equal(ben.title(249), 'newer 249')
@@ -150,7 +153,7 @@ test('the item list is sorted again only when a field it is sorted by changed', 
   let { ada, ben } = await letters(t, 3)
   let s = ben.tropy.state()
   ben.tropy.replace({ ...s, nav: { ...s.nav, sort: { 0: { column: DATE, asc: true } } } })
-  let searches = () => ben.tropy.actions.filter(a => a.meta.search).length
+  let searches = () => ben.sent.filter(a => a.meta?.search).length
   await ben.round()
   assert.equal(searches(), 0)
   for (let i of [0, 1, 2]) await ada.field(`180${i}`, i, DATE)

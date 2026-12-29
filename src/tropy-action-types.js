@@ -5,7 +5,7 @@
  *
  * The plugin context does not export Tropy's constants, and requiring them
  * from Tropy's app bundle is not possible. Each literal names its source;
- * `test/scenarios/tropy-reducer-snapshot.test.js` compares them with a Tropy
+ * `test/scenarios/tropy-drift.test.js` compares them with a Tropy
  * checkout (TROPY_SRC) so a rename upstream fails CI instead of failing
  * silently in the field.
  *

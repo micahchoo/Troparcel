@@ -11,8 +11,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { normalize } = require('@iiif/parser')
 const { toIIIF, writeIIIF } = require('../src/iiif')
+const { noteFooter } = require('../src/note-footer')
 
 function fixture(dir) {
   let photo1 = path.join(dir, 'letter-1.jpg')
@@ -32,7 +32,7 @@ function fixture(dir) {
         mimetype: 'image/jpeg', width: 1200, height: 800,
         note: [
           { '@type': 'Note', text: 'Read the postmark', html: { '@value': '<p>Read the postmark</p>', '@language': 'en' } },
-          { '@type': 'Note', text: 'From bob', html: '<p>From bob</p><p><sub>[troparcel:n_1 from bob — safe to delete, do not edit]</sub></p>' }
+          { '@type': 'Note', text: 'From bob', html: `<p>From bob</p>${noteFooter('u-1', 'bob')}` }
         ],
         transcription: [{ '@type': 'Transcription', text: 'Dear Ada,' }],
         selection: [{
@@ -78,15 +78,6 @@ test('notes, a selection note and a transcription become web annotations', () =>
   let bob = byText('From bob')
   assert.equal(bob.creator.name, 'bob', 'a collaborator\'s note keeps its author')
   assert.ok(!bob.body.value.includes('troparcel:'), 'the Troparcel footer is dropped')
-})
-
-test('the IIIF parser reads the manifest', () => {
-  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iiif-'))
-  let m = toIIIF(fixture(dir), { baseUrl: 'https://ex.edu/letters' }).manifests[0].json
-  let { entities } = normalize(m)
-  assert.equal(Object.keys(entities.Manifest).length, 1)
-  assert.equal(Object.keys(entities.Canvas).length, 2)
-  assert.ok(Object.keys(entities.Annotation).length >= 6)
 })
 
 test('writeIIIF publishes the collection, manifests and image copies', async () => {

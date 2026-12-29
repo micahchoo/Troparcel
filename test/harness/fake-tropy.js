@@ -13,6 +13,7 @@
  *   - Payloads are the action creators' shapes. A wrong one throws, as the
  *     command would, and the effect never appears.
  *   - A command with `meta.history` adds an undo entry (`undo`).
+ *   - A note is kept as the editor's document, not as the HTML it came from.
  *   - note.create selects the new note (moves `nav`), as Tropy does.
  *
  * Commands finish asynchronously, like sagas: the effect lands on a later
@@ -22,7 +23,6 @@
  *
  *   let tropy = fakeTropy({ items: {...} })
  *   new StoreAdapter(tropy.store, logger)
- *   tropy.commands   // every command action, in order
  *   tropy.undo       // undo entries commands added
  *   tropy.fails = action => 'SQLITE_BUSY'   // asked as each one commits
  *
@@ -74,7 +74,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   let listeners = []
   let seq = 0
   let nextId = 1000
-  let tropy = { commands: [], actions: [], undo: [], rejected: [], fails: () => null }
+  let tropy = { undo: [], fails: () => null }
 
   let set = (next) => {
     state = next
@@ -85,8 +85,8 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
 
   // Each handler validates, then returns the next state.
   let handlers = {
-    'note.create'({ text, state: pm, photo, selection }) {
-      need(text != null || pm, 'note.create: text or state missing')
+    'note.create'({ text, photo, selection }) {
+      need(text != null, 'note.create: text missing')
       // Without a photo, 1.17 ignores `selection` too, and takes what is on screen.
       if (photo == null && (!modern || selection == null)) {
         ({ photo, selection } = modern ? {} : state.nav)
@@ -94,7 +94,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       need(photo != null || selection != null, 'note.create: no parent')
       let id = nextId++
       let s = { ...state, notes: { ...state.notes, [id]: {
-        id, created: new Date(), text: stripTags(text || ''), html: text, photo: selection ? null : photo, selection: selection || null
+        id, created: new Date(), ...written(text), photo: selection ? null : photo, selection: selection || null
       } } }
       if (selection) {
         let sel = s.selections[selection]
@@ -145,7 +145,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       }
     },
 
-    // Tropy's JSON-LD import, for the shape project-room.js writes: full
+    // Tropy's JSON-LD import, for the shape item-jsonld.js writes: full
     // IRIs, one tropy#photo list per item. Like Tropy, it needs each photo's
     // file to exist, takes the checksum from the JSON, and resets the view.
     'item.import'({ data }) {
@@ -324,7 +324,6 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
     dispatch(action) {
       let meta = { ...(action.meta || {}), seq: ++seq, now: Date.now() }
       action = { ...action, meta }
-      tropy.actions.push(action)
 
       if (modern && action.type === 'nav/select/itemSelected') {
         let { item, photo, note } = action.payload
@@ -337,7 +336,6 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       }
       if (!meta.cmd || meta.done) return action
 
-      tropy.commands.push(action)
       let handler = handlers[action.type]
       let running = modern ? state.activities.busy : state.activities
       let withRunning = (s, r) => ({ ...s, activities: modern ? { ...s.activities, busy: r } : r })
@@ -358,9 +356,8 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
           if (!handler) throw new Error(`fake Tropy: no command ${action.type}`)
           next = handler(action.payload)
           if (meta.history) tropy.undo.push(action.type)
-        } catch (err) {
-          tropy.rejected.push({ type: action.type, error: err.message })
-          if (fields) merge(original) // also over what was typed since
+        } catch { // as in Tropy: the command fails, and its effect never comes
+          if (fields) merge(original) // back, also over what was typed since
           next = state
         }
         let left = { ...(modern ? next.activities.busy : next.activities) }
@@ -375,10 +372,14 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   tropy.state = () => state
   /** The notes a person sees: those their photo or selection still lists. */
   tropy.notes = () => Object.values(state.notes).filter(n => {
-    let parent = n.selection ? state.selections[n.selection] : state.photos[n.photo]
+    let sel = n.selection && state.selections[n.selection]
+    if (sel && !state.photos[sel.photo].selections.includes(sel.id)) return false
+    let parent = sel || state.photos[n.photo]
     return parent && (parent.notes || []).includes(n.id)
   })
   tropy.replace = (next) => set(next)
+  /** Change a note as Tropy's editor does: same id, new document. */
+  tropy.edit = (id, html) => set({ ...state, notes: { ...state.notes, [id]: { ...state.notes[id], ...written(html), modified: new Date() } } })
   return tropy
 }
 
@@ -391,8 +392,27 @@ function addTags(state, itemIds, tagIds) {
   return { ...state, items }
 }
 
-function stripTags(html) {
-  return String(html).replace(/<[^>]*>/g, '')
+const MARKS = { strong: 'bold', em: 'italic', sup: 'superscript', sub: 'subscript', a: 'link' }
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#x27': "'" }
+
+/** What Tropy keeps of a note's HTML: `state` (a ProseMirror document) and `text`. */
+function written(html) {
+  let paragraphs = [], marks = [], text = ''
+  let say = raw => {
+    if (!raw) return
+    let t = raw.replace(/&(\w+|#x27);/g, (all, name) => ENTITIES[name] ?? all)
+    if (!paragraphs.length) paragraphs.push({ type: 'paragraph', content: [] })
+    paragraphs.at(-1).content.push({ type: 'text', text: t, marks: [...marks] })
+    text += t
+  }
+  for (let [, close, tag, attrs, raw] of html.matchAll(/<(\/?)(\w+)([^<>]*)>|([^<]+|<)/g)) {
+    if (!tag) say(raw)
+    else if (tag === 'p') { if (!close) paragraphs.push({ type: 'paragraph', content: [] }) }
+    else if (!MARKS[tag]) throw new Error(`fake Tropy: its notes know no <${tag}>`)
+    else if (close) marks.shift()
+    else marks.unshift({ type: MARKS[tag], attrs: tag === 'a' ? { href: /href="([^"]*)"/.exec(attrs)?.[1] } : undefined })
+  }
+  return { state: { doc: { type: 'doc', content: paragraphs } }, text }
 }
 
 /**
@@ -414,4 +434,4 @@ function seedItem(tropy, { id, photos = [], tags = [], lists = [] }) {
   return { item: id, photos: photoIds }
 }
 
-module.exports = { fakeTropy, seedItem }
+module.exports = { fakeTropy, seedItem, written }
