@@ -24,6 +24,12 @@
 - Fixed: when Tropy's database could not delete a note that its author had deleted
   or changed, the old note came back when the project was opened again, and
   stayed. It is now tried again until it is gone.
+- Fixed: when you opened another project while your colleagues' work was still
+  arriving, the rest of it went into that project. A round now ends when its
+  project closes, and goes on when that project is open again.
+- Fixed: Tropy could not be closed for minutes while a first join was running.
+- Fixed: "Share now" while another project was opening could put an empty file of
+  yours in the shared folder.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.

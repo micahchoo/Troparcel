@@ -841,7 +841,7 @@ test('“share now” on a drive that never answers: Tropy can still close', asy
   assert.ok(stopped, 'in a few seconds')
   t.mock.timers.reset()
   drive.answer()
-  assert.match(await share, /stopped/)
+  assert.match(await share, /closing/)
   assert.deepEqual(fs.readFileSync(ada.file()), before)
 })
 

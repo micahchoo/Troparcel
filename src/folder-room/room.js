@@ -3,7 +3,7 @@
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
-const { StoreAdapter } = require('../store-adapter')
+const { StoreAdapter, LEFT } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
@@ -63,7 +63,6 @@ class FolderRoom {
       this.background()
     }
     this.unsubscribe = this.adapter.subscribe(() => {
-      if (this.isOpen()) this.lastOpen = this.store.getState()
       clearTimeout(this.debounce)
       this.debounce = setTimeout(pause, this.options.localDebounce)
       this.limit = this.limit || setTimeout(pause, LONGEST_WAIT)
@@ -71,8 +70,13 @@ class FolderRoom {
     this.poll = setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
   }
 
-  /** Finishes the round in progress, and sends what waited for its turn. */
+  /**
+   * Sends what waited for its turn. Tropy does not close before this ends, and
+   * a first join takes minutes: the round in progress stops after the command
+   * that Tropy is running. As after a crash, the next start does the rest.
+   */
   async stop() {
+    this.adapter.finish()
     if (this.photos) this.photos.stop()
     let ended = true
     if (this.sync && this.sync.folder.waiting && await this.answers()) ended = await this.unlessStuck(this.share().catch(() => {}))
@@ -82,9 +86,10 @@ class FolderRoom {
     clearInterval(this.poll)
     if (this.sync) this.sync.drive.hush()
     if (this.unsubscribe) this.unsubscribe()
-    if (!ended || !await this.unlessStuck(this.queue)) this.sync.drive.giveUp()
-    if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
-    if (this.sync && this.lastOpen && this.lastOpen.project.id === this.project) this.sync.close(this.lastOpen)
+    let stuck = !ended || !await this.unlessStuck(this.queue)
+    if (this.sync) this.sync.close()
+    if (stuck && this.sync) this.sync.drive.giveUp()
+    this.adapter.leave() // a round that was given up ends here, too, when the drive answers
     this.state = 'idle'
   }
 
@@ -154,7 +159,7 @@ class FolderRoom {
   async now(what) {
     let done = await this.run(what)
     while (this.hasMore(what)) done.push(...await this.run(what))
-    if (!this.sync || this.notNow) throw new Error('This project is still opening, or closing. Try again in a moment.')
+    if (!this.sync || this.notNow) throw new Error(LEFT)
     if (this.sync.hold) throw new Error('Your sync app is still copying the others’ files. Nothing was shared or received yet. Troparcel does it by itself when they are here.')
     return done
   }
@@ -170,7 +175,7 @@ class FolderRoom {
       this.notNow = !this.isOpen()
       if (this.notNow) return []
       let { project } = this.store.getState()
-      if (!this.sync || this.project !== project.id) this.open(project)
+      if (!this.sync || this.adapter.left) this.open(project)
 
       if (news instanceof Error) throw news
       let ifChanged = news !== null // nobody asked for this round
@@ -185,14 +190,12 @@ class FolderRoom {
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
         // before it would not look older if Tropy crashes.
-        if (now.notes !== this.seen.notes) this.sync.close(now)
+        if (now.notes !== this.seen.notes) this.sync.close()
         this.seen = now
         this.lastSync = new Date()
         return []
       }
       await this.sync.drive.ask(this.sync.drive.hear(this.sync.folder.ready(ifChanged)))
-      this.notNow = !this.isOpen() || this.store.getState().project.id !== project.id // closed meanwhile
-      if (this.notNow) return []
       let done = await this.sync.round(what)
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
@@ -213,8 +216,12 @@ class FolderRoom {
       this.lastSync = new Date()
       return done
     } catch (err) {
-      if (this.sync && this.sync.drive.closed) throw err // stop() gave this round up: there is nobody to tell
       this.seen = null
+      if (err.left) { // cut short, not failed: the record says how far it came
+        if (this.sync) this.say(this.arrived.splice(0))
+        this.sync = null
+        return []
+      }
       if (this.state !== 'offline') this.logger.warn(`Troparcel: ${err.message}`)
       this.state = 'offline'
       this.journal.problem(err.message)
@@ -236,6 +243,11 @@ class FolderRoom {
     // One person may share several projects in one room: a file for each.
     let me = `${this.user}~${String(project.id).slice(0, 8)}`
     let place = crypto.createHash('sha256').update([dir, me, project.id].join('\n')).digest('hex').slice(0, 16)
+    if (this.sync) { // another project's, or an earlier opening of this one
+      this.say(this.arrived.splice(0))
+      this.sync.close()
+    }
+    this.sync = null
     this.sync = new Sync({
       adapter: this.adapter,
       logger: this.logger,
@@ -254,7 +266,6 @@ class FolderRoom {
       this.seen = null // in step again only after a whole round
       this.journal.problem(`The shared folder “${dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
     }
-    this.project = project.id
     this.seen = null
   }
 

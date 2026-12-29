@@ -5,6 +5,8 @@ const {
 } = require('./tropy-action-types')
 const photoName = require('./photo-name')
 
+const LEFT = 'This project is still opening, or closing. Try again in a moment.'
+
 /**
  * StoreAdapter — the one module that knows how to talk to Tropy.
  *
@@ -66,7 +68,41 @@ class StoreAdapter {
     return { ok: problems.length === 0, problems }
   }
 
+  /**
+   * Work on the project that is open now, and on no other, until the next
+   * stay(). Once it closes, all that reads it or sends it a command throws, with
+   * `left` set: Tropy numbers the photos of every project from 1, so an id from
+   * one names something else in the next, and a command sent while a project
+   * closes never ends. `left` stays, also if the same project is opened again.
+   */
+  stay() {
+    if (this._unstay) this._unstay()
+    let { id } = this.store.getState().project
+    this.left = false
+    let look = () => {
+      let state = this.store.getState()
+      let { project } = state
+      if (!project || project.id !== id || project.isClosing || project.closed) this.leave()
+      else this.lastOpen = state // the last one that shows this project whole
+    }
+    this._unstay = this.store.subscribe(look)
+    look()
+  }
+
+  leave() {
+    this.left = true
+    if (this._unstay) this._unstay()
+  }
+
+  /** Troparcel stops: send Tropy nothing new. What it is doing is waited for. */
+  finish() { this.finishing = true }
+
+  mustStay() {
+    if (this.left) throw Object.assign(new Error(LEFT), { left: true })
+  }
+
   _getState() {
+    this.mustStay()
     return this.store.getState()
   }
 
@@ -230,7 +266,7 @@ class StoreAdapter {
   /** Raw `state.ontology.template`: URI → definition. Not getAllTemplates,
    *  which resolves and flattens and so loses the identity push needs. */
   readTemplates() {
-    let state = this._getState()
+    let state = this.store.getState()
     return (state.ontology && state.ontology.template) || {}
   }
 
@@ -254,10 +290,12 @@ class StoreAdapter {
    * Troparcel has started, and in a 10,000-item one they start ~2 s after.
    * Tropy 1.18 (known by `qr.matches`) freezes the initial array too, but
    * sets `project.isReady` once it takes commands; it drops earlier ones.
+   * While another project opens, 1.17 still has the result of the one before;
+   * the project has no id then, and no items yet.
    * test/scenarios/tropy-drift.test.js checks Tropy still works this way.
    */
   isLoaded() {
-    return isLoaded(this._getState())
+    return isLoaded(this.store.getState())
   }
 
   whenLoaded({ fallback = 15000 } = {}) {
@@ -314,7 +352,7 @@ class StoreAdapter {
       let found = 0
       for (let p of Object.values(s.photos)) if (want.has(photoName(p))) found++
       return found >= names.length
-    }, Math.max(StoreAdapter.TIMEOUT, nodes.length * 2000))
+    }, { timeout: Math.max(StoreAdapter.TIMEOUT, nodes.length * 2000), more: true }) // the photo in hand
   }
 
   /**
@@ -362,11 +400,14 @@ class StoreAdapter {
    * something. Resolves with that value. `ended`: the command is not running
    * any more. Commands that show their effect before the database has it
    * (metadata, note.delete) must wait for that: a second one sent sooner
-   * waits for the same database, and fails when it is busy.
+   * waits for the same database, and fails when it is busy. `more`: it
+   * completes what we were doing, so it is sent even when we finish.
    */
-  _command(action, effect, timeout = StoreAdapter.TIMEOUT) {
+  _command(action, effect, { timeout = StoreAdapter.TIMEOUT, more = false } = {}) {
     let dispatched
     try {
+      this.mustStay()
+      if (this.finishing && !more) throw Object.assign(new Error(LEFT), { left: true })
       dispatched = this.store.dispatch(action)
     } catch (err) {
       return Promise.reject(err)
@@ -384,11 +425,11 @@ class StoreAdapter {
         fn(value)
       }
       let check = () => {
-        let state = this._getState()
-        running = !!seq && seq in runningCommands(state)
-        if (running) seenActivity = true
         let result
         try {
+          let state = this._getState()
+          running = !!seq && seq in runningCommands(state)
+          if (running) seenActivity = true
           result = effect(state, !seq || (seenActivity && !running))
         } catch (err) {
           return finish(reject, err)
@@ -492,10 +533,11 @@ class StoreAdapter {
     try {
       await this._command(this._cmd(NOTE.DELETE, [id]), (s, ended) => ended && !liveNote(s, id))
       let { notes } = this._getState()
-      await this._command(this._cmd(NOTE.LOAD, [id]), (s, ended) => ended && s.notes !== notes)
+      await this._command(this._cmd(NOTE.LOAD, [id]), (s, ended) => ended && s.notes !== notes, { more: true })
       if (this._getState().notes[id] === notes[id]) return
-      await this._command(this._cmd(NOTE.RESTORE, [id]), (s, ended) => ended && liveNote(s, id))
+      await this._command(this._cmd(NOTE.RESTORE, [id]), (s, ended) => ended && liveNote(s, id), { more: true })
     } catch (err) {
+      if (err.left) throw err
       throw Object.assign(err, { hidden: !this.getNote(id) })
     }
     throw new Error('Tropy could not save that it is deleted')
@@ -520,7 +562,7 @@ class StoreAdapter {
    * It goes back only when the project is put back from a backup, or when
    * the thing changed last is deleted.
    */
-  latestChange(s = this._getState()) {
+  latestChange(s) {
     let latest = 0
     let see = (...things) => {
       for (let { created, modified } of things.filter(Boolean)) {
@@ -551,7 +593,7 @@ class StoreAdapter {
    * what was there, also over what the person typed since. That is in the
    * database, so it is shown again here.
    */
-  async saveMetadata(changes) {
+  async saveMetadata(changes, how = {}) {
     let ids = Object.keys(changes).map(Number)
     let before = this._getState()
     let fields = ids.flatMap(id => Object.entries(changes[id]).map(([prop, v]) => ({ id, prop, v, was: textOf(before, id, prop) })))
@@ -571,11 +613,11 @@ class StoreAdapter {
           }
         }
         return ended && fields.every(({ id, prop, v }) => this.holds(id, prop, v, s))
-      })
+      }, how)
     } catch (err) {
       for (let [{ id, prop, was }, v] of typed) {
         if (v && textOf(this._getState(), id, prop) === was) {
-          await this.saveMetadata({ [id]: { [prop]: v } }).catch(e => this.logger.warn(`[troparcel] ${e.message}`))
+          await this.saveMetadata({ [id]: { [prop]: v } }, { more: true }).catch(e => e.left || this.logger.warn(`[troparcel] ${e.message}`))
         }
       }
       throw err
@@ -583,7 +625,7 @@ class StoreAdapter {
   }
 
   /** Is an import running, whoever started it? */
-  isImporting() { return isRunning(this._getState(), /^item\.import$/) }
+  isImporting() { return isRunning(this.store.getState(), /^item\.import$/) }
 
   /** Does the field hold exactly this value? */
   holds(id, prop, { text, type }, s = this._getState()) {
@@ -593,7 +635,7 @@ class StoreAdapter {
 
   /** Resolves when Tropy is saving no fields: what it shows until then, it may take back. */
   whenSaved() {
-    let saving = () => isRunning(this._getState(), /^metadata\.(save|restore)$/)
+    let saving = () => !this.left && isRunning(this.store.getState(), /^metadata\.(save|restore)$/)
     if (!saving()) return Promise.resolve()
     return new Promise((resolve, reject) => {
       let unsub = this.store.subscribe(() => {
@@ -717,13 +759,13 @@ class StoreAdapter {
    * Returns an unsubscribe function.
    */
   subscribe(callback) {
-    this._prevState = this._getState()
+    this._prevState = this.store.getState()
     let slices = [
       'items', 'photos', 'selections', 'notes', 'metadata', 'tags',
       'lists', 'transcriptions'
     ]
     return this.store.subscribe(() => {
-      let state = this._getState()
+      let state = this.store.getState()
       let changed = slices.some(s => state[s] !== this._prevState[s])
       this._prevState = state
       if (!changed) return
@@ -865,7 +907,7 @@ function selectedNote({ select, note }) {
 
 function isLoaded(state) {
   let qr = state && state.qr
-  if (!qr || isLoading(state)) return false
+  if (!qr || !state.project || state.project.id == null || isLoading(state)) return false
   if ('matches' in qr) return !!(state.project && state.project.isReady) // 1.18
   return Array.isArray(qr.items) && Object.isFrozen(qr.items)
 }
@@ -894,4 +936,4 @@ function selectAction({ item, photo, note }) {
   }
 }
 
-module.exports = { StoreAdapter }
+module.exports = { StoreAdapter, LEFT }

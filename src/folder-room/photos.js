@@ -116,6 +116,7 @@ class Photos {
     let there = await this.drive.ask(this.names())
     let end = Date.now() + COPY_TURN // after that question: on a slow drive it may take longer than a turn
     for (let [checksum, p] of queue) {
+      this.adapter.mustStay()
       if (this.stopped) return
       if (Date.now() >= end) { this.toSend = true; return }
       let to = this.shared(checksum)
@@ -125,7 +126,7 @@ class Photos {
         this.queue.delete(checksum)
         this.pause = 0
       } catch (err) {
-        if (this.drive.closed) throw err
+        if (err.left) throw err
         if (!await exists(p.path)) {
           this.away.set(checksum, Date.now() + RECHECK)
           this.warn(checksum, `could not share photo ${p.filename || checksum}: ${err.message}`)
@@ -195,6 +196,7 @@ class Photos {
     }
     for (let item of missing) {
       let { photos } = item.record
+      this.adapter.mustStay()
       if (!isMissing(item.record)) continue // another member describes it too
       if (this.stopped) break
       if (item.record.with) {
@@ -208,7 +210,7 @@ class Photos {
       }
       let lacks
       try { lacks = await this.drive.ask(this.fetch(photos, there)) } catch (err) { // this computer's disk may be full
-        if (this.drive.closed) throw err
+        if (err.left) throw err
         this.refuse(item.key)
         this.warn(`fetch ${err.code}`, `could not keep a photo from the shared folder on this computer: ${err.message}`)
         continue
@@ -244,6 +246,7 @@ class Photos {
       try {
         await this.adapter.mergeItems(to, [...new Set(parts.map(p => p.from))])
       } catch (err) {
+        if (err.left) throw err
         left.push(...parts.map(p => p.j))
         this.warn(`join ${to}`, `could not add ${parts.length} photo(s) to their item: ${err.message}`)
       }
@@ -254,13 +257,14 @@ class Photos {
   async import(items) {
     let batch = []
     for (let item of items) {
-      try { await this.addTemplate(item.record); batch.push(item) } catch (err) { this.refuse(item.key); this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
+      try { await this.addTemplate(item.record); batch.push(item) } catch (err) { if (err.left) throw err; this.refuse(item.key); this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
     }
     if (!batch.length) return []
     try {
       await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(photoName)))
       return batch.map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by }))
     } catch (err) {
+      if (err.left) throw err
       this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)
       for (let { key, record } of batch) {
         this.failed.add(key)
@@ -316,7 +320,7 @@ class Photos {
       let to = this.local(p)
       if (fs.existsSync(to)) continue
       let bytes = await this.isNew(p, there) && await this.read(p.checksum)
-      if (this.drive.closed) return lacks
+      if (this.drive.givenUp) return lacks
       if (!bytes) { lacks.push(p); continue }
       await fs.promises.mkdir(this.dir, { recursive: true })
       await fs.promises.writeFile(`${to}.part`, bytes)

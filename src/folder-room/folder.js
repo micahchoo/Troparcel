@@ -329,7 +329,7 @@ class Folder {
     // A rename keeps the stamp. Taken after it, it could be of a file that
     // this person's other computer put there in between.
     let stamp = stampFrom(await fs.promises.stat(part))
-    if (!this.drive.closed) await fs.promises.rename(part, to)
+    if (!this.drive.givenUp) await fs.promises.rename(part, to)
     return stamp
   }
 
