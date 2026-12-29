@@ -147,6 +147,27 @@ test('a change that failed is tried once more though nothing changes, and not fo
   assert.equal(ben.titled(), 'Telegram')
 })
 
+test('a field Tropy cannot save is tried less and less often, with no rounds in between', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  let broken = true
+  ben.tropy.fails = a => broken && a.type.startsWith('metadata.') ? 'SQLITE_BUSY' : null
+  await ada.title('Letter'); await ada.sync()
+  for (let i = 0; i < 6; i++) await ben.sync() // at once, then after 4 s
+  ben.rounds()
+  await ben.sync(); await ben.sync()
+  assert.equal(ben.rounds(), 0)
+  t.mock.timers.tick(5000)
+  await ben.sync()
+  assert.equal(ben.rounds(), 1)
+  broken = false
+  t.mock.timers.tick(5 * 60 * 1000)
+  await ben.sync()
+  assert.equal(ben.titled(), 'Letter')
+})
+
 test('a note that Tropy saves needs no round, but the time is written down', async t => {
   let g = group(t)
   let ada = await g.join('ada')

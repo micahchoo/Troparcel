@@ -125,10 +125,10 @@ class FolderRoom {
       let now = this.store.getState()
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
-      let photosComing = this.sync.photos && this.sync.photos.waiting > 0 // changed() does not cover photos
-      let waiting = this.sync.hold || this.sync.folder.due
-      let changed = edited || photosComing || waiting || this.sync.folder.changed()
-      if (ifChanged && !changed && !this.again) {
+      let changed = edited || this.sync.hold || this.sync.folder.due || this.sync.folder.changed() ||
+        (what.receive && this.sync.photos && await this.sync.photos.arrived()) // changed() does not cover photos
+      let retry = this.again || (what.receive && this.sync.due)
+      if (ifChanged && !changed && !retry) {
         if (typing) return []
         // Tropy saved a note: write down when, as at closing, or a backup from
         // before it would not look older if Tropy crashes.
@@ -141,7 +141,7 @@ class FolderRoom {
       // Changes made in Tropy during the round are not in `now`: seen next time.
       // A round someone asked for does half the work: the next one does the rest.
       this.seen = ifChanged ? now : null
-      this.again = changed && this.sync.failed // once: then it waits for a change
+      this.again = changed && this.sync.trouble // once: then it waits for a change
       this.say(done)
       if (this.sync.elsewhere && !this.saidElsewhere) {
         this.saidElsewhere = true

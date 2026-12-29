@@ -29,6 +29,7 @@ module.exports = {
 
   // src/constants/metadata.js
   METADATA: {
+    RESTORE: 'metadata.restore',
     SAVE: 'metadata.save'
   },
 
