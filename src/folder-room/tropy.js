@@ -11,8 +11,9 @@ const stem = name => String(name || '').replace(/\.[^.]*$/, '')
 
 /** One Tropy project, read and written as the entries plan.js works on. */
 class Tropy {
-  constructor(adapter) {
-    this.adapter = adapter
+  /** `tag` marks what this member makes as theirs (member-file.js). */
+  constructor(adapter, tag) {
+    Object.assign(this, { adapter, tag })
     this.uuids = new Map() // local id → the uuid it gets if it is published
   }
 
@@ -20,10 +21,10 @@ class Tropy {
   read(known) {
     let state = this.adapter._getState()
     let selections = new Map()
-    for (let [key, k] of known) if (key.startsWith('selection ')) selections.set(Number(k.id), key.slice(10))
+    for (let [key, k] of known) if (key.startsWith('selection ') && k.id != null) selections.set(Number(k.id), key.slice(10))
     let uuid = (kind, id) => {
       let at = `${kind} ${id}`
-      if (!this.uuids.has(at)) this.uuids.set(at, randomUUID())
+      if (!this.uuids.has(at)) this.uuids.set(at, `${this.tag}-${randomUUID()}`)
       return this.uuids.get(at)
     }
 
@@ -74,6 +75,9 @@ class Tropy {
     return { shared, owned, items, ids, groups }
   }
 
+  /** These ids now name something new, which needs a name of its own. */
+  rename(things) { for (let at of things) this.uuids.delete(at) }
+
   /** Give many items one tag, or put them in one list, with one command. */
   async assign(kind, v, itemIds) {
     if (kind === 'tag') {
@@ -103,7 +107,7 @@ class Tropy {
   async create(kind, uuid, v, placeId, by) {
     let parent = v.on.startsWith('s:') ? { selection: placeId, photo: this.photoOf(placeId) } : { photo: placeId }
     switch (kind) {
-      case 'note': return (await this.adapter.createNote({ ...(parent.selection ? { selection: placeId } : parent), html: sanitizeHtml(v.html) + (by ? noteFooter(uuid, escapeHtml(nameOf(by))) : '') })).id
+      case 'note': return (await this.adapter.createNote({ ...parent, html: sanitizeHtml(v.html) + (by ? noteFooter(uuid, escapeHtml(nameOf(by))) : '') })).id
       case 'selection': return (await this.adapter.createSelection({ ...v, photo: placeId })).id
       case 'transcription': return (await this.adapter.createTranscription({ ...parent, text: v.text, data: v.data })).id
     }

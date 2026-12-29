@@ -1,10 +1,17 @@
 'use strict'
 
-const { describe, it } = require('node:test')
+const { describe, it, after } = require('node:test')
 const assert = require('node:assert/strict')
+const Plugin = require('../src/plugin')
+
+// Each plugin serves its setup page until Tropy unloads it.
+const loaded = []
+class TroparcelPlugin extends Plugin {
+  constructor(...args) { super(...args); loaded.push(this) }
+}
+after(() => Promise.all(loaded.map(p => p.unload())))
 
 describe('plugin', () => {
-  const TroparcelPlugin = require('../src/plugin')
 
   function mockContext(overrides = {}) {
     return {
@@ -171,7 +178,7 @@ describe('plugin', () => {
     it('is a problem on the page, and nothing is written', async () => {
       let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-refused-'))
       for (let [connection, says] of [
-        [`troparcel://file${dir}?key=${'k'.repeat(43)}`, /private room/],
+        [`troparcel://file${dir}?key=tooshort`, /not complete/],
         ['troparcel://ws/host:2468/letters', /not an invite to a shared folder/]
       ]) {
         let plugin = new TroparcelPlugin({ autoSync: false, userId: 'ada', connection }, mockContext({ window: { store: fakeTropy().store } }))
@@ -193,11 +200,22 @@ describe('plugin', () => {
       plugin.unload()
       assert.equal(plugin.engine, null)
     })
+
+    it('leaves no setup page behind, however soon it comes', async () => {
+      let warned = []
+      let ctx = mockContext()
+      ctx.logger.warn = m => warned.push(m)
+      let plugin = new TroparcelPlugin({ autoSync: false }, ctx)
+      let started = plugin.dashboard.start() // still starting
+      await plugin.unload()
+      await assert.rejects(started, /stopped/)
+      assert.equal(plugin.dashboard.server, null)
+      assert.deepEqual(warned, [])
+    })
   })
 })
 
 describe('plugin: File > Export as IIIF', () => {
-  const TroparcelPlugin = require('../src/plugin')
   const fs = require('fs'), os = require('os'), path = require('path')
 
   it('an entry with a IIIF folder publishes instead of sharing', async () => {

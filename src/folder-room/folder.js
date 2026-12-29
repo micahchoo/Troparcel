@@ -2,75 +2,248 @@
 
 const fs = require('fs')
 const path = require('path')
+const { nameOf } = require('./plan')
+const { personOf, safeName } = require('./keys')
+const { pack, unpack, entryCheck, tagOf, Refused } = require('./member-file')
+
+const OPEN = '.troparcel'
+const SEALED = '.sealed'
+const PATIENCE = 10 * 60 * 1000 // a sync app may leave a file cut, or old, for a while
+const PACE = 25 // bytes per ms: how fast a member may fill the sync app's queue
 
 /**
  * The room: a folder the group already syncs (Nextcloud, Dropbox, a network
- * share). One JSON file per member and project, and only that member writes
- * it, so no write can meet another. `photos/<md5>` holds shared photos.
+ * share). One file per member and project (member-file.js), and only that
+ * member writes it, so no write can meet another. `photos/` holds shared
+ * photos.
+ *
+ * Anyone who can edit the folder can put any file in it. So a name belongs
+ * to the first key seen for it (`pins`), and a file older than one seen
+ * before (`revs`) counts as not there.
+ *
+ *   saved  what state() gave last time, or null: this project joins now
  */
 class Folder {
-  constructor(dir, me, device) {
-    Object.assign(this, { dir, me, device, rev: 0, last: null, good: new Map() })
-    this.own = path.join(dir, `${me.replace(/[^\p{L}\p{N}_.@~-]/gu, '_')}.json`)
+  constructor({ dir, me, signer, roomKey = null, saved = null, now = Date.now }) {
+    Object.assign(this, { dir, me, signer, roomKey, now })
+    this.own = roomKey ? `${roomKey.memberName(me)}${SEALED}` : `${safeName(me)}-${tagOf(me)}${OPEN}`
+    this.pins = new Map(saved ? saved.pins : [])
+    let mine = this.pins.get(personOf(me))
+    if (mine && mine !== signer.key) throw new Error(`“${signer.file}” is not the key you used in this room before, so the others would not believe your work is yours. Put your old key file back, or choose another name. Nothing was shared.`)
+    this.pins.set(personOf(me), signer.key)
+    this.revs = new Map(saved ? saved.revs : []) // member → { rev, sig } of the newest file seen
+    this.parsed = new Map() // file name → { stamp, file }
+    this.best = new Map() // member → their newest file
+    this.broken = new Map() // file name → since when it cannot be read
+    this.old = new Map() // member → since when only an older file is there
+    this.refused = [] // what the page says about files that will not do
+    this.last = null // the content of my file, if it is in the folder as I wrote it
+    this.wroteAt = this.nextWrite = 0
+    this.kept = [] // what of mine cannot be shared
+    this.accepts = entryCheck(me)
+    this.waiting = false // a change waits for nextWrite
   }
 
-  mustExist() {
+  state() { return { pins: [...this.pins], revs: [...this.revs] } }
+
+  names() {
     if (!fs.existsSync(this.dir)) throw new Error(`The shared folder “${this.dir}” is not on this computer.`)
+    return fs.readdirSync(this.dir).filter(n => n.endsWith(OPEN) || n.endsWith(SEALED))
   }
 
   /** Changes when any member's file does. */
   stamp() {
-    this.mustExist()
-    return fs.readdirSync(this.dir).filter(n => n.endsWith('.json')).map(n => {
+    return this.names().map(n => {
       try { return `${n}:${stampOf(path.join(this.dir, n))}` } catch { return n }
     }).join('|')
   }
 
+  /** Is a write due that had to wait? */
+  get due() { return this.waiting && !this.mustWait(this.now()) }
+
+  /** Also over when the clock was set back. */
+  mustWait(now) { return now < this.nextWrite && now >= this.wroteAt }
+
   /**
-   * Every member's file, the newest where a sync app left a conflicted copy.
-   * A file still being copied does not parse: its last good version stands
-   * in, and until there is one the member is listed in `unreadable`.
+   * Every member's newest file that passes all checks: `files`, as
+   * [{ name, rev, wrote, items, entries }].
+   *
+   *   newer  my own file is newer than my record: another computer wrote it,
+   *          or the record came from a backup
+   *   hold   joining, and a file is still being copied: do nothing yet
+   *
+   * Throws when this invite does not fit the room that it joins. Later, a
+   * file of the wrong kind is one more file to ignore: anyone could add it.
    */
-  read() {
-    this.mustExist()
-    let files = new Map()
-    let unreadable = []
-    for (let name of fs.readdirSync(this.dir)) {
-      if (!name.endsWith('.json')) continue
-      let file = path.join(this.dir, name)
+  read({ joining = false } = {}) {
+    let names = this.names()
+    let sealed = names.filter(n => n.endsWith(SEALED))
+    if (joining && !this.roomKey && sealed.length) throw new Error('This is a private room. Ask for the full invite, with key= in it. Nothing was shared.')
+    if (joining && this.roomKey && names.length && !sealed.length) throw new Error('This room is not private, but your invite says it is. Ask for the right invite. Nothing was shared.')
+
+    this.refused = []
+    let foreign = 0
+    let found = []
+    for (let name of names) {
+      if (name.endsWith(SEALED) !== !!this.roomKey) { this.refuse(name, this.roomKey ? 'is not encrypted' : 'is encrypted, and this room is not'); continue }
       try {
-        let stamp = stampOf(file)
-        let hit = this.good.get(name)
-        if (!hit || hit.stamp !== stamp) {
-          let data = JSON.parse(fs.readFileSync(file, 'utf8'))
-          if (typeof data.name !== 'string' || !data.entries) throw new Error('not a member file')
-          this.good.set(name, { stamp, data })
-        }
-      } catch {
-        if (file === this.own) this.last = null
-        if (!this.good.has(name)) { unreadable.push(name); continue }
+        found.push({ file: name, ...this.parse(name) })
+        this.broken.delete(name)
+      } catch (err) {
+        if (err.code === 'ENOENT') continue
+        if (err instanceof Refused) {
+          this.refuse(name, err.message)
+          this.broken.delete(name)
+          if (err.foreign) foreign++
+        } else if (!this.broken.has(name)) this.broken.set(name, this.now())
       }
-      let { data } = this.good.get(name)
-      let other = files.get(data.name)
-      if (!other || data.rev > other.rev) files.set(data.name, data)
     }
-    let mine = files.get(this.me)
-    // Damaged or put back to an older version by a sync app: write it again.
-    if (!mine || mine.rev !== this.rev) this.last = null
-    if (mine) this.rev = Math.max(this.rev, mine.rev)
-    return { files: [...files.values()], unreadable, elsewhere: !!mine && mine.device !== this.device }
+    for (let name of this.broken.keys()) if (!names.includes(name)) this.broken.delete(name)
+    if (joining && foreign && foreign === sealed.length) throw new Error('Your invite has a different key from this room. Ask for the invite again. Nothing was shared.')
+    if (joining && [...this.broken.values()].some(since => this.now() - since < PATIENCE)) return { files: [], newer: false, hold: true }
+
+    let trusted = this.trust(found, joining)
+    let there = new Map()
+    for (let f of trusted) {
+      let { name } = f.data
+      if (!there.has(name) || isLater(f, there.get(name))) there.set(name, f)
+      if (!this.best.has(name) || isLater(f, this.best.get(name))) this.best.set(name, f)
+    }
+    let mine = this.best.get(this.me)
+    let had = this.revs.get(this.me)
+    let newer = !!mine && !joining && (!had || isLater(mine, had))
+
+    let files = []
+    for (let [name, f] of this.best) {
+      let seen = this.revs.get(name)
+      if (seen && isLater(seen, f)) continue
+      this.revs.set(name, { rev: revOf(f), sig: f.sig })
+      files.push(f.data)
+    }
+    for (let [name, f] of there) {
+      if (name === this.me || !isLater(this.revs.get(name), f)) this.old.delete(name)
+      else if (!this.old.has(name)) this.old.set(name, this.now())
+    }
+
+    // Damaged, gone, or put back to an older version by a sync app: write it again.
+    let own = found.find(f => f.file === this.own)
+    if (!own || own.sig !== (this.revs.get(this.me) || {}).sig) this.last = null
+    else if (this.last === null) this.last = JSON.stringify({ entries: own.data.entries, items: own.data.items })
+    return { files, newer, hold: false }
   }
 
-  write(content) {
+  parse(name) {
+    let file = path.join(this.dir, name)
+    let stamp = stampOf(file)
+    let hit = this.parsed.get(name)
+    if (!hit || hit.stamp !== stamp) {
+      hit = { stamp }
+      try { hit.file = unpack(fs.readFileSync(file), this.roomKey) } catch (err) {
+        if (!(err instanceof Refused)) throw err
+        hit.refused = err
+      }
+      this.parsed.set(name, hit)
+    }
+    if (hit.refused) throw hit.refused
+    return hit.file
+  }
+
+  /** The files whose key belongs to the name in them. A new name is pinned. */
+  trust(found, joining) {
+    let keys = new Map() // person → the keys that sign as them
+    for (let f of found) {
+      let person = personOf(f.data.name)
+      keys.set(person, (keys.get(person) || new Set()).add(f.key))
+    }
+    let self = personOf(this.me)
+    if (joining && keys.has(self) && !keys.get(self).has(this.signer.key)) {
+      let name = nameOf(this.me)
+      throw new Error(`Someone called ${name} is already here. Choose another name, such as ${name}-laptop. If ${name} is you, copy “${this.signer.file}” from your other computer to the same place on this one. Nothing was shared.`)
+    }
+    let other = joining && found.find(f => f.key === this.signer.key && f.data.name !== this.me && personOf(f.data.name) === self && projectOf(f.data.name) === projectOf(this.me))
+    if (other) throw new Error(`You are already here as “${nameOf(other.data.name)}”. Write your name that way again, or your earlier notes would count as someone else’s. Nothing was shared.`)
+    for (let [person, ks] of keys) if (!this.pins.has(person) && ks.size === 1) this.pins.set(person, [...ks][0])
+    return found.filter(f => {
+      let who = nameOf(f.data.name)
+      let pin = this.pins.get(personOf(f.data.name))
+      if (pin === f.key) return true
+      this.refuse(f.file, pin ? `says it is from ${who}, but it is signed with a different key` : `says it is from ${who}, and so does a file with another key`)
+      return false
+    })
+  }
+
+  refuse(name, why) { this.refused.push(`${name} ${why}. It was ignored.`) }
+
+  /** What the page says about the files, now. */
+  problems() {
+    let late = since => this.now() - since >= PATIENCE
+    let texts = [...this.refused]
+    let copying = [...this.broken].filter(([, since]) => !late(since)).map(([name]) => name)
+    let damaged = [...this.broken].filter(([, since]) => late(since)).map(([name]) => name)
+    if (copying.length) texts.push(`Your sync app is still copying: ${copying.join(', ')}.`)
+    if (this.kept.length) texts.push(`Too large, or of a form Troparcel does not know, so the others do not see it: ${this.kept.join('; ')}.`)
+    if (damaged.length) texts.push(`Still being copied, or damaged: ${damaged.join(', ')}. The others do not lose anything by it.`)
+    for (let [name, since] of this.old) if (late(since)) texts.push(`The file of ${nameOf(name)} in the folder is older than one seen before. It was ignored.`)
+    return texts
+  }
+
+  /**
+   * One entry the others cannot take would make them refuse this whole file.
+   * Leave it out, or keep what they have of it: they would take a missing
+   * note for a deleted one.
+   */
+  acceptable(entries) {
+    let before = this.best.has(this.me) ? this.best.get(this.me).data.entries : {}
+    this.kept = []
+    let out = {}
+    for (let [key, e] of Object.entries(entries)) {
+      if (this.accepts(key, e)) out[key] = e
+      else {
+        let { html, text, name } = e.v || {}
+        this.kept.push(`${key.split(' ')[0]} “${String(html || text || name || '').replace(/<[^<>]*>/g, ' ').trim().slice(0, 40)}”`)
+        if (before[key]) out[key] = before[key]
+      }
+    }
+    return out
+  }
+
+  /**
+   * Publish { entries, items } if it changed. A large file is not written
+   * again at once, unless `urgent`: every write is a whole upload.
+   * `save` must keep state() on disk: a file newer than the record would
+   * look like another computer's.
+   */
+  async write(content, { urgent = false, save }) {
+    content = { ...content, entries: this.acceptable(content.entries) }
     let body = JSON.stringify(content)
-    if (body === this.last) return false
-    let tmp = `${this.own}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify({ name: this.me, device: this.device, rev: ++this.rev, wrote: new Date().toISOString(), ...content }))
-    fs.renameSync(tmp, this.own)
+    this.waiting = body !== this.last
+    if (!this.waiting) return
+    let now = this.now()
+    if (!urgent && this.mustWait(now)) return
+    let data = { name: this.me, rev: Math.max(now, (this.revs.get(this.me) || { rev: 0 }).rev + 1), wrote: new Date(now).toISOString(), items: content.items, entries: content.entries }
+    let { bytes, sig } = await pack(data, this.signer, this.roomKey)
+    this.last = null
+    this.revs.set(this.me, { rev: data.rev, sig })
+    save()
+    let to = path.join(this.dir, this.own)
+    fs.writeFileSync(`${to}.tmp`, bytes)
+    fs.renameSync(`${to}.tmp`, to)
+    let file = { data, key: this.signer.key, sig }
+    this.parsed.set(this.own, { stamp: stampOf(to), file })
+    this.best.set(this.me, file)
     this.last = body
-    return true
+    this.waiting = false
+    // Small files need no pause: rounds are seconds apart already.
+    this.wroteAt = now
+    this.nextWrite = bytes.length / PACE > 2000 ? now + bytes.length / PACE : 0
   }
 }
+
+const projectOf = member => member.slice(nameOf(member).length)
+const revOf = f => f.data ? f.data.rev : f.rev
+
+/** Of two versions with one number, everyone must choose the same. */
+const isLater = (a, b) => revOf(a) > revOf(b) || (revOf(a) === revOf(b) && a.sig > b.sig)
 
 function stampOf(file) {
   let { mtimeMs, size, ino } = fs.statSync(file)

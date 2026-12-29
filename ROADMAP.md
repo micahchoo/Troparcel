@@ -11,8 +11,8 @@ Each phase ends with an exit test you can run, not a list of features. Status as
 | | New engine | Next step |
 |---|---|---|
 | Every kind of data, both ways, in real Tropy 1.17.3 | Passed | Run it in Tropy 1.18, once released |
-| Soak: a group at random work, sync app misbehaving | Notes only: passed, 10 minutes, twice | Photos; then members who change the same fields |
-| Private rooms and signatures | Not built | One signed, compressed, optionally encrypted file per member |
+| Soak: a group at random work, sync app misbehaving | Passed: 6 minutes open and 10 minutes private with photos, 398 changes, 12 conflicted copies; in the private folder none of 206 texts could be read | Members who change the same fields |
+| Private rooms and signatures | Built; private room passed in real Tropy | — |
 | First sync of a large project | Not measured | Measure 10,000 notes (old engine: 380 s) |
 | Use by two real people for a week | Not started | Find the people |
 | A published IIIF folder in a viewer | Not checked | Open one |

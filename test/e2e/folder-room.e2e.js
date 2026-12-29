@@ -12,6 +12,7 @@ const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { Run, build, until } = require('./harness')
+const { RoomKey } = require('../../src/folder-room/keys')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
@@ -121,4 +122,38 @@ test('a shared folder', { timeout: 300000 }, async t => {
   await t.test('Tropy logged no warnings or errors', () => {
     for (let tropy of run.instances) assert.deepEqual(tropy.problems(), [], tropy.name)
   })
+})
+
+test('a private room: an empty project gets everything, and the folder shows nothing', { timeout: 300000 }, async t => {
+  build()
+  let run = new Run('private')
+  t.after(() => run.stop())
+  let room = run.room('letters')
+  let options = userId => ({
+    connection: `troparcel://file${room}?photos=1&key=${RoomKey.generate()}`, userId, dataDir: path.join(run.dir, `home-${userId}`),
+    localDebounce: 300, filePollInterval: 500
+  })
+  let shared = options('alice')
+  let alice = run.tropy('alice', shared)
+  let dave = run.tropy('dave', { ...options('dave'), connection: shared.connection })
+  await Promise.all([alice.start(), dave.start()])
+  let file = run.photo(1)
+  await alice.importPhotos([file])
+  let [item] = await alice.api.items()
+  await alice.api.createNote((await alice.api.item(item.id)).photos[0], '<p>Read the postmark</p>')
+  await until('dave’s note', async () => {
+    let [got] = await dave.api.items()
+    return got && /Read the postmark[\s\S]*— alice/.test((await dave.api.notesOf(got.id)).join())
+  }, { timeout: 60000 })
+
+  let photo = fs.readFileSync(file)
+  let md5 = crypto.createHash('md5').update(photo).digest('hex')
+  for (let e of fs.readdirSync(room, { recursive: true, withFileTypes: true })) {
+    assert.doesNotMatch(e.name, new RegExp(`alice|dave|${md5}`))
+    if (!e.isFile()) continue
+    let bytes = fs.readFileSync(path.join(e.parentPath, e.name))
+    assert.equal(bytes.subarray(0, 4).toString(), 'TPS1', e.name)
+    assert.equal(bytes.indexOf(photo.subarray(100, 140)), -1)
+  }
+  for (let tropy of run.instances) assert.deepEqual(tropy.problems(), [], tropy.name)
 })

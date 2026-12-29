@@ -3,13 +3,23 @@
 ## Unreleased
 
 - **No more server.** A room is always a folder the group already syncs. Each
-  member writes one plain JSON file and reads the others'. Rooms written by 6.1
+  member writes one file and reads the others'. Rooms written by 6.1
   or older are not read: start a new one, everyone on the same version. Nothing
   in anyone's Tropy project is lost.
-- Gone with the server and its engine: who is online, signatures, encryption,
-  `@name` tags, the received list and struck-through notes. A note its author
-  deletes is removed. Encryption and signatures are being rebuilt for shared
-  folders; until then a private invite is refused and nothing is written.
+- Gone with the server and its engine: who is online, `@name` tags, the received
+  list and struck-through notes. A note its author deletes is removed.
+- **Private rooms in a shared folder**, encrypted on each computer, photos too.
+  File names show nothing either.
+- **Every member's file is signed.** Nobody can write as someone else, a name
+  belongs to its first user, and an old copy of a file coming back changes
+  nothing.
+- Fixed: in Tropy 1.17, a colleague's note on a region was put on whatever photo
+  you were looking at, or nowhere.
+- A Tropy project put back from a backup takes the group's newer work, instead of
+  undoing it.
+- "Share now" says so when nothing could be shared.
+- Fixed: a member whose record was lost emptied the fields they had written, for
+  everyone.
 - One person can share several projects in one folder.
 - Before Troparcel changes or deletes something in your project, the old value
   is saved in `~/.troparcel/backups/`.

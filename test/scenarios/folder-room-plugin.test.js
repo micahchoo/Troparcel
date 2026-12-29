@@ -8,12 +8,20 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
-const TroparcelPlugin = require('../../src/plugin')
+const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
+const control = require('../../src/control')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
 const tick = () => new Promise(r => setImmediate(r))
+
+// Each plugin serves its setup page until Tropy unloads it.
+const loaded = []
+class TroparcelPlugin extends Plugin {
+  constructor(...args) { super(...args); loaded.push(this) }
+}
+test.after(() => Promise.all(loaded.map(p => p.unload())))
 
 function group(t, version = '1.17') {
   let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-room-'))
@@ -21,9 +29,8 @@ function group(t, version = '1.17') {
   fs.mkdirSync(room)
   let warnings = []
   let logger = { info() {}, debug() {}, warn: m => warnings.push(m), error: m => warnings.push(m) }
-  let plugins = []
   t.after(async () => {
-    for (let p of plugins) await p.unload()
+    for (let p of loaded) await p.unload()
     fs.rmSync(dir, { recursive: true, force: true })
   })
   /** A member, set up through the plugin; background rounds only when told. */
@@ -34,7 +41,6 @@ function group(t, version = '1.17') {
     let plugin = new TroparcelPlugin({
       connection, userId, dataDir: path.join(dir, `home-${userId}`), autoSync: false, syncLists: true, syncDeletions: true, ...options
     }, { logger, window: { store: tropy.store } })
-    plugins.push(plugin)
     await plugin.startBackgroundSync()
     let m = {
       tropy, plugin, room: plugin.engine,
@@ -190,7 +196,7 @@ test('modes: push never receives, pull never sends, and asking does either', asy
   let ada = await make('ada', 'push'), ben = await make('ben', 'pull'), cyn = await make('cyn', 'review')
   for (let i = 0; i < 2; i++) for (let p of [ada, ben, cyn]) await p.r.background()
   assert.deepEqual([ada.notes(), ben.notes(), cyn.notes()], [1, 1, 1])
-  assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => f.split('~')[0]).sort(), ['ada', 'cyn'])
+  assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.troparcel')).map(f => f.split('~')[0]).sort(), ['ada', 'cyn'])
   await ben.r.receive()
   assert.equal(ben.notes(), 3)
   await ben.r.share(); await cyn.r.receive()
@@ -312,11 +318,38 @@ test('the page says when each person last shared, once per person', async t => {
   let g = group(t)
   let before = Date.now()
   let ada = await g.join('ada')
-  let again = await g.join('ada', { project: 'ada-two', dataDir: path.join(g.dir, 'home-ada-two') })
+  let again = await g.join('ada', { project: 'ada-two' })
   let ben = await g.join('ben')
   await ada.note('<p>Hello</p>')
   await g.settle(ada, again, ben)
   let { members } = ben.status()
   assert.deepEqual(members.map(m => m.name), ['ada'])
   assert.ok(members[0].at >= before && members[0].at <= Date.now())
+})
+
+test('“share now” says so when nothing could be shared', async t => {
+  let g = group(t)
+  fs.writeFileSync(path.join(g.room, 'cyn-1.troparcel'), 'half')
+  let ada = await g.join('ada')
+  let share = () => control.perform(ada.plugin, 'share', {})
+  await assert.rejects(share(), /still copying/)
+  fs.unlinkSync(path.join(g.room, 'cyn-1.troparcel'))
+  await share()
+  let s = ada.tropy.state()
+  ada.tropy.replace({ ...s, project: { ...s.project, isClosing: true } })
+  await assert.rejects(share(), /opening, or closing/)
+})
+
+test('a note deleted just before Tropy closes stays deleted', async t => {
+  let g = group(t)
+  let ada = await g.join('ada', { autoSync: true })
+  await ada.note('A'); await ada.sync()
+  await ada.cmd('note.delete', [ada.tropy.notes()[0].id])
+  let s = ada.tropy.state()
+  ada.tropy.replace({ ...s, project: { ...s.project, isClosing: true } })
+  await ada.plugin.unload()
+  // Tropy reads the project again: what was deleted is not in it
+  let again = await g.join('ada', { tropy: fakeTropy({ ...s, notes: {} }), photos: [] })
+  await again.sync(); await again.sync()
+  assert.deepEqual(again.notes(), [])
 })

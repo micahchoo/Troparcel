@@ -83,10 +83,14 @@ function fakeTropy(initial = {}, { version = '1.17' } = {}) {
   let handlers = {
     'note.create'({ text, state: pm, photo, selection }) {
       need(text != null || pm, 'note.create: text or state missing')
+      // Without a photo, 1.17 ignores `selection` too, and takes what is on screen.
+      if (photo == null && (!modern || selection == null)) {
+        ({ photo, selection } = modern ? {} : state.nav)
+      }
       need(photo != null || selection != null, 'note.create: no parent')
       let id = nextId++
       let s = { ...state, notes: { ...state.notes, [id]: {
-        id, text: stripTags(text || ''), html: text, photo: selection ? null : photo, selection: selection || null
+        id, created: new Date(), text: stripTags(text || ''), html: text, photo: selection ? null : photo, selection: selection || null
       } } }
       if (selection) {
         let sel = s.selections[selection]
@@ -173,6 +177,11 @@ function fakeTropy(initial = {}, { version = '1.17' } = {}) {
       return s
     },
 
+    'selection.save'({ id, data }) {
+      need(state.selections[id], `selection.save: selection ${id} not found`)
+      return { ...state, selections: { ...state.selections, [id]: { ...state.selections[id], ...data, modified: new Date() } } }
+    },
+
     'selection.delete'({ photo, selections }) {
       need(state.photos[photo], `selection.delete: photo ${photo} not found`)
       need(Array.isArray(selections), 'selection.delete: payload.selections must be an array')
@@ -211,7 +220,12 @@ function fakeTropy(initial = {}, { version = '1.17' } = {}) {
         }
         metadata[id] = m
       }
-      return { ...state, metadata }
+      // Tropy stamps what the fields belong to
+      let touched = { ...state }
+      for (let slice of ['items', 'photos', 'selections']) {
+        for (let id of ids) if (state[slice][id]) touched[slice] = { ...touched[slice], [id]: { ...touched[slice][id], modified: new Date() } }
+      }
+      return { ...touched, metadata }
     },
 
     'tag.create'({ name, color, items }) {

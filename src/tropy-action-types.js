@@ -46,6 +46,7 @@ module.exports = {
   // src/constants/selection.js
   SELECTION: {
     CREATE: 'selection.create',
+    SAVE: 'selection.save',
     DELETE: 'selection.delete'
   },
 

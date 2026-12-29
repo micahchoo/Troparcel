@@ -4,46 +4,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
-const { fakeTropy, seedItem } = require('../harness/fake-tropy')
-const { Sync } = require('../../src/folder-room/sync')
-const { StoreAdapter } = require('../../src/store-adapter')
-
-const TITLE = 'http://purl.org/dc/elements/1.1/title'
-const type = 'http://www.w3.org/2001/XMLSchema#string'
-
-function room(t) {
-  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-next-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  fs.mkdirSync(path.join(dir, 'room'))
-  let warnings = []
-  let logger = { info() {}, warn: m => warnings.push(m) }
-  let group = []
-  let join = (me, photos = ['c1'], { tropy = fakeTropy(), folder = 'room' } = {}) => {
-    if (!Object.keys(tropy.state().items).length) photos.forEach((c, i) => {
-      let { item, photos: [p] } = seedItem(tropy, { id: i + 1, photos: [].concat(c) })
-      let s = tropy.state()
-      tropy.replace({ ...s, photos: { ...s.photos, [p]: { ...s.photos[p], filename: `IMG_${i}.jpg` } }, metadata: { ...s.metadata, [item]: { id: item, [TITLE]: { text: `IMG_${i}`, type } } } })
-    })
-    let open = () => new Sync({ adapter: new StoreAdapter(tropy.store, logger), logger, dir: path.join(dir, folder), me, stateFile: path.join(dir, `${me}.state`) })
-    let p = {
-      me, tropy, sync: open(), restart() { p.sync = open() },
-      round: () => p.sync.round(),
-      async cmd(type, payload) { tropy.store.dispatch({ type, payload, meta: { cmd: 'project' } }); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)) },
-      photo: (i = 0) => tropy.state().items[i + 1].photos[0],
-      field: (v, i = 0, prop = TITLE) => p.cmd('metadata.save', { ids: [i + 1], data: { [prop]: { text: v, type } } }),
-      note: (html, i = 0) => p.cmd('note.create', { text: html, photo: p.photo(i) }),
-      title: (i = 0) => tropy.state().metadata[i + 1][TITLE].text,
-      notes: () => tropy.notes().map(n => n.text).sort(),
-      tags: (i = 0) => (tropy.state().items[i + 1].tags || []).map(x => tropy.state().tags[x].name).sort()
-    }
-    group.push(p)
-    return p
-  }
-  let settle = async (n = 3) => { for (let i = 0; i < n; i++) for (let p of group) await p.round() }
-  return { dir, join, settle, warnings, group }
-}
+const { room } = require('../harness/room')
 
 test('a newcomer’s file-name titles never replace titles people typed', async t => {
   let r = room(t)
@@ -101,8 +63,9 @@ test('two people change one title at once: both keep theirs, both are told, eith
 test('a lost record, a new computer, and an emptied project never delete or double anyone’s work', async t => {
   let r = room(t)
   let ada = r.join('ada'), ben = r.join('ben')
-  await ada.note('<p>A</p>'); await ben.note('<p>B</p>'); await r.settle()
+  await ada.note('<p>A</p>'); await ada.field('Letter'); await ben.note('<p>B</p>'); await r.settle()
   fs.rmSync(path.join(r.dir, 'ada.state')); ada.restart(); await r.settle()
+  assert.deepEqual([ada.title(), ben.title()], ['Letter', 'Letter'])
   assert.deepEqual([ada.notes(), ben.notes()], [['A', 'B— ben'], ['A— ada', 'B']])
   // ada's new laptop: same name, same photos, nothing else
   r.group.splice(r.group.indexOf(ada), 1); fs.rmSync(path.join(r.dir, 'ada.state'))
@@ -118,11 +81,11 @@ test('a half-copied file and a conflicted copy change nothing', async t => {
   let r = room(t)
   let ada = r.join('ada'), ben = r.join('ben')
   await ada.note('<p>A</p>'); await r.settle()
-  let file = path.join(r.dir, 'room', 'ada.json'), old = fs.readFileSync(file, 'utf8')
+  let file = path.join(r.dir, 'room', ada.sync.folder.own), old = fs.readFileSync(file)
   await ada.note('<p>A2</p>'); await r.settle()
-  fs.writeFileSync(path.join(r.dir, 'room', 'ada (conflicted copy).json'), old)
-  let now = fs.readFileSync(file, 'utf8')
-  fs.writeFileSync(file, now.slice(0, 80))
+  fs.writeFileSync(path.join(r.dir, 'room', 'ada (conflicted copy).troparcel'), old)
+  let now = fs.readFileSync(file)
+  fs.writeFileSync(file, now.subarray(0, 80))
   await ben.round(); ben.restart(); await ben.round()
   fs.writeFileSync(file, now); await r.settle()
   assert.deepEqual(ben.notes(), ['A2— ada', 'A— ada'])
@@ -141,19 +104,19 @@ test('items whose photos were added, merged or split still find each other', asy
 
 /** A sync app between four folders: late, out of order, half-written. */
 test('random groups always end in step', async t => {
-  let seeds = Number(process.env.SEEDS) || 150
-  for (let seed = 1; seed <= seeds; seed++) {
+  // SEEDS=300 FROM=301 runs seeds 301 to 600: more groups, side by side
+  let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 150
+  for (let seed = from; seed < from + seeds; seed++) {
     let x = seed * 2654435761 >>> 0
     let rand = n => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
     let r = room(t)
     let names = ['ada', 'ben', 'cyn', 'dov']
     for (let n of names) fs.mkdirSync(path.join(r.dir, n))
     let carry = (from, to, half) => {
-      for (let f of [`${from}.json`]) {
+      for (let f of fs.readdirSync(path.join(r.dir, from)).filter(n => n.startsWith(`${from}-`))) {
         let src = path.join(r.dir, from, f)
-        if (!fs.existsSync(src)) continue
-        let body = fs.readFileSync(src, 'utf8')
-        fs.writeFileSync(path.join(r.dir, to, f), half ? body.slice(0, body.length >> 1) : body)
+        let body = fs.readFileSync(src)
+        fs.writeFileSync(path.join(r.dir, to, f), half ? body.subarray(0, body.length >> 1) : body)
       }
     }
     let people = names.slice(0, 2).map(n => r.join(n, ['c0', 'c1', 'c2'], { folder: n }))
@@ -166,7 +129,7 @@ test('random groups always end in step', async t => {
         case 2: await p.field(`t${++n}`, i); break
         case 3: await p.cmd('tag.create', { name: `g${++n}`, items: [i + 1] }); break
         case 4: { let mine = p.tropy.notes().filter(q => own.get(q.text) === p.me); if (mine.length) { let q = mine[rand(mine.length)]; await p.cmd('note.delete', [q.id]); expect.delete(q.text) } break }
-        case 5: p.restart(); break
+        case 5: p.sync.close(p.tropy.state()); p.restart(); break
         default: await p.round(); carry(p.me, names[rand(4)], rand(5) === 0)
       }
     }

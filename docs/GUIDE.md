@@ -42,11 +42,11 @@ Then:
 1. **Share that folder** with your group in its own app (Nextcloud, Dropbox…).
 2. **Send them the invite** the page shows: `troparcel://folder/tropy-letters`. It names the folder, not a path, so it works on every computer: each member's Troparcel finds the folder in whichever sync app they have.
 
-Inside the folder, each person writes only their own file (`alice~1f3c9a2b.json`: the name, then which of their projects), so the sync app never has two people writing one file. If it still makes a "conflicted copy", Troparcel uses the newer one. Do not delete a file: it holds that person's work for the group.
+Inside the folder, each person writes only their own file (`alice~1f3c9a2b-….troparcel`: the name, then which of their projects), so the sync app never has two people writing one file. If it still makes a "conflicted copy", Troparcel uses the newer one. Do not delete a file: it holds that person's work for the group.
 
 Use a sync app that keeps the folder on every member's computer. If the group has none, [Syncthing](https://syncthing.net) is free and needs no account; two computers must be on at the same time to exchange files.
 
-Anyone who can read the folder can read what the group writes. Share it only with the group.
+Anyone who can read the folder can read what the group writes. Share it only with the group, or make it a [private room](#private-rooms-encrypted).
 
 ### Project rooms: photos travel too
 
@@ -58,6 +58,16 @@ In a project room:
 - a member who lacks an item gets it imported into their project, with its photos; its notes, tags and metadata follow by ordinary sync;
 - a new member can start from an **empty** project and receive everything;
 - received photos are kept in `~/.troparcel/photos/<room>/`. Do not delete that folder: the imported photos point there.
+
+### Private rooms: encrypted
+
+Turn on **Private** when you start the room. Troparcel then encrypts everything, photos too, before it reaches the folder. The invite has `key=` and 43 characters in it. Copy all of it: Troparcel refuses an invite that was cut.
+
+- Anyone with the invite can read the room. Send it as you would a password, and not through the sync service itself.
+- Choose it when you start. A room already in use cannot be switched: start a new one.
+- If everyone loses the invite, the room cannot be read. Each person's own project is not affected.
+- Nobody can be shut out of a private room later. Start a new room without them.
+- The sync service still sees who shares the folder, how many files there are, how large, and when they change.
 
 ## 3. Contributor: join a group
 
@@ -115,7 +125,7 @@ A collaborator's change never enters your undo history, so **Edit › Undo** onl
 
 Agree on these before you start:
 
-1. **Every person has a different name.** Otherwise nobody can tell whose note is whose.
+1. **Every person has a different name.** Troparcel gives a name to the first person who uses it, and refuses the second.
 2. **Never edit the photo files.** Any change breaks matching for that photo, with no message.
 3. **Agree on tag names.** "Damaged" and "damage" are different tags.
 4. **Agree who edits which metadata fields.**
@@ -131,6 +141,12 @@ Start with Troparcel's page (**File › Export**, then your Troparcel entry): it
 | What you see | Why | What to do |
 |---|---|---|
 | The page says the shared folder is not on this computer | The sync app has not brought it yet, or it was moved | Accept the share, wait until the folder appears. Troparcel then starts by itself |
+| `Someone called ada is already here` | Another person has that name, or you are on a second computer | Choose another name, or copy your key file from `~/.troparcel/keys/` on the first computer |
+| `You are already here as “ada”` | You wrote your name another way than before | Write it as the page shows it |
+| `… is not the key you used in this room before` | Your key file was lost or replaced | Put your old key file back in `~/.troparcel/keys/`, or choose another name |
+| `This Tropy project is older than what you shared` | You put the project back from a backup | Nothing to do: the group's newer work was brought back into it |
+| `This is a private room` or `Your invite has a different key` | The invite was cut, or is for another room | Copy the whole invite again |
+| `… is signed with a different key` | Someone put a file in the folder under a name that is not theirs, or that person lost their key | Nothing to do: it is ignored. If it is your friend with a new computer, they need their old key file, or a new name |
 | Work arrives late | The sync app has not copied it yet | Look at the sync app's own status |
 | Nothing arrives, and the log says `not syncing — this Tropy does not look like one Troparcel supports` | A Tropy version Troparcel does not know | Update Troparcel. Nothing was changed in your project |
 | Some items never receive anything (the page lists them under "no match in your project") | Your photo files differ from the group's | Import the photos again from the coordinator's originals, or switch to a project room |
@@ -151,6 +167,8 @@ Each item becomes a manifest and each photo a canvas. Notes and transcriptions b
 
 **Backups.** In a shared folder, before Troparcel changes or deletes something in your project, it adds what was there to `~/.troparcel/backups/<room>-<code>.jsonl`: one line each, with the time, who changed it, the item's title and the old value. If it cannot save the copy, it does not make the change. When the file passes 5 MB it becomes `.old` and a new one starts. To get something back, open the file and enter the value by hand.
 
-**Starting the room again.** Everyone closes Tropy. Delete the `.json` files in the shared folder, and on each computer the folder `~/.troparcel/rooms`. At the next start each Troparcel shares its owner's work again. Notes that arrived from others are known by their last line and are not shared twice.
+**Starting the room again.** Everyone closes Tropy. Delete the `.troparcel` or `.sealed` files in the shared folder, and on each computer the folder `~/.troparcel/rooms`. At the next start each Troparcel shares its owner's work again. Notes that arrived from others are known by their last line and are not shared twice.
+
+**Your key.** `~/.troparcel/keys/<your name>.json` proves that your work is yours. Keep a copy of it with your other backups. Without it you need a new name in the room, and you can no longer change what the old name shared.
 
 **Upgrading.** This version cannot read a room that 6.1 or older wrote, and has no server. Start a new room, with everyone on the same version. Nobody's Tropy project loses anything.

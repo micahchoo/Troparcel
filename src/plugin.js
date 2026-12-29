@@ -17,6 +17,7 @@
  */
 
 const { FolderRoom } = require('./folder-room/room')
+const { RoomKey } = require('./folder-room/keys')
 const { parseConnectionString } = require('./connection-string')
 const { findRoomFolder } = require('./sync-folders')
 const { Journal } = require('./journal')
@@ -56,7 +57,7 @@ class TroparcelPlugin {
     if (this.options.autoSync && this.options.connectionGiven) this._waitForProjectAndStart()
     // Serve the dashboard from the start, on the address it had before: a
     // page left open survives Tropy re-creating the plugin (settings saved).
-    this._dashboard().start().catch(err => this.context.logger.warn(`Troparcel: dashboard unavailable: ${err.message}`))
+    this._dashboard().start().catch(err => this._unloading || this.context.logger.warn(`Troparcel: dashboard unavailable: ${err.message}`))
     if (!this.options.connectionGiven || !this.options.userId) this._welcome()
   }
 
@@ -97,8 +98,7 @@ class TroparcelPlugin {
     let saved = {}
     try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* first time */ }
     if (saved.welcomed) return
-    setTimeout(async () => {
-      if (this._unloading) return
+    this._welcomeTimer = setTimeout(async () => {
       try {
         let url = await this._dashboard().open()
         this.context.logger.info(`Troparcel: set up at ${url}`)
@@ -157,7 +157,7 @@ class TroparcelPlugin {
       syncFolder: conn.syncFolder || null,
       syncDir: conn.syncDir || (conn.syncFolder ? findRoomFolder(conn.syncFolder) : null),
       sharePhotos: flag(options.sharePhotos, conn.sharePhotos === true),
-      roomKey: conn.roomKey || null,
+      roomKey: conn.roomKey ?? null,
       iiifFolder: options.iiifFolder || null,
       iiifBaseUrl: options.iiifBaseUrl || null,
       userId: options.userId || '',
@@ -221,8 +221,7 @@ class TroparcelPlugin {
 
   _newEngine() {
     let { connectionGiven, syncFolder, syncDir, roomKey } = this.options
-    // A private room's files must never be written in the clear.
-    if (roomKey) throw new Error('this version of Troparcel cannot open a private room. Nothing was read or shared.')
+    if (roomKey !== null) new RoomKey(roomKey) // an invite cut short is no private room
     if (!syncFolder && !syncDir) throw new Error(`“${connectionGiven}” is not an invite to a shared folder. It starts with troparcel://folder/ or troparcel://file/.`)
     return new FolderRoom(this.options, this.context.logger, this._store())
   }
@@ -295,7 +294,7 @@ class TroparcelPlugin {
 
   getStatus() {
     let options = { ...this.options }
-    if (options.roomKey) options.roomKey = '***'
+    if (options.roomKey) options.roomKey = options.connectionGiven = '***'
     delete options.journal
     return {
       version: require('../package.json').version,
@@ -310,6 +309,7 @@ class TroparcelPlugin {
    */
   async unload() {
     this._unloading = true
+    clearTimeout(this._welcomeTimer)
     if (this.dashboard) this.dashboard.stop()
     let engine = this.engine
     this.engine = null

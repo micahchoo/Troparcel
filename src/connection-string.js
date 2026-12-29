@@ -9,9 +9,11 @@
  *   troparcel://file/path/to/folder      a folder at that path
  *   /path/to/folder                      the same, as a bare path
  *
+ * Spaces and other special characters are written as in a web address.
+ *
  * `?photos=1` makes a project room: photos travel too (`sharePhotos`).
  * `?key=<43 characters>` makes a private room (`roomKey`): anyone with the
- * invite can read it, so share it like a password.
+ * invite can read it, so send it like a password.
  *
  * @returns {{ syncFolder?, syncDir?, sharePhotos?, roomKey? } | null} null: not an invite
  */
@@ -22,19 +24,22 @@ function parseConnectionString(str) {
   let match = str.match(/^troparcel:\/\/(file|folder)\/([^?]+)(?:\?(.*))?$/i)
   if (!match) return null
   let [, scheme, where, query] = match
+  try { where = decodeURIComponent(where) } catch { return null }
   let result = scheme.toLowerCase() === 'folder'
-    ? { syncFolder: decodeURIComponent(where).replace(/\/+$/, '') }
+    ? { syncFolder: where.replace(/\/+$/, '') }
     : { syncDir: /^[a-zA-Z]:[\\/]/.test(where) ? where : '/' + where.replace(/^\//, '') }
   let params = new URLSearchParams(query || '')
   if (params.get('photos') === '1') result.sharePhotos = true
-  if (params.get('key')) result.roomKey = params.get('key')
+  if (params.has('key')) result.roomKey = params.get('key')
   return result
 }
 
 /** The invite for { syncFolder or syncDir, sharePhotos, roomKey }. */
 function generateConnectionString({ syncFolder, syncDir, sharePhotos, roomKey }) {
-  let where = syncFolder ? `folder/${encodeURIComponent(syncFolder)}` : `file/${String(syncDir || '').replace(/^\//, '')}`
-  let query = [sharePhotos && 'photos=1', roomKey && `key=${roomKey}`].filter(Boolean).join('&')
+  let where = syncFolder ? `folder/${encodeURIComponent(syncFolder)}` : `file/${encodeURI(String(syncDir || '').replace(/^\//, '')).replace(/[?#]/g, encodeURIComponent)}`
+  // The key first: an invite cut short then has half a key, which is refused,
+  // and never none, which would be an open room.
+  let query = [roomKey && `key=${roomKey}`, sharePhotos && 'photos=1'].filter(Boolean).join('&')
   return `troparcel://${where}${query ? `?${query}` : ''}`
 }
 

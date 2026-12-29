@@ -75,20 +75,23 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
     await dave.stop()
   })
 
-  await t.test('a newcomer starts a project room in a folder of their choosing', async () => {
+  await t.test('a newcomer starts a private project room in a folder of their choosing', async () => {
     let dir = path.join(run.dir, 'erin-data')
     let share = path.join(run.dir, 'share')
     fs.mkdirSync(share, { recursive: true })
     let erin = run.tropy('erin', { dataDir: dir })
     await erin.start()
     let dash = await dashboardOf(dir)
-    let res = await dash.act('create-room', { path: share, room: 'tropy-ledgers', userId: 'erin', photos: true })
+    let res = await dash.act('create-room', { path: share, room: 'tropy-ledgers', userId: 'erin', photos: true, encrypt: true })
     assert.equal(res.ok, true, JSON.stringify(res))
     assert.ok(fs.statSync(path.join(share, 'tropy-ledgers')).isDirectory())
     let s = await until('the page to offer the invite', async () => {
       try { let st = await (await dashboardOf(dir)).status(); return st.invite ? st : null } catch { return null }
     }, { timeout: 30000 })
-    assert.match(s.invite.text, /^troparcel:\/\/folder\/tropy-ledgers\?photos=1$/)
+    assert.match(s.invite.text, /^troparcel:\/\/folder\/tropy-ledgers\?key=[A-Za-z0-9_-]{43}&photos=1$/)
+    assert.match(s.invite.how, /as you would a password/)
+    let files = await until('erin’s file', () => { let l = fs.readdirSync(path.join(share, 'tropy-ledgers')); return l.length ? l : null })
+    assert.ok(files.every(f => /^[0-9a-f]{32}\.sealed$/.test(f)), files.join())
     assert.match(s.invite.how, /troparcel:\/\/file\//, 'says how a member whose copy is elsewhere names it')
     await erin.stop()
   })

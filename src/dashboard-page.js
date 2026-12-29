@@ -149,6 +149,7 @@ function setup(s) {
   const kind = (value, title, hint, checked) => $('label', { class: 'choice' },
     $('input', { type: 'radio', name: 'kind', value, checked, onchange: touch }),
     $('div', {}, title, $('span', {}, hint)))
+  const encrypt = $('input', { type: 'checkbox', id: 'encrypt', onchange: touch })
   kids.push($('p', { class: 'or' }, 'or'), $('h2', {}, 'Start a new room'),
     $('form', { onsubmit: e => {
       e.preventDefault(); typing = false
@@ -157,7 +158,7 @@ function setup(s) {
       act('create-room', {
         root: other ? null : root.value, path: other ? where.value.trim() : null,
         room: room.value.trim(), userId: name.value.trim(),
-        photos: !!picked && picked.value === 'project'
+        photos: !!picked && picked.value === 'project', encrypt: encrypt.checked
       })
     } },
       $('label', {}, 'In', $('span', {}, 'A folder your sync app keeps the same on every computer.'), root),
@@ -166,6 +167,8 @@ function setup(s) {
       $('fieldset', {}, $('legend', {}, 'Photos'),
         kind('notes', 'Shared notes', 'Photos stay on each computer, and everyone imports the same files. Choose this when your photos may not be copied.', true),
         kind('project', 'Project room', 'Photos travel with the room, so a newcomer can start from an empty project.', false)),
+      $('label', { class: 'choice' }, encrypt,
+        $('div', {}, 'Private', $('span', {}, 'Encrypt everything, photos too, on this computer before it reaches the folder. Only people with the invite can read it.'))),
       $('div', { class: 'row' }, $('button', { class: 'primary', type: 'submit' }, 'Start the room'))))
   return $('section', {}, kids)
 }
