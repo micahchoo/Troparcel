@@ -361,6 +361,23 @@ test('the shared folder answers late, and the project is left meanwhile: nothing
       return startsAgain(g, b)
     }
   }
+  // Tropy 1.17 closes the project beside the plugin, 1.18 after it
+  for (let first of ['project', 'plugin']) {
+    ways[`Tropy quits, the ${first} first, and the drive never answers`] = async (b, ben, drive) => {
+      let mine = first === 'project' && b.tropy.close()
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      let stopped = false
+      ben.stop({ isClosing: true }).then(() => { stopped = true })
+      for (let s = 0; s < 15 && !stopped; s++) { await settled(); t.mock.timers.tick(1000) }
+      await settled()
+      t.mock.timers.reset()
+      assert.ok(stopped, 'Tropy can close')
+      mine = mine || b.tropy.close()
+      drive.off(); clearTimeout(ben.silence) // the process ends: the old round does not go on
+      await b.tropy.open(mine).opened
+      return startsAgain(g, b)
+    }
+  }
   let b = await begin(), ben = b.start(), drive = hold(t, g.letters)
   let { run } = ben
   ben.run = (...args) => { looks = looks || drive.count(); return run.apply(ben, args) }
@@ -390,6 +407,47 @@ test('the shared folder answers late, and the project is left meanwhile: nothing
     })
   }
 
+})
+
+test('only when Tropy closes is a silent drive given up: a round that is left could write over the work of the next one', async t => {
+  let g = await arriving(t)
+  for (let isUnloading of [undefined, true]) {
+    let { tropy } = await g.ben()
+    let window = { store: tropy.store }
+    let logger = { info() {}, debug() {}, warn() {}, error() {} }
+    let plugin = new TroparcelPlugin({ connection: `troparcel://file${g.letters}`, userId: 'ben', dataDir: path.join(g.letters, '../home-ben'), autoSync: false }, { logger, window })
+    let drive = hold(t, g.letters, 3)
+    let starting = plugin.startBackgroundSync()
+    await drive.reached
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    window.isUnloading = isUnloading // as Tropy does before it unloads the plugins to close, and not to load them again
+    let ended = false
+    let unloading = plugin.unload().then(() => { ended = true })
+    for (let s = 0; s < 60; s++) { await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(1000) }
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ended, !!isUnloading)
+    t.mock.timers.reset()
+    drive.answer(); await unloading; await starting
+    drive.off()
+  }
+})
+
+test('closing waits for a command that Tropy runs, however long, and then no longer than for any silent drive', async t => {
+  let g = await arriving(t)
+  let b = await g.ben(), ben = b.start()
+  let pass = async s => { for (; s; s--) { for (let i = 0; i < 9; i++) await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(1000) } }
+  ben.queue = new Promise(() => {}) // a round that the drive holds up as soon as Tropy is done
+  let isDone = false, stopped = false
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let command = ben.adapter._command({ type: 'nav.update', payload: {} }, () => isDone, { timeout: 1e6 })
+  ben.stop({ isClosing: true }).then(() => { stopped = true })
+  await pass(60)
+  assert.ok(!stopped, 'the record must say what the command did')
+  isDone = true
+  b.tropy.store.dispatch({ type: 'nav.update', payload: {} }); await command
+  await pass(11)
+  assert.ok(stopped)
+  t.mock.timers.reset()
 })
 
 test('“share now” while the project closes during the write: they are told to try again, and nothing is called a problem or done', async t => {

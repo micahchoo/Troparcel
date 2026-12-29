@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Closing Tropy no longer waits for ever for a drive that stopped answering while
+  Troparcel read or wrote there. After 10 s it closes, and the next start shares
+  the rest.
+
 ## v7.1.0 (2026-12-29) — Work arrives sooner
 
 Members with 7.0.1 and 7.1.0 can share one room.
