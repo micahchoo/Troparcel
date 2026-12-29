@@ -60,7 +60,9 @@ function world(seed) {
     name, entries: Object.fromEntries(some(14, () => { let k = key(); return [k, entry(k, name === ME)] })), items: grouped()
   }))
   let items = new Map(photos.map(p => [p, rand(3) ? p : photos[0]]))
-  return { me: ME, local: { shared, owned, items }, known, files, former: rand(3) ? grouped() : undefined, restore: !rand(3), old: !rand(4), shareDeletions: !!rand(4) }
+  let groups = {}
+  for (let [p, rep] of items) if (p !== rep) groups[rep] = [...(groups[rep] || [rep]), p]
+  return { me: ME, local: { shared, owned, items, groups }, known, files, former: rand(3) ? grouped() : undefined, restore: !rand(3), old: !rand(4), shareDeletions: !!rand(4) }
 }
 
 /** The order counts too: ops run in it, and it settles which of two equal notes is matched. */

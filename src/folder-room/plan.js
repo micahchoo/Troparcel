@@ -207,6 +207,7 @@ function isRegrouped(known, local, former = {}) {
   for (let [rep, photos] of Object.entries(former)) {
     if (photos.some(p => (local.items.get(p) || rep) !== rep)) return true
   }
+  for (let [rep, photos] of Object.entries(local.groups)) if (photos.length > (former[rep] || [rep]).length) return true
   for (let key of known.keys()) {
     let photo = itemPhoto(key)
     if (!photo) continue
@@ -220,9 +221,11 @@ function isRegrouped(known, local, former = {}) {
 /**
  * What is known, under the items as they are now. `former`: how my photos were
  * grouped in the file I wrote last.
+ * @returns { known, joined }  joined: the items whose photos were in several
  */
 function regroup({ me, known, local, former, canon }) {
-  if (!isRegrouped(known, local, former)) return known
+  let joined = new Set()
+  if (!isRegrouped(known, local, former)) return { known, joined }
   let found = new Map() // key → [{ k, moved }]
   let add = (key, k, moved) => {
     let list = found.get(key)
@@ -254,12 +257,12 @@ function regroup({ me, known, local, former, canon }) {
       }
     }
   }
-  /** Did photos come to this item, or did it come from another, since my last file? */
-  let isNew = (key, list) => {
-    let item = itemPhoto(key), was = named.get(item)
-    if (list.every(e => e.moved)) return true
-    let had = former && [was, ...(former[was] || [])]
-    return !!had && [...local.items].some(([photo, rep]) => rep === item && !had.includes(photo))
+  let groups = groupingOf([], former || {})
+  let from = new Map() // item → a group its photos were in
+  for (let [photo, item] of former ? local.items : []) {
+    let group = groups.get(photo) || photo
+    if ((from.get(item) || group) !== group) joined.add(item)
+    from.set(item, group)
   }
   let result = new Map()
   for (let [key, list] of found) {
@@ -268,19 +271,19 @@ function regroup({ me, known, local, former, canon }) {
     let now = isChanged || list[0].moved || list.length > 1 || (v && v.auto) ? digest(kindOf(key), v) : null
     // Of several that are one item now, the one Tropy shows: another would make it look like an edit
     let shown = list.filter(({ k }) => k.seen === now)
-    if (now !== null && !shown.length && v && v.auto && itemPhoto(key) && isNew(key, list)) continue // the file-name title came with a photo
+    if (now !== null && !shown.length && v && v.auto && itemPhoto(key) && (list.every(e => e.moved) || joined.has(itemPhoto(key)))) continue // the file-name title came with a photo
     let [{ k }] = (shown.length ? shown : list).sort((a, b) => b.k.at - a.k.at)
     // Its author said it of the item as it was, and may say it of none like this one: from now on I do
     if (isChanged && shown.length) k = { ...k, by: me, v: v ? { ...v, auto: undefined } : null, src: k.seen }
     result.set(key, k)
   }
-  return result
+  return { known: result, joined }
 }
 
 /**
  * @param me      this member's id
- * @param local   { shared: Map key → value, owned: [{ kind, id, v }], items: Map checksum → rep }
- *                `rep` is the checksum that stands for the item: its smallest.
+ * @param local   { shared: Map key → value, owned: [{ kind, id, v }], items: Map checksum → rep, groups: { rep: [checksum] } }
+ *                `rep` is the checksum that stands for the item: its smallest. groups: only items with several.
  *                An owned entry's `source` is the uuid in a received note's
  *                footer: someone else wrote it, whatever our record says.
  * @param known   Map key → { by, at, seen, src, id?, on?, v? }
@@ -319,7 +322,9 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     if (k.parked) parked[key] = { at: k.at, v: k.v }
     else known.set(key, k)
   }
-  known = regroup({ me, known, local, former, canon })
+  let regrouped = regroup({ me, known, local, former, canon })
+  let { joined } = regrouped
+  known = regrouped.known
   /** Mine, and not in this Tropy: it must stay in my file, or others would delete it. */
   let park = (key, r) => { if (r && r.by === me && !known.has(key)) known.set(key, { by: me, at: r.at, v: r.v, on: r.v ? r.v.on : undefined, parked: true }) }
 
@@ -334,10 +339,13 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   let apart = []
   let skipped = {}
   let highest = new Map() // key → the highest number that was skipped
+  let groupsOf = new Map() // member → how they group the photos
   let lowered = new Set() // what its author now says with a lower number: they split or merged the item meanwhile
   for (let { name, entries, items = {} } of [...said, { name: me, entries: parked }]) {
     authors.add(name)
-    let others = entries === parked ? new Set() : apartFrom(groupingOf(Object.keys(entries), items), local.items)
+    let groups = entries === parked ? new Map() : groupingOf(Object.keys(entries), items)
+    let others = apartFrom(groups, local.items)
+    if (joined.size) groupsOf.set(name, groups)
     if (name !== me) for (let rep of others) apart.push({ place: `i:${rep}`, by: name })
     for (let [raw, e] of Object.entries(entries)) {
       let key = canon(raw, items)
@@ -377,6 +385,12 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     return local.items.has(place.slice(2)) ? 'here' : 'absent'
   }
 
+  /** Does their file name all photos of my item as one item? */
+  let hasWhole = (name, rep) => {
+    let groups = groupsOf.get(name)
+    return groups.has(rep) && local.groups[rep].every(p => groups.get(p) === groups.get(rep))
+  }
+
   // --- What anyone may change: the latest change wins; a tie is shown, not settled
   let shared = new Set([...known.keys(), ...local.shared.keys(), ...theirs.keys()].filter(k => !OWNED.includes(kindOf(k)) && kindOf(k) !== 'item'))
   for (let key of shared) {
@@ -391,8 +405,10 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     // Tropy fills in a title from the file name. Nobody said that; ignore it.
     if (v && v.auto && !k) v = null
     let now = digest(kind, v)
-    // Its author left what they said, and nobody would say it: they and I would differ, and never be told
-    if (lowered.has(key) && k.by !== me && now === k.seen && r.at < k.at) {
+    // Its author left what they said, or will when they merge as I did. If nobody said it, they and I would differ, and never be told
+    let isJoined = joined.size > 0 && joined.has(itemPhoto(key))
+    let isSaid = r && k && (r.at > k.at || (r.at === k.at && !(isJoined && digest(kind, r.v) === k.src && !hasWhole(r.by, itemPhoto(key)))))
+    if (k && k.by !== me && (lowered.has(key) || isJoined) && now === k.seen && !isSaid) {
       known.set(key, k = { ...k, by: me, v: v && { ...v, auto: undefined }, src: k.seen })
     }
     let edited = k ? now !== k.seen : v !== null && !(old && r)

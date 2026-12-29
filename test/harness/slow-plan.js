@@ -101,6 +101,12 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   let parked = {}
   let last = new Map()
   for (let [key, k] of arrived(before, local)) if (k.parked) parked[key] = { at: k.at, v: k.v }; else last.set(key, k)
+  /** Were the photos of my item in several items when I wrote my last file? */
+  let isJoined = place => {
+    let groups = theirGroups({}, former || {})
+    let photos = [...local.items.keys()].filter(p => `i:${local.items.get(p)}` === place)
+    return !!former && new Set(photos.map(p => groups[p] || p)).size > 1
+  }
   let was = [...last].map(([key, k]) => ({ from: key, key: canon(key, former), k }))
   for (let { from, k } of [...was]) {
     let photo = placeOf(from).slice(2)
@@ -130,11 +136,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
       known.set(key, { ...k, by: me, src: k.seen, v: v ? { ...v, auto: undefined } : null })
     } else if (asShown.length) known.set(key, best(asShown))
     else {
-      let first = was.filter(w => !w.copy && placeOf(w.key) === placeOf(key)).pop()
-      let from = first && placeOf(first.from).slice(2)
-      let had = first && [from, ...((former || {})[from] || [])]
-      let joined = former && had && [...local.items.keys()].some(p => `i:${local.items.get(p)}` === placeOf(key) && !had.includes(p))
-      let isNew = placeOf(key).startsWith('i:') && (joined || all.every(w => w.from !== key))
+      let isNew = placeOf(key).startsWith('i:') && (isJoined(placeOf(key)) || all.every(w => w.from !== key))
       if (!(v && v.auto && isNew)) known.set(key, best(all))
     }
   }
@@ -206,7 +208,13 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     // Tropy fills in a title from the file name. Nobody said that; ignore it.
     if (v && v.auto && !k) v = null
     let now = digest(kind, v)
-    let isDropped = k && k.by !== me && r && r.at < k.at && regrouped.some(([what, by]) => by === k.by && what === key)
+    let isSaid = r && k && r.at >= k.at
+    if (isSaid && r.at === k.at && digest(kind, r.v) === k.src && isJoined(placeOf(key))) {
+      let groups = r.by === me ? {} : theirGroups(...(({ entries, items }) => [entries, items])(files.find(f => f.name === r.by)))
+      let mine = [...local.items.keys()].filter(p => `i:${local.items.get(p)}` === placeOf(key))
+      isSaid = new Set(mine.map(p => groups[p])).size === 1 && mine.every(p => p in groups)
+    }
+    let isDropped = k && k.by !== me && (isJoined(placeOf(key)) || regrouped.some(([what, by]) => by === k.by && what === key)) && !isSaid
     if (isDropped && now === k.seen) {
       k = { ...k, by: me, v: v && { ...v, auto: undefined }, src: k.seen }
       known.set(key, k)

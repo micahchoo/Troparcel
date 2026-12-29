@@ -233,6 +233,27 @@ test('an author who merges two items and splits them again still ends as the oth
   assert.deepEqual([ada.see(), ben.see()], [{ a: 'A', b: 'B, 3' }, { a: 'A', b: 'B, 3' }])
 })
 
+test('a tag that was taken off one item, and put on the one it is merged with before all knew, is on or off for everyone', async t => {
+  let r = group(t)
+  let [ada, ben, cyn] = ['ada', 'ben', 'cyn'].map(n => r.join(n, [['a'], ['b']]))
+  await ada.tag('a', 'g'); await r.settle()
+  for (let k = 0; k < 2; k++) { await cyn.untag('a', 'g'); await r.settle(); if (!k) { await cyn.tag('a', 'g'); await r.settle() } }
+  await ada.tag('b', 'g'); await ada.round(); await cyn.round()
+  await ada.untag('b', 'g'); await ada.round(); await ada.tag('b', 'g'); await ada.round()
+  for (let m of [ada, ben, cyn]) await m.merge('a', 'b')
+  await r.settle()
+  assert.deepEqual([ben.see(), cyn.see()], [ada.see(), ada.see()])
+})
+
+test('a title goes to a colleague’s item though its author merged it away under a file name', async t => {
+  let r = group(t)
+  let ada = r.join('ada', [['a'], ['b']]), ben = r.join('ben', [['a'], ['b']])
+  for (let m of [ada, ben]) { let s = m.tropy.state(); m.tropy.replace({ ...s, metadata: { ...s.metadata, 2: { id: 2, [TITLE]: { text: 'b', type } } } }) }
+  await ben.title('a', 'Typed'); await r.settle()
+  await ada.merge('a', 'b'); await ben.merge('b', 'a'); await r.settle()
+  assert.deepEqual([ada.see(), ben.see()], [{ 'a+b': 'Typed' }, { 'a+b': 'Typed' }])
+})
+
 test('untouched, a merged item takes what was typed on a colleague’s', async t => {
   let r = group(t)
   let ada = r.join('ada', [['a'], ['b']]), ben = r.join('ben', [['a'], ['b']])
