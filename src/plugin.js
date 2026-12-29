@@ -185,23 +185,25 @@ class TroparcelPlugin {
 
   /**
    * The store exists once the window has loaded; the project once
-   * PROJECT.OPENED has run. Wait for both (up to a minute), then start.
+   * PROJECT.OPENED has run. Someone may look at Tropy's list of projects for
+   * an hour before they open one, and Tropy does not make its plugins again then.
    */
   async _waitForProjectAndStart() {
-    let deadline = Date.now() + 60000
-    while (Date.now() < deadline && !this._unloading) {
-      let store = this._store()
-      let project = store && store.getState().project
-      if (project && project.path) {
-        await this.startBackgroundSync()
-        return
-      }
+    let store
+    while (!(store = this._store())) {
       await new Promise(r => setTimeout(r, 500))
+      if (this._unloading) return
     }
-    if (!this._unloading) {
-      this.context.logger.warn('Troparcel: no project opened within a minute — not syncing')
-      this.journal.problem('No project opened within a minute, so Troparcel is not syncing. Open a project, then reopen this page.')
-    }
+    await new Promise(resolve => {
+      let look = () => {
+        let { project } = store.getState()
+        if (project && project.id != null) resolve() // a path alone: still opening
+      }
+      this._stopWaiting = store.subscribe(look)
+      look()
+    })
+    this._stopWaiting()
+    await this.startBackgroundSync()
   }
 
   /** FolderRoom keeps trying by itself; what throws here will not mend. */
@@ -210,6 +212,7 @@ class TroparcelPlugin {
     try {
       this.engine = this._newEngine()
       await this.engine.start()
+      if (this._unloading) return // Tropy closed during the first round
       this.notify('sync.started', { room: this.engine.name, mode: this.options.syncMode })
     } catch (err) {
       if (this.engine) await this.engine.stop()
@@ -310,6 +313,7 @@ class TroparcelPlugin {
   async unload() {
     this._unloading = true
     clearTimeout(this._welcomeTimer)
+    if (this._stopWaiting) this._stopWaiting()
     if (this.dashboard) this.dashboard.stop()
     let engine = this.engine
     this.engine = null

@@ -9,6 +9,7 @@ const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
+const { fileOf } = require('../../src/folder-room/plan')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
@@ -512,6 +513,17 @@ function stuck(t, folder) {
   return { answer, reached, asked: () => asked }
 }
 
+/** A round that changed nothing in Tropy is followed by none: what a second plan would still send, nobody gets. */
+function nothingLeft({ room: { sync } }, message) {
+  if (sync.trouble || sync.hold || sync.failed.size) return // tried again, now or later
+  let { known, local } = sync
+  let sent = fileOf(sync.me, known)
+  sync.plan(sync.files)
+  let now = fileOf(sync.me, sync.known)
+  Object.assign(sync, { known, local })
+  assert.deepEqual(now, sent, message)
+}
+
 test('random groups that look every 5 s, and skip what they can, end in step, whatever people edit', async t => {
   // SEEDS=300 FROM=301 runs seeds 301 to 600
   let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 25
@@ -575,8 +587,10 @@ test('random groups that look every 5 s, and skip what they can, end in step, wh
     let last = ''
     let look = async m => {
       t.mock.timers.tick(5000)
+      let before = m.tropy.state()
       await m.room.background({ polled: true })
       if (!m.rounds()) skipped++
+      else if (m.tropy.state() === before) nothingLeft(m, `seed ${seed}: ${m.name}, last edit ${last}`)
     }
     for (let step = 0; step < 60; step++) {
       let m = people[rand(3)]
@@ -853,7 +867,7 @@ test('files saved quickly keep their true time, and one that needs another time 
     await ada.title(`Letter ${1000 + i}`); await ada.sync()
     most = Math.max(most, ahead())
   }
-  assert.ok(most > 1000 && most < 4000, `${most} ms ahead`)
+  assert.ok(most > 1000 && most < 4010, /* the clock here has whole ms */ `${most} ms ahead`)
 })
 
 test('a drive that has not answered for half a minute is a problem on the page, until it answers', async t => {
@@ -873,4 +887,41 @@ test('a drive that has not answered for half a minute is a problem on the page, 
   drive.answer()
   await look
   assert.equal(ada.room.getStatus().state, 'connected')
+})
+
+/** ada draws a region, and puts a note, a transcription and this title on it before the next look. */
+async function drawn(t, title) {
+  let g = group(t), settings = { syncPhotoAdjustments: true }
+  let ada = await g.join('ada', settings), ben = await g.join('ben', settings)
+  let region = m => m.tropy.state().selections[m.tropy.state().photos[101].selections[0]]
+  let look = async (m, times) => { m.rounds(); for (let i = 0; i < times; i++) await m.room.background({ polled: true }); return m.rounds() }
+  let titleRegion = (m, text) => m.cmd('metadata.save', { ids: [region(m).id], data: { [TITLE]: { text, type } } })
+  let says = m => {
+    let { metadata, notes, transcriptions } = m.tropy.state(), { id, notes: n, transcriptions: x } = region(m)
+    return [metadata[id]?.[TITLE]?.text, n.map(i => notes[i].text), x.map(i => transcriptions[i].text)]
+  }
+  await g.settle(ada, ben)
+  await ada.cmd('selection.create', { photo: 101, x: 1, y: 2, width: 3, height: 4, angle: 0 })
+  if (title) await titleRegion(ada, title)
+  await ada.cmd('note.create', { text: '<p>Red wax</p>', photo: 101, selection: region(ada).id })
+  await ada.cmd('transcriptions/create', { selection: region(ada).id, text: 'SIGILLUM' })
+  return { ada, ben, look, says, titleRegion }
+}
+
+test('what is put on a region just drawn goes out with it, in one round', async t => {
+  let { ada, ben, look, says } = await drawn(t, 'The seal')
+  assert.equal(await look(ada, 5), 1)
+  assert.equal(await look(ben, 5), 3, 'the region with what sits on it, its title, and a look at that')
+  assert.deepEqual(says(ben), ['The seal', ['Red wax— ada'], ['SIGILLUM']])
+  assert.deepEqual([await look(ada, 5), await look(ben, 5)], [0, 0])
+})
+
+test('a title written on a colleague’s region that just arrived goes out in the next round', async t => {
+  let { ada, ben, look, says, titleRegion } = await drawn(t)
+  await look(ada, 1); await look(ben, 1)
+  await titleRegion(ben, 'The seal of Bern')
+  assert.equal(await look(ben, 5), 1)
+  assert.equal(await look(ada, 5), 2, 'the title, and a look at it')
+  assert.deepEqual([says(ada)[0], says(ben)[0]], ['The seal of Bern', 'The seal of Bern'])
+  assert.deepEqual([await look(ada, 5), await look(ben, 5)], [0, 0])
 })
