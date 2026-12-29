@@ -186,6 +186,21 @@ test('a note Tropy could not make is tried at every look until it is here', asyn
   assert.equal(ben.rounds(), 0)
 })
 
+test('a note Tropy was making when it closed is made at the next start, once, though nothing changed', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  ben.tropy.fails = a => a.type === 'note.create' ? 'SQLITE_BUSY' : null
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  await ben.sync()
+  await ben.room.stop()
+  ben.tropy.fails = () => null
+  let again = await g.join('ben', { tropy: ben.tropy })
+  assert.deepEqual(again.notes(), ['From ada— ada'])
+  await again.sync(); await again.sync()
+  assert.deepEqual(again.notes(), ['From ada— ada'])
+})
+
 test('a restore that was interrupted is finished by the next look', async t => {
   let g = group(t)
   let ada = await g.join('ada')
