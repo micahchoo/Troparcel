@@ -127,7 +127,7 @@ class FolderRoom {
       let stamp = this.sync.folder.stamp()
       let now = this.store.getState()
       let photosComing = what.receive && this.photos && (this.photos.toFetch || await this.photos.arrived()) // the stamp does not cover photos
-      let waiting = this.sync.hold || this.sync.folder.due
+      let waiting = this.sync.hold || this.sync.folder.due || (what.receive && this.sync.due)
       if (ifChanged && !photosComing && !waiting && stamp === this.stamp && SLICES.every(s => now[s] === this.seen[s])) {
         if (what.send && this.photos) await this.photos.copy()
         this.again = this.hasMore(what)

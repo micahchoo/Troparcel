@@ -238,6 +238,22 @@ test('a missing folder is a problem on the page, and the room starts when it app
   assert.equal(ada.status().state, 'connected')
 })
 
+test('a title Tropy could not save is tried again by itself, though nothing changed since', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  let title = () => ben.tropy.state().metadata[1]?.[TITLE]?.text
+  let broken = true
+  ben.tropy.fails = a => broken && a.type.startsWith('metadata.') ? 'SQLITE_BUSY' : null
+  await ada.title('Letter')
+  for (let i = 0; i < 5; i++) { await g.settle(ada, ben); await tick() }
+  assert.ok(!title())
+  broken = false
+  t.mock.timers.tick(5 * 60 * 1000)
+  await ben.sync()
+  assert.equal(title(), 'Letter')
+})
+
 test('unloading the plugin stops its room: a later change is not shared', async t => {
   let g = group(t)
   let ada = await g.join('ada', { autoSync: true, localDebounce: 5 })

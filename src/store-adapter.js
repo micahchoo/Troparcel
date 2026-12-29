@@ -312,8 +312,11 @@ class StoreAdapter {
   // ----------------------------------------------------------------- Writes
 
   /**
-   * Dispatch a command and wait until `effect(state)` returns something.
-   * Resolves with that value.
+   * Dispatch a command and wait until `effect(state, ended)` returns
+   * something. Resolves with that value. `ended`: the command is not running
+   * any more. Commands that show their effect before the database has it
+   * (metadata, note.delete) must wait for that: a second one sent sooner
+   * waits for the same database, and fails when it is busy.
    */
   _command(action, effect, timeout = StoreAdapter.TIMEOUT) {
     let dispatched
@@ -336,23 +339,24 @@ class StoreAdapter {
       }
       let check = () => {
         let state = this._getState()
+        running = !!seq && seq in runningCommands(state)
+        if (running) seenActivity = true
         let result
         try {
-          result = effect(state)
+          result = effect(state, !seq || (seenActivity && !running))
         } catch (err) {
           return finish(reject, err)
         }
         if (result) return finish(resolve, result)
         // The command ran to the end without its effect: it failed.
-        let running = !!seq && seq in runningCommands(state)
         if (seq && !running && seenActivity) {
           finish(reject, new Error(`${action.type} finished without effect`))
         }
-        if (running) seenActivity = true
       }
+      let running = false
       let seenActivity = false
       let timer = setTimeout(() =>
-        finish(reject, new Error(`${action.type} timed out after ${timeout}ms`)), timeout)
+        finish(reject, Object.assign(new Error(`${action.type} timed out after ${timeout}ms`), { running })), timeout)
       unsub = this.store.subscribe(check)
       check()
     })
@@ -412,7 +416,7 @@ class StoreAdapter {
   }
 
   deleteNote(id) {
-    return this._command(this._cmd(NOTE.DELETE, [id]), s => !liveNote(s, id))
+    return this._command(this._cmd(NOTE.DELETE, [id]), (s, ended) => ended && !liveNote(s, id))
   }
 
   async createSelection({ photo, x, y, width, height, angle }) {
@@ -456,13 +460,84 @@ class StoreAdapter {
     return latest
   }
 
-  /** `data`: { [propertyUri]: { text, type } } on an item, photo or selection. */
-  saveMetadata(id, data) {
-    let props = Object.keys(data)
-    return this._command(this._cmd(METADATA.SAVE, { ids: [id], data }), s => {
-      let m = s.metadata[id]
-      return m && props.every(p => m[p] && m[p].text === data[p].text)
+  /**
+   * Save fields of items, photos or selections, all or none of them.
+   * `changes`: { [id]: { [propertyUri]: { text, type } } }. Resolves when they
+   * are in the database; rejects if any is not there when the command ends.
+   *
+   * Tropy shows fields before it saves them and, if saving fails, puts back
+   * what was there, also over what the person typed since. That is in the
+   * database, so it is shown again here.
+   */
+  async saveMetadata(changes) {
+    let ids = Object.keys(changes).map(Number)
+    let before = this._getState()
+    let fields = ids.flatMap(id => Object.entries(changes[id]).map(([prop, v]) => ({ id, prop, v, was: textOf(before, id, prop) })))
+    let typed = new Map()
+    let seen = before.metadata
+    // metadata.restore is what Tropy's undo sends: many subjects, each with its own values.
+    let action = ids.length === 1
+      ? this._cmd(METADATA.SAVE, { ids, data: changes[ids[0]] })
+      : this._cmd(METADATA.RESTORE, changes)
+    try {
+      await this._command(action, (s, ended) => {
+        if (s.metadata !== seen) {
+          seen = s.metadata
+          for (let f of fields) {
+            let now = textOf(s, f.id, f.prop)
+            if (now !== f.was && now !== f.v.text) typed.set(f, s.metadata[f.id][f.prop])
+          }
+        }
+        return ended && fields.every(({ id, prop, v }) => this.holds(id, prop, v, s))
+      })
+    } catch (err) {
+      for (let [{ id, prop, was }, v] of typed) {
+        if (v && textOf(this._getState(), id, prop) === was) {
+          await this.saveMetadata({ [id]: { [prop]: v } }).catch(e => this.logger.warn(`[troparcel] ${e.message}`))
+        }
+      }
+      throw err
+    }
+  }
+
+  /** Does the field hold exactly this value? */
+  holds(id, prop, { text, type }, s = this._getState()) {
+    let now = s.metadata[id] && s.metadata[id][prop]
+    return !!now && now.text === text && now.type === type
+  }
+
+  /** Resolves when Tropy is saving no fields: what it shows until then, it may take back. */
+  whenSaved() {
+    let saving = () => Object.values(runningCommands(this._getState()))
+      .some(a => /^metadata\.(save|restore)$/.test(String((a && a.type) || a)))
+    if (!saving()) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      let unsub = this.store.subscribe(() => {
+        if (saving()) return
+        clearTimeout(timer)
+        unsub()
+        resolve()
+      })
+      let timer = setTimeout(() => {
+        unsub()
+        reject(new Error('Tropy is still saving. Troparcel tries again by itself.'))
+      }, StoreAdapter.TIMEOUT)
     })
+  }
+
+  /**
+   * Sort the item list again if it is sorted by one of `props`. metadata.save
+   * does this itself; metadata.restore only when asked, and once is enough.
+   * Tropy 1.18 always does.
+   */
+  async sortAgain(props) {
+    let { nav } = this._getState()
+    if (nav.select) return // 1.18
+    let { column } = (nav.sort && nav.sort[nav.list || 0]) || {}
+    if (column && !props.has(column)) return
+    let action = this._cmd(METADATA.RESTORE, {})
+    action.meta.search = true
+    await this._command(action, (s, ended) => ended)
   }
 
   /** Create a tag, assigning it to `items` in the same command. */
@@ -658,6 +733,11 @@ function sameRefs(a, b) {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
   return true
+}
+
+function textOf(state, id, prop) {
+  let v = state.metadata[id] && state.metadata[id][prop]
+  return String((v && v.text) || '')
 }
 
 function copyMetadata(meta) {
