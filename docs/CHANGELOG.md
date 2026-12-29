@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed: a tag or list you took an item off, while a colleague had just put it
+  on again, stayed off for you alone until something else changed. This was a
+  known limit of 7.0.0.
+
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 
 - **No more server.** A room is always a folder the group already syncs. Each
