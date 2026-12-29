@@ -21,6 +21,8 @@ Each computer compares three things: Tropy now, what it last agreed on with the 
 | My own file is newer than my record (a second computer, a backup put back) | It is taken in first, then the round goes on. What was deleted on one side may be back |
 | A Tropy project put back from a backup | Troparcel sees that its newest change is older than the one it wrote down. The group's values and notes win, and nobody loses anything newer. A tag you added or removed since the backup counts as the group last saw it |
 | Something of mine is too large to share (over a million characters) | It stays in my project, my page says so, and the rest is shared |
+| An item whose photos a member groups otherwise: one of you split or merged it | That member's fields, tags and lists for it are not taken in, and yours are not taken in there. Both pages name the item. Notes, selections and transcriptions travel |
+| Both group the photos alike again | The highest number wins, as always, and an edit made meanwhile got a number above what the other had. A copy that a split made, and nobody edited, has number 1, so it replaces nothing |
 | A photo that is not in this project | What the others wrote about it waits |
 | A title Tropy made from a file name | Nobody wrote it, so it is not shared as a field. It travels with the photos of a project room |
 
@@ -28,14 +30,21 @@ Before a value in Tropy is replaced or deleted, it is copied to `~/.troparcel/ba
 
 ## What this does not solve
 
-- When someone splits or merges an item that is already shared, the items still find each other, but its fields, tags and lists can land on the wrong part, for everyone. A whole item takes in what was written on each of its parts, and a change to the whole goes to one part. Notes, selections and transcriptions belong to a photo and stay right. Split and merge before you share.
+- After a split or a merge, some cases stay:
+  - A tag you take off the whole item, while a colleague has it split, comes back on the later parts when you split it too: their copies have it, and adding wins.
+  - Your colleague splits an item, you give the whole another title, and then you split it too. On the first part your title wins. On the others there are two copies that nobody typed, of the old title and of yours: both pages ask. Troparcel asks because the number 1 can mean an untouched copy, or a title typed first on a photo that was always separate: the file does not show which.
+  - You merge two items, a colleague gives one of them another title, and you undo the merge. Your old title counts as an edit: both pages ask, and until you choose, the others can see the old one.
+  - Someone who joins with the whole item, after the author of its title has split it, gets that title only when somebody edits the whole again.
+  - Someone who has only one of the photos fits both groupings, and gets the latest of both.
+  - A member's file that names only one of the parts, written before they saw the whole item, looks like an item with fewer photos. What it says goes to the whole.
+  - 7.0.0 does not know this rule: on such a computer, values still land on the wrong part. What a 7.0.0 member says of parts is recognised by the others only when two or more of them have a field, tag or list. What 7.0.0 already put in the wrong place stays there.
 - Work done in a project after a backup was put back, but before Troparcel first runs in it, hides that it was put back. An old value can then win. Start Tropy once with Troparcel on before you go on working.
 - In an open room, someone who can write to the folder can copy a member's file in from another open room. It is that member's real work, in the wrong place. A private room refuses it.
 - Letters of two alphabets can look the same: a Cyrillic "аda" is not "ada". Look at who is in the folder when you join.
 
 ## Matching items
 
-Tropy's ids differ on every computer, so an item is known by its photos: the MD5 that Tropy computes over each file. The pages of a PDF share that MD5, so a later page's name also has its number: `<md5>.<page>`. Two items are the same one when they share any photo, so an item is still found when someone adds photos to it, splits it or merges it. An item without photos is not shared: there is nothing to know it by.
+Tropy's ids differ on every computer, so an item is known by its photos: the MD5 that Tropy computes over each file. The pages of a PDF share that MD5, so a later page's name also has its number: `<md5>.<page>`. Two items are the same one when they share any photo, so an item is still found when someone adds or removes photos. Troparcel compares how each member groups the photos, so a split or a merge is seen. An item without photos is not shared: there is nothing to know it by.
 
 In a project room, a photo added to an item later travels by itself, with the names of the photos it belongs with. Everyone else's Troparcel imports it and merges it into the item that has one of those. If they take it out again, it stays out.
 

@@ -6,7 +6,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { Run, build, until } = require('./harness')
+const { Run, build, sharedIn, until } = require('./harness')
 
 /** A PDF of `n` empty pages. */
 function pdf(n) {
@@ -38,6 +38,7 @@ test('a PDF split into its pages arrives as those items, with each note on its p
   let alice = run.tropy('alice', { ...options('alice'), localDebounce: 5000, filePollInterval: 60000 })
   let bob = run.tropy('bob', options('bob'))
   await alice.start()
+  await until('alice’s first round, before the import', () => sharedIn(room).alice)
   let file = path.join(run.dir, 'letters.pdf')
   fs.writeFileSync(file, pdf(3))
   await alice.importPhotos([file])
