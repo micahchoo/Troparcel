@@ -4,7 +4,9 @@ const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
 const photoName = require('./photo-name')
+const { escapeHtml } = require('./sanitize')
 
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
 /**
@@ -37,6 +39,9 @@ class StoreAdapter {
     'project', 'items', 'photos', 'selections', 'notes', 'metadata',
     'tags', 'lists', 'ontology', 'activities', 'nav', 'transcriptions'
   ]
+
+  /** What a group can share of a project. */
+  static SHARED_SLICES = ['items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists']
 
   static TIMEOUT = 15000
 
@@ -268,7 +273,7 @@ class StoreAdapter {
   /** What a note says, from the document its editor shows. */
   htmlOf(note) {
     if (note.state && note.state.doc) return renderNode(note.state.doc)
-    return note.text ? `<p>${escape(note.text)}</p>` : ''
+    return note.text ? `<p>${escapeHtml(note.text)}</p>` : ''
   }
 
   /**
@@ -320,10 +325,10 @@ class StoreAdapter {
     return this._getState().photos[id] || null
   }
 
-  /** A photo's name in Tropy: its title field, or null. */
-  getPhotoTitle(id) {
+  /** The title field of an item, photo or selection, or null. */
+  getTitle(id) {
     let meta = this._getState().metadata[id]
-    let title = meta && meta['http://purl.org/dc/elements/1.1/title']
+    let title = meta && meta[TITLE]
     return (title && title.text) || null
   }
 
@@ -754,22 +759,18 @@ class StoreAdapter {
   // ------------------------------------------------------- Change detection
 
   /**
-   * Call `callback({ more })` when any synced slice changes. `more`: this is
+   * Call `callback({ more })` when any of SHARED_SLICES changes. `more`: this is
    * likely not all of it yet. Tropy changes a note or a transcription at every
    * key, and an import or a merge puts photos in items one step at a time.
    * Returns an unsubscribe function.
    */
   subscribe(callback) {
     this._prevState = this.store.getState()
-    let slices = [
-      'items', 'photos', 'selections', 'notes', 'metadata', 'tags',
-      'lists', 'transcriptions'
-    ]
     return this.store.subscribe(() => {
       let state = this.store.getState()
       let before = this._prevState
       this._prevState = state
-      let changed = slices.filter(s => state[s] !== before[s])
+      let changed = StoreAdapter.SHARED_SLICES.filter(s => state[s] !== before[s])
       if (!changed.length) return
       try {
         callback({ more: changed.includes('notes') || changed.includes('transcriptions') || isRegrouped(before.items, state.items) })
@@ -799,7 +800,7 @@ function renderNode(node) {
     case 'list_item': return `<li>${children}</li>`
     case 'horizontal_rule': return '<hr>'
     case 'hard_break': return '<span class="line-break"><br></span>'
-    case 'text': return (node.marks || []).reduce(renderMark, escape(node.text))
+    case 'text': return (node.marks || []).reduce(renderMark, escapeHtml(node.text))
     default: return children // the document itself
   }
 }
@@ -808,7 +809,7 @@ function renderMark(html, { type, attrs }) {
   switch (type) {
     case 'bold': return `<strong>${html}</strong>`
     case 'italic': return `<em>${html}</em>`
-    case 'link': return `<a href="${escape(attrs.href || '')}">${html}</a>`
+    case 'link': return `<a href="${escapeHtml(attrs.href || '')}">${html}</a>`
     case 'superscript': return `<sup>${html}</sup>`
     case 'subscript': return `<sub>${html}</sub>`
     case 'strikethrough': return `<span style="text-decoration: line-through">${html}</span>`
@@ -816,15 +817,6 @@ function renderMark(html, { type, attrs }) {
     case 'overline': return `<span style="text-decoration: overline">${html}</span>`
     default: return html
   }
-}
-
-function escape(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#x27;')
 }
 
 function sameRefs(a, b) {
@@ -907,4 +899,4 @@ function selectAction({ item, photo, note }) {
   }
 }
 
-module.exports = { StoreAdapter, LEFT }
+module.exports = { StoreAdapter, LEFT, TITLE }

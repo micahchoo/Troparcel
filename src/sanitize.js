@@ -271,11 +271,11 @@ function sanitizeTagAttributes(attrs, tagName) {
     if (name === 'style') {
       let safeStyle = sanitizeStyle(decodedValue)
       if (!safeStyle) continue
-      result += ` style="${escapeAttr(safeStyle)}"`
+      result += ` style="${escapeHtml(safeStyle)}"`
       continue
     }
 
-    result += ` ${name}="${escapeAttr(decodedValue)}"`
+    result += ` ${name}="${escapeHtml(decodedValue)}"`
   }
 
   return result
@@ -359,21 +359,7 @@ function sanitizeUrl(url) {
   }
 }
 
-/**
- * Escape special characters in an HTML attribute value.
- */
-function escapeAttr(str) {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#x27;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
-
-/**
- * Sanitize plain text for safe embedding in HTML.
- */
+/** Plain text as HTML, also inside an attribute's quotes. */
 function escapeHtml(text) {
   if (!text || typeof text !== 'string') return ''
   return text

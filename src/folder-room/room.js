@@ -2,21 +2,19 @@
 
 const os = require('os')
 const path = require('path')
-const crypto = require('crypto')
 const timers = require('timers') // Node's: Chromium runs a hidden window's own as rarely as once a minute
-const { StoreAdapter, LEFT } = require('../store-adapter')
+const { StoreAdapter, LEFT, TITLE } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
-const { Signer, RoomKey, checkName } = require('./keys')
+const { Signer, RoomKey, checkName, hash16 } = require('./keys')
 const { kindOf, placeOf, nameOf } = require('./plan')
 
-const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const SETTING = {
   field: 'syncMetadata', tag: 'syncTags', list: 'syncLists', note: 'syncNotes',
   selection: 'syncSelections', transcription: 'syncTranscriptions'
 }
-const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
+const SLICES = ['project', 'ontology', ...StoreAdapter.SHARED_SLICES]
 const PATIENCE = 2000 // ms: how long closing waits for a folder that does not answer
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
 const SETTLE = 200 // ms: a sync app may write a file in pieces
@@ -40,7 +38,6 @@ class FolderRoom {
     Object.assign(this, { options, logger, store })
     this.journal = options.journal || new Journal()
     this.adapter = new StoreAdapter(store, logger)
-    this.dataDir = options.dataDir || path.join(os.homedir(), '.troparcel')
     this.user = String(options.userId || os.userInfo().username).normalize('NFC').trim()
     this.state = 'idle'
     this.lastSync = null
@@ -304,13 +301,13 @@ class FolderRoom {
   }
 
   open(project) {
-    let { syncFolder, sharePhotos, syncDeletions, roomKey } = this.options
+    let { syncFolder, sharePhotos, syncDeletions, roomKey, dataDir } = this.options
     let dir = syncFolder ? findRoomFolder(syncFolder) : this.options.syncDir
     if (!dir) throw new Error(`There is no folder named “${syncFolder}” in a sync folder on this computer.`)
     checkName(this.user)
     // One person may share several projects in one room: a file for each.
     let me = `${this.user}~${String(project.id).slice(0, 8)}`
-    let place = crypto.createHash('sha256').update([dir, me, project.id].join('\n')).digest('hex').slice(0, 16)
+    let place = hash16([dir, me, project.id].join('\n'))
     if (this.sync) { // another project's, or an earlier opening of this one
       this.say(this.arrived.splice(0))
       this.sync.close()
@@ -323,13 +320,13 @@ class FolderRoom {
       hear: work => this.hear(work),
       dir,
       me,
-      signer: Signer.load(path.join(this.dataDir, 'keys'), me),
+      signer: Signer.load(path.join(dataDir, 'keys'), me),
       roomKey: roomKey ? new RoomKey(roomKey) : null,
-      stateFile: path.join(this.dataDir, 'rooms', `${place}.json`),
+      stateFile: path.join(dataDir, 'rooms', `${place}.json`),
       shares: key => this.shares(key),
       shareDeletions: syncDeletions,
-      copiesFile: path.join(this.dataDir, 'backups', `${path.basename(dir)}-${place}.jsonl`),
-      photosDir: sharePhotos ? path.join(this.dataDir, 'photos', path.basename(dir)) : null
+      copiesFile: path.join(dataDir, 'backups', `${path.basename(dir)}-${place}.jsonl`),
+      photosDir: sharePhotos ? path.join(dataDir, 'photos', path.basename(dir)) : null
     })
     this.seen = null
   }

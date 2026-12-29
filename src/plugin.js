@@ -69,7 +69,7 @@ class TroparcelPlugin {
   /** The dashboard, created on first use; same address across plugin reloads. */
   _dashboard() {
     if (!this.dashboard) {
-      let file = path.join(this.options.dataDir || path.join(os.homedir(), '.troparcel'), 'dashboard.json')
+      let file = path.join(this.options.dataDir, 'dashboard.json')
       let saved = {}
       try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* first time */ }
       this.dashboard = new Dashboard({
@@ -94,7 +94,7 @@ class TroparcelPlugin {
    * without looking for it. Once per computer, not on every start.
    */
   _welcome() {
-    let file = path.join(this.options.dataDir || path.join(os.homedir(), '.troparcel'), 'dashboard.json')
+    let file = path.join(this.options.dataDir, 'dashboard.json')
     let saved = {}
     try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* first time */ }
     if (saved.welcomed) return
@@ -161,8 +161,8 @@ class TroparcelPlugin {
       iiifFolder: options.iiifFolder || null,
       iiifBaseUrl: options.iiifBaseUrl || null,
       userId: options.userId || '',
-      // Where records, backups and received photos go (tests, embedders).
-      dataDir: options.dataDir || null,
+      // Where records, backups and received photos go.
+      dataDir: options.dataDir || path.join(os.homedir(), '.troparcel'),
       _configFile: options._configFile || null,
 
       autoSync: flag(options.autoSync, true),
