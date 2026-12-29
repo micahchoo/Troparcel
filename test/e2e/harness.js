@@ -217,17 +217,27 @@ class TropyInstance {
     // `display` set (e.g. ':91'): run on that X display, to record it.
     // Otherwise a private Xvfb, which nobody sees.
     if (this.display) env.DISPLAY = this.display
-    this.proc = this.display
-      ? spawn(tropy[0], tropy.slice(1), { detached: true, env, stdio: ['ignore', out, out] })
-      : spawn('xvfb-run', ['-a', ...tropy], { detached: true, env, stdio: ['ignore', out, out] })
-    let pid = this.proc.pid
+    let launch = () => {
+      this.proc = this.display
+        ? spawn(tropy[0], tropy.slice(1), { detached: true, env, stdio: ['ignore', out, out] })
+        : spawn('xvfb-run', ['-a', ...tropy], { detached: true, env, stdio: ['ignore', out, out] })
+    }
+    launch()
+    let launches = 1
     let dataDir = this.dataDir
     process.on('exit', () => {
-      try { process.kill(-pid, 'SIGKILL') } catch { /* gone */ }
+      try { process.kill(-this.proc.pid, 'SIGKILL') } catch { /* gone, or stopped */ }
       killMatching(`--data=${dataDir}`, 'SIGKILL')
     })
 
     await until(`${this.name} to open its project`, async () => {
+      // Every Flatpak session mounts its document portal at one shared path,
+      // so one that ends can take it from one that starts. Only then, again.
+      if (this.proc.exitCode !== null && launches < 5 && /Can't get type of source .*\/doc\/by-app/.test(
+        fs.readFileSync(path.join(this.dir, 'stdout.log'), 'utf8').split('\n').slice(-3).join('\n'))) {
+        launches++
+        launch()
+      }
       let s = await this.api.status()
       return s.project ? s : null
     }, { timeout: 60000, every: 500 })

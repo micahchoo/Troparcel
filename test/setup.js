@@ -12,3 +12,7 @@ process.env.HOME = home
 process.env.TROPARCEL_NO_BROWSER = '1' // never open a browser from a test
 process.env.USERPROFILE = home
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }))
+
+// Mock stores run no commands, so a test of what is dispatched waits out the
+// timeout. Fake Tropy's effects land on the next tick; 1 s is ample.
+require('../src/store-adapter').StoreAdapter.TIMEOUT = 1000
