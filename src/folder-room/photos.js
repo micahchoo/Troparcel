@@ -186,6 +186,7 @@ class Photos {
   }
 
   warn(key, text) {
+    this.failing = true
     if (this.failed.has(key)) return
     this.failed.add(key)
     this.logger.warn(`Troparcel: ${text}`)

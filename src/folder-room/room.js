@@ -15,7 +15,8 @@ const SETTING = {
   field: 'syncMetadata', tag: 'syncTags', list: 'syncLists', note: 'syncNotes',
   selection: 'syncSelections', transcription: 'syncTranscriptions'
 }
-const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'qr', 'ontology']
+const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists', 'ontology']
+const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
 
 /**
  * A room in a shared folder: runs rounds (sync.js) while Tropy is open, and
@@ -53,25 +54,36 @@ class FolderRoom {
     if (skipInitialSync || this.stopping) return
     await this.background()
     if (!this.options.autoSync || this.stopping) return
+    let pause = () => {
+      this.forgetTimers()
+      this.background()
+    }
     this.unsubscribe = this.adapter.subscribe(() => {
       if (this.isOpen()) this.lastOpen = this.store.getState()
       clearTimeout(this.debounce)
-      this.debounce = setTimeout(() => this.background(), this.options.localDebounce)
+      this.debounce = setTimeout(pause, this.options.localDebounce)
+      this.limit = this.limit || setTimeout(pause, LONGEST_WAIT)
     })
-    this.poll = setInterval(() => this.background(), this.options.filePollInterval)
+    this.poll = setInterval(() => this.background({ polled: true }), this.options.filePollInterval)
   }
 
   /** Finishes the round in progress, and sends what waited for its turn. */
   async stop() {
     if (this.sync && this.sync.folder.waiting) await this.share().catch(() => {})
     this.stopping = true
-    clearTimeout(this.debounce)
+    this.forgetTimers()
     clearInterval(this.poll)
     if (this.unsubscribe) this.unsubscribe()
     await this.queue
     if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
     if (this.sync && this.lastOpen && this.lastOpen.project.id === this.project) this.sync.close(this.lastOpen)
     this.state = 'idle'
+  }
+
+  forgetTimers() {
+    clearTimeout(this.debounce)
+    clearTimeout(this.limit)
+    this.debounce = this.limit = null
   }
 
   /** While Tropy opens or closes a project, what is missing is not deleted. */
@@ -81,9 +93,9 @@ class FolderRoom {
   }
 
   /** A round as the mode says. Never throws: the next one tries again. */
-  background() {
+  background({ polled = false } = {}) {
     let { syncMode } = this.options
-    return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, true).catch(() => {})
+    return this.run({ send: syncMode !== 'pull', receive: syncMode === 'auto' }, { ifChanged: true, polled }).catch(() => {})
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
@@ -97,31 +109,39 @@ class FolderRoom {
     return done
   }
 
-  run(what, ifChanged = false) {
-    let round = this.queue.then(() => this.stopping ? [] : this.round(what, ifChanged))
+  run(what, when = {}) {
+    let round = this.queue.then(() => this.stopping ? [] : this.round(what, when))
     this.queue = round.catch(() => {})
     return round
   }
 
-  async round(what, ifChanged) {
+  async round(what, { ifChanged = false, polled = false }) {
     try {
       this.notNow = !this.isOpen()
       if (this.notNow) return []
       let { project } = this.store.getState()
       if (!this.sync || this.project !== project.id) this.open(project)
 
-      let stamp = this.sync.folder.stamp()
       let now = this.store.getState()
-      let photosComing = what.receive && this.sync.photos && await this.sync.photos.arrived() // the stamp does not cover photos
-      let waiting = this.sync.hold || this.sync.folder.due || (what.receive && this.sync.due)
-      if (ifChanged && !photosComing && !waiting && stamp === this.stamp && SLICES.every(s => now[s] === this.seen[s])) {
+      let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
+      let edited = !this.seen || (!typing && isEdited(this.seen, now))
+      let changed = edited || this.sync.hold || this.sync.folder.due || this.sync.folder.changed() ||
+        (what.receive && this.sync.photos && await this.sync.photos.arrived()) // changed() does not cover photos
+      let retry = this.again || (what.receive && this.sync.due) || this.sync.unfinished
+      if (ifChanged && !changed && !retry) {
+        if (typing) return []
+        // Tropy saved a note: write down when, as at closing, or a backup from
+        // before it would not look older if Tropy crashes.
+        if (now.notes !== this.seen.notes) this.sync.close(now)
+        this.seen = now
         this.lastSync = new Date()
         return []
       }
       let done = await this.sync.round(what)
       // Changes made in Tropy during the round are not in `now`: seen next time.
-      this.stamp = stamp
-      this.seen = now
+      // A round someone asked for does half the work: the next one does the rest.
+      this.seen = ifChanged ? now : null
+      this.again = changed && this.sync.trouble // once: then it waits for a change
       this.say(done)
       if (this.sync.elsewhere && !this.saidElsewhere) {
         this.saidElsewhere = true
@@ -136,6 +156,7 @@ class FolderRoom {
       this.lastSync = new Date()
       return done
     } catch (err) {
+      this.seen = null
       if (this.state !== 'offline') this.logger.warn(`Troparcel: ${err.message}`)
       this.state = 'offline'
       this.journal.problem(err.message)
@@ -165,7 +186,7 @@ class FolderRoom {
       photosDir: sharePhotos ? path.join(this.dataDir, 'photos', path.basename(dir)) : null
     })
     this.project = project.id
-    this.stamp = null
+    this.seen = null
   }
 
   shares(key) {
@@ -202,6 +223,7 @@ class FolderRoom {
     let turn = this.queue.then(async () => {
       let d = this.sync && this.sync.differences.find(d => d.key === `field ${identity} ${field}`)
       if (!d) throw new Error('That is already settled.')
+      this.seen = null // the choice is mine to publish, and “mine” changes nothing in Tropy: no round may be skipped before it is out
       await this.sync.settle(d, choice)
     })
     this.queue = turn.catch(() => {})
@@ -290,6 +312,23 @@ class FolderRoom {
       projectRoom: !!this.options.sharePhotos
     }
   }
+}
+
+/**
+ * Did anything a round reads change? Not when Tropy saves a note some seconds
+ * after the last key: that sets only `modified` and `changed`.
+ */
+function isEdited(before, now) {
+  return SLICES.some(s => before[s] !== now[s] && !(s === 'notes' && sameNotes(before.notes, now.notes)))
+}
+
+function sameNotes(before, now) {
+  let ids = Object.keys(now)
+  return ids.length === Object.keys(before).length && ids.every(id => before[id] === now[id] || sameNote(before[id], now[id]))
+}
+
+function sameNote(before, now) {
+  return !!before && [...new Set([...Object.keys(before), ...Object.keys(now)])].every(k => k === 'modified' || k === 'changed' || before[k] === now[k])
 }
 
 module.exports = { FolderRoom }

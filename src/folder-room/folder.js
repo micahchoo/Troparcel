@@ -32,6 +32,7 @@ class Folder {
     if (mine && mine !== signer.key) throw new Error(`“${signer.file}” is not the key you used in this room before, so the others would not believe your work is yours. Put your old key file back, or choose another name. Nothing was shared.`)
     this.pins.set(personOf(me), signer.key)
     this.revs = new Map(saved ? saved.revs : []) // member → { rev, sig } of the newest file seen
+    this.seen = new Map() // file name → its stamp when read() read it, or write() wrote it
     this.parsed = new Map() // file name → { stamp, file }
     this.best = new Map() // member → their newest file
     this.broken = new Map() // file name → since when it cannot be read
@@ -51,11 +52,15 @@ class Folder {
     return fs.readdirSync(this.dir).filter(n => n.endsWith(OPEN) || n.endsWith(SEALED))
   }
 
-  /** Changes when any member's file does. */
-  stamp() {
-    return this.names().map(n => {
-      try { return `${n}:${stampOf(path.join(this.dir, n))}` } catch { return n }
-    }).join('|')
+  /** Did a file come, go or change since read() saw it? What write() wrote did not. */
+  changed() {
+    let names = this.names()
+    return names.length !== this.seen.size || names.some(n => this.stamp(n) !== this.seen.get(n))
+  }
+
+  /** '' for a file that is gone, or cannot be looked at. */
+  stamp(name) {
+    try { return stampOf(path.join(this.dir, name)) } catch { return '' }
   }
 
   /** Is a write due that had to wait? */
@@ -84,10 +89,13 @@ class Folder {
     this.refused = []
     let foreign = 0
     let found = []
+    this.seen = new Map()
     for (let name of names) {
+      let stamp = this.stamp(name) // before the file is read: what changes after this is seen next time
+      this.seen.set(name, stamp)
       if (name.endsWith(SEALED) !== !!this.roomKey) { this.refuse(name, this.roomKey ? 'is not encrypted' : 'is encrypted, and this room is not'); continue }
       try {
-        found.push({ file: name, ...this.parse(name) })
+        found.push({ file: name, ...this.parse(name, stamp) })
         this.broken.delete(name)
       } catch (err) {
         if (err.code === 'ENOENT') continue
@@ -132,13 +140,11 @@ class Folder {
     return { files, newer, hold: false }
   }
 
-  parse(name) {
-    let file = path.join(this.dir, name)
-    let stamp = stampOf(file)
+  parse(name, stamp) {
     let hit = this.parsed.get(name)
-    if (!hit || hit.stamp !== stamp) {
+    if (!hit || !stamp || hit.stamp !== stamp) {
       hit = { stamp }
-      try { hit.file = unpack(fs.readFileSync(file), this.roomKey) } catch (err) {
+      try { hit.file = unpack(fs.readFileSync(path.join(this.dir, name)), this.roomKey) } catch (err) {
         if (!(err instanceof Refused)) throw err
         hit.refused = err
       }
@@ -227,9 +233,13 @@ class Folder {
     save()
     let to = path.join(this.dir, this.own)
     fs.writeFileSync(`${to}.tmp`, bytes)
+    // A rename keeps the stamp. Taken after it, it could be of a file that
+    // this person's other computer put there in between.
+    let stamp = stampOf(`${to}.tmp`)
     fs.renameSync(`${to}.tmp`, to)
     let file = { data, key: this.signer.key, sig }
-    this.parsed.set(this.own, { stamp: stampOf(to), file })
+    this.seen.set(this.own, stamp)
+    this.parsed.set(this.own, { stamp, file })
     this.best.set(this.me, file)
     this.last = body
     this.waiting = false

@@ -109,6 +109,19 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       } } }
     },
 
+    // Typing: `state` is the editor's document. Tropy saves the note 5 s
+    // after the last key, and only then stamps it (saga autosave).
+    'note.update'({ id, state: pm, text }) {
+      need(state.notes[id], `note.update: note ${id} not found`)
+      return { ...state, notes: { ...state.notes, [id]: { ...state.notes[id], state: pm, text, changed: true } } }
+    },
+
+    'note.save'({ id }) {
+      let note = state.notes[id]
+      if (!note.changed || !note.text) return state
+      return { ...state, notes: { ...state.notes, [id]: { ...note, modified: new Date(), changed: false } } }
+    },
+
     'note.delete'(ids) {
       need(Array.isArray(ids), 'note.delete: payload must be an array of ids')
       // As Tropy's commands/note/create.js#Delete: the note leaves its
