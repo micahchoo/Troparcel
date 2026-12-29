@@ -44,6 +44,8 @@
   and cleared your search.
 - A shared folder that is full is tried less and less often, at most every five
   minutes; "Share now" tries at once.
+- In a large project, an edit no longer makes Troparcel write its whole record of
+  the project to your disk, several times: only the edit is added.
 - The plugin is 80 KB instead of 317 KB.
 
 ## v6.1.0 (2026-10-05) — Set up from a page, rooms for every group
