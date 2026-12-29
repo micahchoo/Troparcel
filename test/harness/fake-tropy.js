@@ -17,14 +17,18 @@
  *   - note.create selects the new note (moves `nav`), as Tropy does.
  *
  * Commands finish asynchronously, like sagas: the effect lands on a later
- * tick, while `activities[seq]` is set.
+ * tick, while `activities[seq]` is set. metadata.save and metadata.restore
+ * show theirs at once, before the database has it, and take it back if the
+ * database then fails (`tropy.fails`).
  *
  *   let tropy = fakeTropy({ items: {...} })
  *   new StoreAdapter(tropy.store, logger)
  *   tropy.undo       // undo entries commands added
+ *   tropy.fails = action => 'SQLITE_BUSY'   // asked as each one commits
  *
  * fakeTropy(initial, { version: '1.18' }) keeps the view, the search result
- * and the running commands where Tropy 1.18 keeps them.
+ * and the running commands where Tropy 1.18 keeps them. `without: [type]`: a
+ * Tropy that does not have that command.
  */
 
 const GENERIC = 'https://tropy.org/v1/templates/generic'
@@ -64,13 +68,13 @@ function state118() {
 
 const focused = id => ({ selected: id == null ? {} : { [id]: true }, anchor: id ?? null, cursor: id ?? null, past: [] })
 
-function fakeTropy(initial = {}, { version = '1.17' } = {}) {
+function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   let modern = version === '1.18'
   let state = { ...defaultState(), ...(modern ? state118() : {}), ...initial }
   let listeners = []
   let seq = 0
   let nextId = 1000
-  let tropy = { undo: [] }
+  let tropy = { undo: [], fails: () => null }
 
   let set = (next) => {
     state = next
@@ -210,23 +214,9 @@ function fakeTropy(initial = {}, { version = '1.17' } = {}) {
       return { ...s, transcriptions }
     },
 
-    'metadata.save'({ ids, data }) {
-      need(Array.isArray(ids), 'metadata.save: payload.ids must be an array')
-      let metadata = { ...state.metadata }
-      for (let id of ids) {
-        let m = { id, ...(metadata[id] || {}) }
-        for (let [prop, v] of Object.entries(data)) {
-          m[prop] = typeof v === 'string' ? { text: v, type: 'text' } : v
-        }
-        metadata[id] = m
-      }
-      // Tropy stamps what the fields belong to
-      let touched = { ...state }
-      for (let slice of ['items', 'photos', 'selections']) {
-        for (let id of ids) if (state[slice][id]) touched[slice] = { ...touched[slice], [id]: { ...touched[slice][id], modified: new Date() } }
-      }
-      return { ...touched, metadata }
-    },
+    // Tropy stamps what the fields belong to, once they are saved.
+    'metadata.save': ({ ids }) => touch(ids),
+    'metadata.restore': payload => touch(Object.keys(payload)),
 
     'tag.create'({ name, color, items }) {
       need(name != null, 'tag.name missing')
@@ -298,6 +288,33 @@ function fakeTropy(initial = {}, { version = '1.17' } = {}) {
     }
   }
 
+  for (let type of without) delete handlers[type]
+
+  let touch = ids => {
+    let next = { ...state }
+    for (let id of ids) {
+      let slice = ['items', 'photos', 'selections'].find(k => state[k][id])
+      need(slice, `FOREIGN KEY constraint failed: no subject ${id}`)
+      next[slice] = { ...next[slice], [id]: { ...next[slice][id], modified: new Date() } }
+    }
+    return next
+  }
+
+  /** The fields a metadata command changes, { id: { property: value } }, or null. */
+  let fieldsOf = ({ type, payload }) => {
+    if (type === 'metadata.restore' && handlers[type]) return payload
+    if (type !== 'metadata.save') return null
+    need(Array.isArray(payload.ids), 'metadata.save: payload.ids must be an array')
+    let data = Object.fromEntries(Object.entries(payload.data).map(([prop, v]) => [prop, typeof v === 'string' ? { text: v, type: 'text' } : v]))
+    return Object.fromEntries(payload.ids.map(id => [id, data]))
+  }
+
+  let merge = (fields) => {
+    let metadata = { ...state.metadata }
+    for (let [id, data] of Object.entries(fields)) metadata[id] = { id: Number(id), ...metadata[id], ...data }
+    set({ ...state, metadata })
+  }
+
   let store = {
     getState: () => state,
     subscribe(fn) {
@@ -324,13 +341,23 @@ function fakeTropy(initial = {}, { version = '1.17' } = {}) {
       let withRunning = (s, r) => ({ ...s, activities: modern ? { ...s.activities, busy: r } : r })
       set(withRunning(state, { ...running, [meta.seq]: modern ? { id: meta.seq, type: action.type } : action.type }))
 
+      let fields = fieldsOf(action)
+      let original = {}
+      for (let [id, data] of Object.entries(fields || {})) {
+        original[id] = Object.fromEntries(Object.keys(data).map(prop => [prop, (state.metadata[id] || {})[prop]]))
+      }
+      if (fields) merge(fields)
+
       setImmediate(() => {
         let next = state
         try {
+          let error = tropy.fails(action)
+          if (error) throw new Error(error)
           if (!handler) throw new Error(`fake Tropy: no command ${action.type}`)
           next = handler(action.payload)
           if (meta.history) tropy.undo.push(action.type)
         } catch { // as in Tropy: the command fails, and its effect never comes
+          if (fields) merge(original) // back, also over what was typed since
           next = state
         }
         let left = { ...(modern ? next.activities.busy : next.activities) }
