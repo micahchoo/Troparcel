@@ -29,8 +29,8 @@
 - **Ready for Tropy 1.18**, checked against its source: a note that arrives does
   not move your view, sync waits for the project to load, and a command that
   fails is reported at once.
-- Notes that arrive no longer slow Tropy down or undo what you click: a first
-  sync of 1,000 notes takes a fraction of the time.
+- Fixed: while notes arrived, Tropy took back most of what you clicked. They
+  also arrive about four times as fast.
 - Fixed: a note you made on a photo while a colleague's note arrived on it could
   be taken for theirs.
 - The plugin is 80 KB instead of 317 KB.
