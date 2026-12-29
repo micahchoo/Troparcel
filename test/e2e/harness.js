@@ -2,7 +2,7 @@
 
 /**
  * End-to-end harness: real Tropy instances (Flatpak, under Xvfb), each with
- * its own data folder and project, talking to a real Troparcel server.
+ * its own data folder and project, sharing a real folder.
  *
  * Nothing here touches the owner's own Tropy profile: every instance gets
  * `--data` and `--logs` inside one run folder under `.e2e/`. The folder is
@@ -19,6 +19,9 @@ const crypto = require('node:crypto')
 const { spawn, execFileSync } = require('node:child_process')
 const { createServer } = require('node:net')
 const { DatabaseSync } = require('node:sqlite')
+
+const { Folder } = require('../../src/folder-room/folder')
+const { nameOf } = require('../../src/folder-room/plan')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const SCHEMA = fs.readFileSync(path.join(__dirname, 'project.sql'), 'utf8')
@@ -326,12 +329,6 @@ class TropyInstance {
   }
 }
 
-/**
- * A peer with no Tropy: a Yjs document on the server, written through
- * crdt-schema exactly as a Troparcel instance would. It can write what
- * Tropy's HTTP API cannot create (selections, transcriptions on 1.17,
- * templates, lists), so every kind of entity is exercised end to end.
- */
 /** The test driver plugin in one Tropy (test/e2e/driver): its state, its commands. */
 class Driver {
   constructor(port) {
@@ -363,102 +360,31 @@ class Driver {
   exportItems(items, plugin) { return this.post('/export', { items, plugin }) }
 }
 
-class SyntheticPeer {
-  constructor(serverUrl, room, userId) {
-    let Y = require('yjs')
-    let { WebsocketProvider } = require('y-websocket')
-    this.userId = userId
-    this.schema = require('../../src/crdt-schema')
-    this.doc = new Y.Doc()
-    this.provider = new WebsocketProvider(serverUrl, room, this.doc, {
-      WebSocketPolyfill: require('ws'), connect: true
-    })
-    this.seq = 0
-  }
-
-  identityOf(checksum) { return SyntheticPeer.identityOf([checksum]) }
-
-  connected() {
-    return until('synthetic peer to connect', () => this.provider.wsconnected && this.provider.synced)
-  }
-
-  /** Identity of the item whose photos have these checksums. */
-  static identityOf(checksums) {
-    return require('../../src/identity').computeIdentity({ photo: checksums.map(checksum => ({ checksum })) })
-  }
-
-  write(fn) {
-    this.doc.transact(() => fn(this.schema, this.userId, ++this.seq))
-  }
-
-  destroy() {
-    this.provider.destroy()
-    this.doc.destroy()
-  }
-}
-
 /**
- * A member with no Tropy in a shared folder: writes their one JSON file as
- * FolderRoom does (src/folder-room/plan.js lists the entries). `schema` has
- * SyntheticPeer's calls, so a test can write to either kind of room.
+ * A member with no Tropy: writes their file in the shared folder as
+ * FolderRoom does (src/folder-room/plan.js lists the entries). Call the
+ * setters, then save(). `photo` is a photo's checksum.
  */
-class MemberFile {
-  constructor(folder, userId) {
-    let { Folder } = require('../../src/folder-room/folder')
-    this.userId = userId
-    this.folder = new Folder(folder, `${userId}~scripted`, userId)
+class ScriptedMember {
+  constructor(folder, name) {
+    this.name = name
+    this.folder = new Folder(folder, `${name}~scripted`, name)
     this.entries = {}
-    let set = (key, v) => { this.entries[key] = { at: ((this.entries[key] || {}).at || 0) + 1, v } }
-    this.schema = {
-      setNote: (doc, c, uuid, { html }) => set(`note ${uuid}`, { on: `p:${c}`, html }),
-      removeNote: (doc, c, uuid) => { delete this.entries[`note ${uuid}`] },
-      setMetadata: (doc, c, prop, { text }) => set(`field i:${c} ${prop}`, { text, type: 'http://www.w3.org/2001/XMLSchema#string' }),
-      setTag: (doc, c, { name }) => set(`tag i:${c} ${name.toLowerCase()}`, { name, color: null }),
-      setTranscription: (doc, c, uuid, { text }) => set(`transcription ${uuid}`, { on: `p:${c}`, text, data: null })
-    }
   }
 
-  /** What this room calls the item of the photo `checksum`. */
-  identityOf(checksum) { return checksum }
+  set(key, v) { this.entries[key] = { at: ((this.entries[key] || {}).at || 0) + 1, v } }
+  setNote(photo, uuid, html) { this.set(`note ${uuid}`, { on: `p:${photo}`, html }) }
+  removeNote(uuid) { delete this.entries[`note ${uuid}`] }
+  setField(photo, prop, text) { this.set(`field i:${photo} ${prop}`, { text, type: 'http://www.w3.org/2001/XMLSchema#string' }) }
+  setTag(photo, name) { this.set(`tag i:${photo} ${name.toLowerCase()}`, { name, color: null }) }
+  setTranscription(photo, uuid, text) { this.set(`transcription ${uuid}`, { on: `p:${photo}`, text, data: null }) }
 
-  async connected() { this.write(() => {}) }
-
-  write(fn) {
-    fn(this.schema, this.userId)
-    this.folder.write({ entries: this.entries, items: {} })
-  }
-
-  destroy() {}
+  async save() { this.folder.write({ entries: this.entries, items: {} }) }
 }
 
-/**
- * A peer with no Tropy in an ENCRYPTED shared folder: the file transport over
- * this member's own copy of the folder, writing as SyntheticPeer does.
- */
-class FolderPeer {
-  constructor(folder, room, userId) {
-    let Y = require('yjs')
-    let { FileAdapter } = require('../../src/adapters/file')
-    this.userId = userId
-    this.schema = require('../../src/crdt-schema')
-    this.doc = new Y.Doc()
-    let quiet = { info() {}, debug() {}, warn() {}, error() {} }
-    this.adapter = new FileAdapter(this.doc, { syncDir: folder, room, peerId: userId, filePollInterval: 2000 }, quiet)
-    this.seq = 0
-  }
-
-  identityOf(checksum) { return SyntheticPeer.identityOf([checksum]) }
-
-  connected() { return this.adapter.connect() }
-
-  write(fn) {
-    this.doc.transact(() => fn(this.schema, this.userId, ++this.seq))
-  }
-
-  destroy() {
-    this.adapter.disconnect()
-    this.doc.destroy()
-  }
+/** What each member's file in `folder` says: name → entries. */
+function sharedIn(folder) {
+  return Object.fromEntries(new Folder(folder, 'reader', 'reader').read().files.map(f => [nameOf(f.name), f.entries]))
 }
 
 class Run {
@@ -470,52 +396,14 @@ class Run {
     this.dir = fs.mkdtempSync(path.join(runs, `${label}-${Date.now()}-`)) // two may start in one millisecond
     this.photosDir = path.join(this.dir, 'photos')
     this.instances = []
-    this.server = null
     fs.mkdirSync(this.photosDir, { recursive: true })
   }
 
-  /** Start the server; started again, it keeps its port, so connection strings still work. */
-  async startServer() {
-    this.serverPort = this.serverPort || await freePort()
-    let out = fs.openSync(path.join(this.dir, 'server.log'), 'a')
-    this.server = spawn('node', [path.join(ROOT, 'server', 'index.js')], {
-      env: {
-        ...process.env,
-        PORT: String(this.serverPort),
-        HOST: '127.0.0.1',
-        PERSISTENCE_DIR: path.join(this.dir, 'server-data')
-      },
-      stdio: ['ignore', out, out]
-    })
-    let server = this.server
-    process.on('exit', () => { if (server.exitCode === null) server.kill('SIGKILL') })
-    await until('server', async () =>
-      (await fetch(`http://127.0.0.1:${this.serverPort}/health`)).ok)
-    this.serverUrl = `ws://127.0.0.1:${this.serverPort}`
-    return this
-  }
-
-  /** Stop the server, as a crash or a network outage would. Its data stays. */
-  async stopServer() {
-    let server = this.server
-    if (!server) return
-    this.server = null
-    let exited = new Promise(r => server.once('exit', r))
-    server.kill('SIGKILL')
-    await exited
-  }
-
-  peer(userId) {
-    let p = new SyntheticPeer(this.serverUrl, this.room, userId)
-    this.peers = (this.peers || []).concat(p)
-    return p
-  }
-
-  /** A scripted member on `folder`, this member's copy of the shared folder. */
-  folderPeer(userId, folder, { encrypted = false } = {}) {
-    let p = encrypted ? new FolderPeer(folder, this.room, userId) : new MemberFile(folder, userId)
-    this.peers = (this.peers || []).concat(p)
-    return p
+  /** A new shared folder. */
+  room(name) {
+    let dir = path.join(this.dir, name)
+    fs.mkdirSync(dir)
+    return dir
   }
 
   tropy(name, options, extraEntries, more) {
@@ -529,12 +417,7 @@ class Run {
   }
 
   async stop() {
-    for (let p of this.peers || []) p.destroy()
     await Promise.all(this.instances.map(t => t.stop()))
-    if (this.server) {
-      this.server.kill('SIGTERM')
-      this.server = null
-    }
   }
 }
 
@@ -551,4 +434,4 @@ function build() {
   execFileSync('node', ['esbuild.config.mjs', `--outfile=${bundle}`], { cwd: ROOT, stdio: 'ignore' })
 }
 
-module.exports = { Run, SyntheticPeer, FolderPeer, build, until, sleep }
+module.exports = { Run, ScriptedMember, sharedIn, build, until, sleep }

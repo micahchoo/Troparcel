@@ -4,7 +4,20 @@ Troparcel is an **annotation overlay**: each person keeps their own photos, and 
 
 **trustworthy overlay → scalable overlay → shared project → verifiable authorship → publishable room**
 
-Each phase ends with an exit test you can run, not a list of features. Status as of 2026-10-05.
+Each phase ends with an exit test you can run, not a list of features. Status as of 2026-12-28.
+
+> **The server and its Yjs engine are gone.** Rooms are shared folders only. Phases 1, 3, 4 and 5 below were passed with the old engine; what the new one has passed again is in this table.
+
+| | New engine | Next step |
+|---|---|---|
+| Every kind of data, both ways, in real Tropy 1.17.3 | Passed | Run it in Tropy 1.18, once released |
+| Soak: a group at random work, sync app misbehaving | Notes only: passed, 10 minutes, twice | Photos; then members who change the same fields |
+| Private rooms and signatures | Not built | One signed, compressed, optionally encrypted file per member |
+| First sync of a large project | Not measured | Measure 10,000 notes (old engine: 380 s) |
+| Use by two real people for a week | Not started | Find the people |
+| A published IIIF folder in a viewer | Not checked | Open one |
+
+The rest of this page is the record of how 6.1 got there.
 
 | Phase | Status | Exit test | Next step |
 |---|---|---|---|

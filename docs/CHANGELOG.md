@@ -2,21 +2,24 @@
 
 ## Unreleased
 
-- **Shared folders, rewritten without a CRDT.** Each member writes one plain
-  JSON file and reads the others'. Upgrade a group together: folders written by
-  6.1 (`.yjs` files) are not read. Nothing in anyone's Tropy project is lost.
-  Server rooms and private rooms work as before.
-- In a shared folder a retracted note is removed, not struck through; there are
-  no `@name` tags, no received list, no signatures, and a
-  template travels only with the photos of a project room.
+- **No more server.** A room is always a folder the group already syncs. Each
+  member writes one plain JSON file and reads the others'. Rooms written by 6.1
+  or older are not read: start a new one, everyone on the same version. Nothing
+  in anyone's Tropy project is lost.
+- Gone with the server and its engine: who is online, signatures, encryption,
+  `@name` tags, the received list and struck-through notes. A note its author
+  deletes is removed. Encryption and signatures are being rebuilt for shared
+  folders; until then a private invite is refused and nothing is written.
 - One person can share several projects in one folder.
-- Before a shared folder changes or deletes something in your project, the old
-  value is saved in `~/.troparcel/backups/`.
-- The setup page says when each person in a shared folder last shared.
+- Before Troparcel changes or deletes something in your project, the old value
+  is saved in `~/.troparcel/backups/`.
+- The setup page says when each person last shared.
+- An item received in a project room keeps the title Tropy made from its file
+  name.
 - **Ready for Tropy 1.18**, checked against its source: a note that arrives does
   not move your view, sync waits for the project to load, and a command that
   fails is reported at once.
-- `npm test` takes 8 seconds instead of 64.
+- The plugin is 80 KB instead of 317 KB.
 
 ## v6.1.0 (2026-10-05) — Set up from a page, rooms for every group
 

@@ -4,7 +4,6 @@ const fs = require('fs')
 const path = require('path')
 const { parseConnectionString, generateConnectionString } = require('./connection-string')
 const { syncRoots, findRoomFolder, createRoomFolder } = require('./sync-folders')
-const { RoomKey } = require('./room-key')
 
 /**
  * What the dashboard shows and does, for one Troparcel plugin instance.
@@ -22,32 +21,19 @@ function configured(options) {
 }
 
 /** What to send a new member, and what they must do first. */
-function invite(options) {
-  if (options.transport === 'file') {
-    let name = options.syncFolder || (options.syncDir && path.basename(options.syncDir))
-    if (!name) return null
-    let text = generateConnectionString({
-      transport: 'file', syncFolder: name, sharePhotos: options.sharePhotos, roomKey: options.roomKey
-    })
-    let client = options.syncDir ? (syncRoots().find(([, root]) => options.syncDir.startsWith(root)) || [])[0] : null
-    // Outside every sync folder Troparcel knows, a member's copy may sit
-    // anywhere: tell them how to name theirs (readInvite accepts it).
-    let elsewhere = options.syncDir && !client
-      ? ` Troparcel looks for it in their Nextcloud, Dropbox or other sync folder; if their copy is somewhere else, they write file and its path in place of folder/${name}, for example ${text.replace(/folder\/[^?]*/, `file${options.syncDir}`)}`
-      : ''
-    return {
-      text,
-      how: `First share the folder “${name}” with them${client ? ` in ${client}` : ''}. Then send them this invite, to paste into Troparcel’s setup page.${elsewhere}`,
-      secret: !!options.roomKey,
-      encrypted: !!options.roomKey
-    }
-  }
-  let text = generateConnectionString(options)
+function invite({ syncFolder, syncDir, sharePhotos }) {
+  let name = syncFolder || (syncDir && path.basename(syncDir))
+  if (!name) return null
+  let text = generateConnectionString({ syncFolder: name, sharePhotos })
+  let client = syncDir ? (syncRoots().find(([, root]) => syncDir.startsWith(root)) || [])[0] : null
+  // Outside every sync folder Troparcel knows, a member's copy may sit
+  // anywhere: tell them how to name theirs (readInvite accepts it).
+  let elsewhere = syncDir && !client
+    ? ` Troparcel looks for it in their Nextcloud, Dropbox or other sync folder; if their copy is somewhere else, they write file and its path in place of folder/${name}, for example ${text.replace(/folder\/[^?]*/, `file${syncDir}`)}`
+    : ''
   return {
     text,
-    how: 'Send them this invite, to paste into Troparcel’s setup page:',
-    secret: !!(options.roomToken || options.roomKey),
-    encrypted: !!options.roomKey
+    how: `First share the folder “${name}” with them${client ? ` in ${client}` : ''}. Then send them this invite, to paste into Troparcel’s setup page.${elsewhere}`
   }
 }
 
@@ -69,7 +55,7 @@ function status(plugin) {
  * pasted instead and what to do. A chat or an email client wraps the
  * invite in quotes, angle brackets or a sentence; the people most likely
  * to paste the wrong thing paste a web address: the sync service's share
- * link, the server's page, or this page's own address.
+ * link, or this page's own address.
  */
 function readInvite(pasted, roots = syncRoots()) {
   let text = String(pasted || '').trim()
@@ -101,18 +87,17 @@ function readInvite(pasted, roots = syncRoots()) {
 /**
  * Make a new room's folder and the connection that names it.
  *
- *   newRoom({ root, room, photos, encrypt })  // in a sync folder listed on the page
- *   newRoom({ path, room, photos, encrypt })  // in any folder on this computer
+ *   newRoom({ root, room, photos })  // in a sync folder listed on the page
+ *   newRoom({ path, room, photos })  // in any folder on this computer
  *
- * `photos` makes a project room, `encrypt` a private one with a new key.
+ * `photos` makes a project room.
  * A room in a sync folder is named by its folder's name, which finds it on
  * every member's computer; one elsewhere, by its path on this computer.
  */
-function newRoom({ root, path: where, room, photos = false, encrypt = false }, roots = syncRoots()) {
+function newRoom({ root, path: where, room, photos = false }, roots = syncRoots()) {
   let name = String(room || '').trim()
   if (!name) throw new Error('Give the room a name, such as tropy-letters.')
   if (/[\\/]/.test(name)) throw new Error('A room name cannot contain / or \\.')
-  let roomKey = encrypt ? RoomKey.generate() : null
   let dir
   if (where) {
     where = String(where).trim()
@@ -121,11 +106,11 @@ function newRoom({ root, path: where, room, photos = false, encrypt = false }, r
     try { stat = fs.statSync(where) } catch { /* below */ }
     if (!stat || !stat.isDirectory()) throw new Error(`There is no folder at “${where}” on this computer.`)
     dir = createRoomFolder(where, name)
-    return { name, dir, connection: generateConnectionString({ transport: 'file', syncDir: dir, sharePhotos: photos, roomKey }) }
+    return { name, dir, connection: generateConnectionString({ syncDir: dir, sharePhotos: photos }) }
   }
   if (!roots.some(([, r]) => r === root)) throw new Error('Choose one of the folders listed, or Another folder.')
   dir = createRoomFolder(root, name)
-  return { name, dir, connection: generateConnectionString({ transport: 'file', syncFolder: name, sharePhotos: photos, roomKey }) }
+  return { name, dir, connection: generateConnectionString({ syncFolder: name, sharePhotos: photos }) }
 }
 
 async function perform(plugin, action, input) {
@@ -179,8 +164,6 @@ function writeSettings(plugin, changes) {
   // Tropy lists the entry under File › Export by this name; give an
   // unnamed one a recognisable name, never rename one the owner chose.
   if (!entry.name) entry.name = 'Troparcel'
-  // Older versions kept the server, room and token apart; the connection replaces them.
-  if (changes.connection) for (let old of ['serverUrl', 'room', 'roomToken']) delete entry.options[old]
   let tmp = `${file}.troparcel-${process.pid}`
   fs.writeFileSync(tmp, JSON.stringify(config, null, 2))
   fs.renameSync(tmp, file)

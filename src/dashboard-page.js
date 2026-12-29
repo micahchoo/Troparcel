@@ -119,13 +119,12 @@ function stateOf(s) {
   if (!s.configured) return ['', 'Not set up yet', 'Choose your name, then join your group or start a new room.']
   if (!s.engine) return ['warn', 'Starting…', s.problems && s.problems[0] ? s.problems[0].text : 'Waiting for the project to load.']
   const e = s.engine
-  const where = e.transport === 'file' ? 'shared folder' : 'server'
   if (e.state === 'connected' || e.state === 'syncing') {
     const last = e.lastSync ? 'last synced ' + ago(new Date(e.lastSync).getTime()) : 'syncing'
-    return ['ok', 'In sync', 'Room “' + e.room + '” on a ' + where + ', ' + last + '.']
+    return ['ok', 'In sync', 'Room “' + e.room + '” in a shared folder, ' + last + '.']
   }
-  if (e.state === 'connecting') return ['warn', 'Connecting…', 'Room “' + e.room + '”. Your changes are kept and sent once connected.']
-  return ['bad', 'Offline: working on this computer only', 'Your changes are kept and sent once Troparcel can reach the ' + where + ' again.']
+  if (e.state === 'connecting') return ['warn', 'Starting…', 'Room “' + e.room + '”. Waiting for the project to load.']
+  return ['bad', 'Offline: working on this computer only', 'Your changes are kept and shared once Troparcel can reach the shared folder again.']
 }
 function setup(s) {
   const name = $('input', { id: 'name', placeholder: 'e.g. Ada L.', value: s.options.userId || '', oninput: () => { typing = true } })
@@ -150,7 +149,6 @@ function setup(s) {
   const kind = (value, title, hint, checked) => $('label', { class: 'choice' },
     $('input', { type: 'radio', name: 'kind', value, checked, onchange: touch }),
     $('div', {}, title, $('span', {}, hint)))
-  const encrypt = $('input', { type: 'checkbox', id: 'encrypt', onchange: touch })
   kids.push($('p', { class: 'or' }, 'or'), $('h2', {}, 'Start a new room'),
     $('form', { onsubmit: e => {
       e.preventDefault(); typing = false
@@ -159,7 +157,7 @@ function setup(s) {
       act('create-room', {
         root: other ? null : root.value, path: other ? where.value.trim() : null,
         room: room.value.trim(), userId: name.value.trim(),
-        photos: !!picked && picked.value === 'project', encrypt: encrypt.checked
+        photos: !!picked && picked.value === 'project'
       })
     } },
       $('label', {}, 'In', $('span', {}, 'A folder your sync app keeps the same on every computer.'), root),
@@ -168,8 +166,6 @@ function setup(s) {
       $('fieldset', {}, $('legend', {}, 'Photos'),
         kind('notes', 'Shared notes', 'Photos stay on each computer, and everyone imports the same files. Choose this when your photos may not be copied.', true),
         kind('project', 'Project room', 'Photos travel with the room, so a newcomer can start from an empty project.', false)),
-      $('label', { class: 'choice' }, encrypt,
-        $('div', {}, 'Private', $('span', {}, 'Encrypt everything, photos too, on this computer before it reaches the folder. Only people with the invite can read it.'))),
       $('div', { class: 'row' }, $('button', { class: 'primary', type: 'submit' }, 'Start the room'))))
   return $('section', {}, kids)
 }
@@ -208,13 +204,9 @@ function render(s) {
   const e = s.engine
   if (e) {
     kids.push($('section', {}, $('h2', {}, 'People'),
-      e.peers && e.peers.length
-        ? $('p', {}, 'Online now: ' + e.peers.join(', ') + '.')
-        : e.members && e.members.length
-          ? $('ul', { class: 'feed' }, e.members.map(m => $('li', {}, $('time', {}, m.at ? ago(m.at) : ''), $('span', {}, m.name + ' last shared'))))
-        : $('p', {}, e.transport === 'file'
-          ? 'A shared folder cannot tell who is online. Changes arrive as fast as your sync client copies them, usually within a minute.'
-          : 'Nobody else is online. Their changes arrive when they next open Tropy.')))
+      e.members && e.members.length
+        ? $('ul', { class: 'feed' }, e.members.map(m => $('li', {}, $('time', {}, m.at ? ago(m.at) : ''), $('span', {}, m.name + ' last shared'))))
+        : $('p', {}, 'Nobody else has shared anything here yet.')))
     const need = attention(e)
     if (need) kids.push(need)
     if (e.photosWaiting) kids.push($('section', {}, $('h2', {}, 'Photos on their way'),
@@ -228,8 +220,7 @@ function render(s) {
     const code = $('div', { class: 'code', id: 'invite' }, s.invite.text)
     kids.push($('section', {}, $('h2', {}, 'Invite someone'),
       $('p', {}, s.invite.how),
-      $('div', { class: 'row' }, code, $('button', { onclick: () => copy(s.invite.text) }, 'Copy')),
-      s.invite.secret ? $('p', { class: 'muted' }, 'It contains the room’s password' + (s.invite.encrypted ? ' and encryption key' : '') + ': send it only to the group.') : null))
+      $('div', { class: 'row' }, code, $('button', { onclick: () => copy(s.invite.text) }, 'Copy'))))
   }
   if (e && e.syncMode !== 'auto') {
     kids.push($('section', {}, $('h2', {}, 'Sync by hand'),

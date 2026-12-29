@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('crypto')
 const { sanitizeHtml, escapeHtml } = require('../sanitize')
-const { noteFooter, footerKey, isLocalOnlyTag, isLocalOnlyList, isLocalOnlyProperty } = require('../local-only')
+const { noteFooter, footerUuid } = require('../note-footer')
 const { nameOf } = require('./plan')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -34,14 +34,14 @@ class Tropy {
     let groups = {} // the photos of each item that has several
     let fields = (place, metadata, auto) => {
       for (let [prop, value] of Object.entries(metadata || {})) {
-        if (prop === 'id' || !value || !value.text || isLocalOnlyProperty(prop)) continue
+        if (prop === 'id' || !value || !value.text) continue
         shared.set(`field ${place} ${prop}`, {
           text: String(value.text), type: value.type || STRING, ...(prop === TITLE && auto.has(value.text) ? { auto: true } : {})
         })
       }
     }
     let written = (on, thing) => {
-      for (let n of thing.note) owned.push({ kind: 'note', id: n['@id'], uuid: uuid('note', n['@id']), source: footerKey(n.html), v: { on, html: n.html } })
+      for (let n of thing.note) owned.push({ kind: 'note', id: n['@id'], uuid: uuid('note', n['@id']), source: footerUuid(n.html), v: { on, html: n.html } })
       for (let t of thing.transcription) owned.push({ kind: 'transcription', id: t.id, uuid: uuid('transcription', t.id), v: { on, text: t.text || '', data: t.data || null } })
     }
 
@@ -54,8 +54,8 @@ class Tropy {
       let auto = new Set(photos.flatMap(p => { let f = (state.photos[p['@id']] || {}).filename; return [f, stem(f)] }))
       ids.set(place, item['@id'])
       fields(place, state.metadata[item['@id']], auto)
-      for (let tag of item.tag) if (!isLocalOnlyTag(tag.name)) shared.set(`tag ${place} ${tag.name.toLowerCase()}`, { name: tag.name, color: tag.color })
-      for (let l of item.lists) if (state.lists[l] && !isLocalOnlyList(state.lists[l].name)) shared.set(`list ${place} ${state.lists[l].name}`, { name: state.lists[l].name })
+      for (let tag of item.tag) shared.set(`tag ${place} ${tag.name.toLowerCase()}`, { name: tag.name, color: tag.color })
+      for (let l of item.lists) if (state.lists[l]) shared.set(`list ${place} ${state.lists[l].name}`, { name: state.lists[l].name })
       for (let p of photos) {
         items.set(p.checksum, rep)
         let on = `p:${p.checksum}`
@@ -103,7 +103,7 @@ class Tropy {
   async create(kind, uuid, v, placeId, by) {
     let parent = v.on.startsWith('s:') ? { selection: placeId, photo: this.photoOf(placeId) } : { photo: placeId }
     switch (kind) {
-      case 'note': return (await this.adapter.createNote({ ...(parent.selection ? { selection: placeId } : parent), html: sanitizeHtml(v.html) + (by ? noteFooter(uuid, 'note', escapeHtml(nameOf(by))) : '') })).id
+      case 'note': return (await this.adapter.createNote({ ...(parent.selection ? { selection: placeId } : parent), html: sanitizeHtml(v.html) + (by ? noteFooter(uuid, escapeHtml(nameOf(by))) : '') })).id
       case 'selection': return (await this.adapter.createSelection({ ...v, photo: placeId })).id
       case 'transcription': return (await this.adapter.createTranscription({ ...parent, text: v.text, data: v.data })).id
     }

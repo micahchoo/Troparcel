@@ -3,10 +3,14 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
-const { toJsonLd, pickPhotoFields, extension } = require('../project-room')
-const { isTropyPresetTemplate } = require('../local-only')
+const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
 
 const BATCH = 20
+
+// The templates Tropy ships (db/migrate/ontology/*.default-templates.sql):
+// every Tropy has them, so they do not travel with an item.
+const SHIPPED = new Set(['correspondence', 'dc', 'generic', 'photo', 'selection'].map(name => `https://tropy.org/v1/templates/${name}`))
+const isShipped = uri => !uri || SHIPPED.has(uri)
 
 /**
  * Photos that travel with the room, so that a member who lacks an item gets
@@ -45,7 +49,7 @@ class Photos {
       // no field entry carries it. A title someone wrote has one.
       let title = this.adapter.getPhotoTitle(id)
       if (photos.some(p => p.filename && [p.filename, path.parse(p.filename).name].includes(title))) v.title = title
-      if (!isTropyPresetTemplate(template) && templates[template]) v.definition = templates[template]
+      if (!isShipped(template) && templates[template]) v.definition = templates[template]
       known.set(`item ${photos.map(p => p.checksum).sort()[0]}`, { by: me, at: 1, v })
     }
 
@@ -114,7 +118,7 @@ class Photos {
   }
 
   async addTemplate({ template, definition }) {
-    if (!definition || isTropyPresetTemplate(template) || this.adapter.readTemplates()[template]) return
+    if (!definition || isShipped(template) || this.adapter.readTemplates()[template]) return
     let { id, ...rest } = definition
     await this.adapter.createTemplate(template, rest)
   }

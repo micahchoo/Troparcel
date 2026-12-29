@@ -5,8 +5,8 @@
  *
  *   node test/e2e/scale.bench.js [items=2000] [--restart]
  *
- * bob runs a real Tropy and imports N photos. carol, a peer without a Tropy,
- * writes one note per item into the room in one transaction. The bench
+ * bob runs a real Tropy and imports N photos. carol, a member without a Tropy,
+ * writes one note per item, all in one file. The bench
  * counts bob's saved notes (project.tpy) every 2 s until all N are there.
  *
  * Run it off a busy disk with E2E_DIR (each Tropy writes its database there).
@@ -15,8 +15,8 @@
  * more than the last, and a first sync grows with N².
  *
  * With --restart, bob's Tropy is then closed and opened again on the same
- * project and room: the ROADMAP Phase 3 exit test. Start is the time from
- * Tropy opening the project to Troparcel's first full cycle; memory is the
+ * project and room. Start is the time from
+ * Tropy opening the project to Troparcel's first finished round; memory is the
  * resident size of bob's Tropy processes once idle.
  */
 
@@ -25,7 +25,7 @@ const crypto = require('node:crypto')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const { execFileSync } = require('node:child_process')
-const { Run, SyntheticPeer, build, until, sleep } = require('./harness')
+const { Run, ScriptedMember, build, until, sleep } = require('./harness')
 
 const N = Number(process.argv[2]) || 2000
 const RESTART = process.argv.includes('--restart')
@@ -44,7 +44,7 @@ function savedNotes(tropy) {
 
 /**
  * Seconds, in bob's last session, from Tropy first opening the project to
- * Troparcel's first full cycle. Tropy opens project.tpy more than once a
+ * Troparcel's first finished round. Tropy opens project.tpy more than once a
  * session; the plugin's first line ("Troparcel — …") marks a new session.
  */
 function startSeconds(tropy) {
@@ -60,7 +60,7 @@ function startSeconds(tropy) {
   for (let { msg = '', time } of lines) {
     if (msg.startsWith('Troparcel —')) { opened = null; ready = null }
     else if (opened == null && /^open db .*project\.tpy$/.test(msg)) opened = time
-    else if (ready == null && opened != null && /initial sync complete/.test(msg)) ready = time
+    else if (ready == null && opened != null && /in step with/.test(msg)) ready = time
   }
   return opened && ready ? (ready - opened) / 1000 : null
 }
@@ -78,12 +78,11 @@ function residentMB(tropy) {
 async function main() {
   build()
   let run = new Run(`scale-${N}`)
-  run.room = `scale-${Date.now()}`
   process.on('SIGINT', () => run.stop().then(() => process.exit(130)))
   try {
-    await run.startServer()
+    let room = run.room('letters')
     let bob = run.tropy('bob', {
-      connection: `troparcel://ws/${run.serverUrl.replace('ws://', '')}/${run.room}`,
+      connection: room,
       userId: 'bob',
       dataDir: run.dir
     })
@@ -100,16 +99,12 @@ async function main() {
     // Let Troparcel finish pushing the new items before the notes arrive.
     await sleep(15000)
 
-    let carol = run.peer('carol')
-    await carol.connected()
-    carol.write((s, me, seq) => {
-      files.forEach((file, i) => {
-        let checksum = crypto.createHash('md5').update(fs.readFileSync(file)).digest('hex')
-        let item = SyntheticPeer.identityOf([checksum])
-        s.setNote(carol.doc, item, `n_carol-${i}`,
-          { text: `Note ${i}`, html: `<p>Note ${i}</p>`, photo: checksum }, me, seq)
-      })
+    let carol = new ScriptedMember(room, 'carol')
+    files.forEach((file, i) => {
+      let checksum = crypto.createHash('md5').update(fs.readFileSync(file)).digest('hex')
+      carol.setNote(checksum, `carol-${i}`, `<p>Note ${i}</p>`)
     })
+    await carol.save()
 
     let start = Date.now()
     let last = { t: start, n: 0 }
@@ -132,18 +127,10 @@ async function main() {
       console.log(`memory after the first sync: ${residentMB(bob).toFixed(0)} MB`)
       await bob.stop()
       await bob.start()
-      await until('Troparcel to finish its first cycle', () => startSeconds(bob) != null,
+      await until('Troparcel to finish its first round', () => startSeconds(bob) != null,
         { timeout: 600000, every: 1000 })
-      console.log(`start with ${N} items: ${startSeconds(bob).toFixed(1)} s (project opened → first full cycle)`)
+      console.log(`start with ${N} items: ${startSeconds(bob).toFixed(1)} s (project opened → first finished round)`)
       await sleep(15000)
-      // Tropy writes several log files: order the lines by time, not file.
-      let session = bob.log().split('\n').map(l => { try { return JSON.parse(l) } catch { return {} } })
-        .filter(j => j.time).sort((a, b) => a.time - b.time)
-      let last = session.map(j => j.msg || '').filter(Boolean)
-      let from = last.map(m => m.startsWith('Troparcel —')).lastIndexOf(true)
-      let mine = last.slice(from)
-      console.log(`  its first cycle saw: ${(mine.find(m => /initial sync complete/.test(m)) || '').replace(/^.*complete — /, '')}`)
-      console.log(`  items pushed again after the restart: ${mine.filter(m => /pushed \d+ item/.test(m)).map(m => m.match(/pushed (\d+)/)[1]).join(', ') || 'none'}`)
       console.log(`memory when idle after a restart: ${residentMB(bob).toFixed(0)} MB`)
     }
     let problems = bob.problems()

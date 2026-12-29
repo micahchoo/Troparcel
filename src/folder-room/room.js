@@ -18,8 +18,7 @@ const SLICES = ['project', 'items', 'photos', 'selections', 'notes', 'transcript
 
 /**
  * A room in a shared folder: runs rounds (sync.js) while Tropy is open, and
- * tells the setup page how it goes. The plugin's other engine, SyncEngine,
- * serves rooms on a Troparcel server and encrypted rooms.
+ * tells the setup page how it goes.
  *
  *   let room = new FolderRoom(options, logger, store)
  *   await room.start()
@@ -40,6 +39,7 @@ class FolderRoom {
     this.queue = Promise.resolve()
   }
 
+  get name() { return this.options.syncFolder || path.basename(this.options.syncDir || '') }
   get ready() { return this.state !== 'idle' }
 
   async start({ skipInitialSync = false } = {}) {
@@ -234,8 +234,7 @@ class FolderRoom {
     return {
       state: this.state,
       lastSync: this.lastSync,
-      room: this.sync ? path.basename(this.sync.folder.dir) : this.options.syncFolder || this.options.room,
-      transport: 'file',
+      room: this.name,
       address: this.sync ? this.sync.folder.dir : this.options.syncDir,
       syncMode: this.options.syncMode,
       localItems: this.sync && this.sync.local ? new Set(this.sync.local.items.values()).size : 0
@@ -249,15 +248,13 @@ class FolderRoom {
     return {
       ...this.getStatus(),
       user: this.user,
-      peers: [],
       members: open ? this.members() : [],
       recent: this.journal.recent(),
       problems: [...copying, ...this.journal.problems()],
       conflicts: open ? this.conflicts() : [],
       unmatched: open ? this.unmatched() : { count: 0, examples: [] },
       photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0,
-      projectRoom: !!this.options.sharePhotos,
-      encrypted: false
+      projectRoom: !!this.options.sharePhotos
     }
   }
 }
