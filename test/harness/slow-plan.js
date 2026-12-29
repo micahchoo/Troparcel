@@ -119,6 +119,7 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
     if (place.startsWith('s:')) {
       let key = `selection ${place.slice(2)}`
       if (live(key)) return 'here'
+      if (local.owned.some(e => e.kind === 'selection' && e.uuid === place.slice(2) && !knownIds.has(`selection ${e.id}`))) return 'here' // drawn since the last round
       let k = known.get(key)
       return k ? (placeState(k.on) === 'absent' ? 'absent' : 'gone') : (theirs.has(key) ? 'absent' : 'gone')
     }
