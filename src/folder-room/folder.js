@@ -48,14 +48,28 @@ class Folder {
   state() { return { pins: [...this.pins], revs: [...this.revs] } }
 
   names() {
-    if (!fs.existsSync(this.dir)) throw new Error(`The shared folder “${this.dir}” is not on this computer.`)
-    return fs.readdirSync(this.dir).filter(n => n.endsWith(OPEN) || n.endsWith(SEALED))
+    if (!fs.existsSync(this.dir)) throw this.missing()
+    return fs.readdirSync(this.dir).filter(isMemberFile)
   }
 
-  /** Did a file come, go or change since read() saw it? What write() wrote did not. */
-  changed() {
-    let names = this.names()
-    return names.length !== this.seen.size || names.some(n => this.stamp(n) !== this.seen.get(n))
+  missing() { return new Error(`The shared folder “${this.dir}” is not on this computer.`) }
+
+  /**
+   * Did a file come, go or change since read() saw it? What write() wrote did
+   * not. On a network drive each answer may take long, or never come: this
+   * waits without stopping Tropy, and asks one thing at a time, because Node
+   * has only four threads for all the files Tropy opens.
+   */
+  async changed() {
+    let { seen } = this
+    let names = await fs.promises.readdir(this.dir).catch(() => { throw this.missing() })
+    names = names.filter(isMemberFile)
+    if (names.length !== seen.size) return true
+    for (let n of names) {
+      let stamp = await fs.promises.stat(path.join(this.dir, n)).then(stampFrom, () => '')
+      if (stamp !== seen.get(n)) return true
+    }
+    return false
   }
 
   /** '' for a file that is gone, or cannot be looked at. */
@@ -255,9 +269,9 @@ const revOf = f => f.data ? f.data.rev : f.rev
 /** Of two versions with one number, everyone must choose the same. */
 const isLater = (a, b) => revOf(a) > revOf(b) || (revOf(a) === revOf(b) && a.sig > b.sig)
 
-function stampOf(file) {
-  let { mtimeMs, size, ino } = fs.statSync(file)
-  return `${mtimeMs}:${size}:${ino}`
-}
+const isMemberFile = name => name.endsWith(OPEN) || name.endsWith(SEALED)
+
+const stampOf = file => stampFrom(fs.statSync(file))
+const stampFrom = ({ mtimeMs, size, ino }) => `${mtimeMs}:${size}:${ino}`
 
 module.exports = { Folder }
