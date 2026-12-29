@@ -262,6 +262,37 @@ test('a folder that drops out while photos are copied gets the rest when it is b
   assert.equal(ben.items(), 3)
 })
 
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
+  test(`${kind} room: a PDF travels once, with all its pages, and each note is on its own page`, async t => {
+    let g = group(t, { roomKey })
+    let [pdf, a, b] = ['pdf', 'a', 'b'].map(g.photo)
+    let ada = g.join('ada', [[a], [pdf, pdf, pdf], [b]])
+    let copies = 0
+    g.beforeCopy((n, p) => { if (p === pdf.file || p === pdf.shared) copies++ })
+    let write = (m, text, photo) => m.tropy.store.dispatch({ type: 'note.create', payload: { text: `<p>${text}</p>`, photo }, meta: { cmd: 'project' } })
+    for (let page of [0, 1, 2]) write(ada, `page ${page}`, 201 + page)
+    await isDone(() => ada.tropy.notes().length === 3)
+    await ada.start()
+    let ben = g.join('ben')
+    await ben.start(); await ben.sync()
+
+    let pages = m => {
+      let { items, photos, notes } = m.tropy.state()
+      let item = Object.values(items).find(i => photos[i.photos[0]].checksum === pdf.md5)
+      return item.photos.map(id => [photos[id].page, ...photos[id].notes.map(n => notes[n].text)])
+    }
+    assert.equal(ben.items(), 3)
+    assert.deepEqual(pages(ben), [0, 1, 2].map(n => [n, `page ${n}— ada`]))
+    assert.equal(copies, 2, 'once into the folder, once out of it')
+    let page3 = Object.values(ben.tropy.state().photos).find(p => p.page === 2)
+    write(ben, 'an answer', page3.id)
+    await isDone(() => ben.tropy.notes().length === 4)
+    await ben.sync(); await ada.sync()
+    assert.deepEqual(pages(ada), [[0, 'page 0'], [1, 'page 1'], [2, 'page 2', 'an answer— ben']])
+    assert.deepEqual(fs.readdirSync(path.join(g.folder, 'photos')).length, 3)
+  })
+}
+
 test('a new member whose Tropy is still loading its templates gets the first item with the first round', async t => {
   let g = group(t)
   await g.join('ada', [[g.photo('a')]]).start()
@@ -322,7 +353,7 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let wh
       let write = (m, text, photo) => m.tropy.store.dispatch({ type: 'note.create', payload: { text: `<p>${text}</p>`, photo }, meta: { cmd: 'project' } })
       for (let i = 0; i < 4; i++) write(ada, `on ${i}`, (i + 1) * 100 + 1)
       write(ben, 'mine', 101)
-      await new Promise(r => setTimeout(r, 2))
+      await isDone(() => ada.tropy.notes().length === 4 && ben.tropy.notes().length)
       let settle = async () => { for (let i = 0; i < 6; i++) for (let m of [ada, ben]) { t.mock.timers.tick(5000); await m.sync() } }
       let victim = who === 'sends' ? ada : ben
       for (let me of ['ada', 'ben']) Signer.load(path.join(g.dir, `home-${me}`, 'keys'), me) // not killed while it makes its key

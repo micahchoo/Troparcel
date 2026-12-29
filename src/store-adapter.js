@@ -296,8 +296,9 @@ class StoreAdapter {
   }
 
   /**
-   * Import items given as Tropy JSON-LD nodes. Done when a photo with each
-   * of `checksums` exists.
+   * Import items given as Tropy JSON-LD nodes. `checksums`: one for each photo
+   * they have. Done when that many are here: the pages of a PDF are photos
+   * with one checksum, and one item arrives after another.
    */
   async importItems(nodes, checksums) {
     let want = new Set(checksums)
@@ -306,7 +307,7 @@ class StoreAdapter {
       keepView(s)
       let found = 0
       for (let p of Object.values(s.photos)) if (want.has(p.checksum)) found++
-      return found >= want.size
+      return found >= checksums.length
     }, Math.max(StoreAdapter.TIMEOUT, nodes.length * 2000))
   }
 

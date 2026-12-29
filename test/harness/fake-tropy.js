@@ -161,7 +161,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
           let pid = nextId++
           s.photos[pid] = {
             id: pid, item: id, checksum: val('checksum'), path: val('path'),
-            mimetype: val('mimetype'), filename: val('filename'),
+            mimetype: val('mimetype'), filename: val('filename'), page: val('page') || 0,
             notes: [], selections: [], transcriptions: []
           }
           // Tropy's import keeps keys it does not know as photo metadata
@@ -347,13 +347,21 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       }
       if (fields) merge(fields)
 
-      setImmediate(() => {
+      // Tropy imports one item after another, and skips one that fails
+      let imports = action.type === 'item.import' && handler && !tropy.fails(action) ? [].concat(action.payload.data) : null
+      let importNext = () => {
+        if (!imports.length) return land()
+        try { set(handler({ data: [imports.shift()] })) } catch { /* skipped */ }
+        setImmediate(importNext)
+      }
+
+      let land = () => {
         let next = state
         try {
           let error = tropy.fails(action)
           if (error) throw new Error(error)
           if (!handler) throw new Error(`fake Tropy: no command ${action.type}`)
-          next = handler(action.payload)
+          if (!imports) next = handler(action.payload)
           if (meta.history) tropy.undo.push(action.type)
         } catch { // as in Tropy: the command fails, and its effect never comes
           if (fields) merge(original) // back, also over what was typed since
@@ -362,7 +370,8 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         let left = { ...(modern ? next.activities.busy : next.activities) }
         delete left[meta.seq]
         set(withRunning(next, left))
-      })
+      }
+      setImmediate(imports ? importNext : land)
       return action
     }
   }

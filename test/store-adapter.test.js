@@ -237,10 +237,18 @@ for (let version of ['1.17', '1.18']) describe(`store-adapter ${version}: the ow
   })
 
   describe('while items are imported', () => {
-    let node = checksum => ({ 'https://tropy.org/v1/tropy#photo': [{ '@list': [{
+    let node = (checksum, pages = 1) => ({ 'https://tropy.org/v1/tropy#photo': [{ '@list': Array.from({ length: pages }, (_, page) => ({
       'https://tropy.org/v1/tropy#checksum': [{ '@value': checksum }],
-      'https://tropy.org/v1/tropy#path': [{ '@value': __filename }]
-    }] }] })
+      'https://tropy.org/v1/tropy#path': [{ '@value': __filename }],
+      'https://tropy.org/v1/tropy#page': [{ '@value': page }]
+    })) }] })
+
+    it('is done when every item is here, though the pages of a PDF have one checksum', async () => {
+      let { adapter, tropy } = project()
+      await adapter.importItems([node('pdf', 3), node('c3'), node('c4')], ['pdf', 'pdf', 'pdf', 'c3', 'c4'])
+      assert.deepEqual(Object.values(tropy.state().photos).slice(2).map(p => [p.checksum, p.page]), [['pdf', 0], ['pdf', 1], ['pdf', 2], ['c3', 0], ['c4', 0]])
+      await assert.rejects(adapter.importItems([node('pdf2', 2), node('c5')], ['pdf2', 'pdf2', 'pdf2', 'c5']), /finished without effect/) // a page is missing
+    })
 
     /** An owner in item view, with a search. */
     function reading() {
