@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: a tag or list you took an item off, while a colleague had just put it
+  on again, stayed off for you alone until something else changed. This was a
+  known limit of 7.0.0.
 - Photos added to shared items no longer make Tropy hang in a large project, and
   a new member gets an item together with what was added to it.
 - Photos travel faster to and from a drive that answers late, such as a network
