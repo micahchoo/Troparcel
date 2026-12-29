@@ -80,6 +80,7 @@ class FolderRoom {
     clearTimeout(this.next)
     this.forgetTimers()
     clearInterval(this.poll)
+    if (this.sync) this.sync.drive.hush()
     if (this.unsubscribe) this.unsubscribe()
     if (!ended || !await this.unlessStuck(this.queue)) this.sync.drive.giveUp()
     if (this.sync && this.isOpen()) this.lastOpen = this.store.getState()
@@ -141,8 +142,9 @@ class FolderRoom {
       if (!this.isOpen()) return true
       this.open(this.store.getState().project)
     }
-    let { folder, photos } = this.sync
-    return await folder.changed() || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
+    let { drive, folder, photos } = this.sync
+    let changed = await drive.hear(folder.changed())
+    return changed || (this.options.syncMode === 'auto' && !!photos && (photos.toFetch || await photos.arrived()))
   }
 
   share() { return this.now({ send: true, receive: false, urgent: true }) }
@@ -188,7 +190,7 @@ class FolderRoom {
         this.lastSync = new Date()
         return []
       }
-      await this.sync.drive.ask(this.sync.folder.ready(ifChanged))
+      await this.sync.drive.ask(this.sync.drive.hear(this.sync.folder.ready(ifChanged)))
       this.notNow = !this.isOpen() || this.store.getState().project.id !== project.id // closed meanwhile
       if (this.notNow) return []
       let done = await this.sync.round(what)
@@ -247,6 +249,11 @@ class FolderRoom {
       copiesFile: path.join(this.dataDir, 'backups', `${path.basename(dir)}-${place}.jsonl`),
       photosDir: sharePhotos ? path.join(this.dataDir, 'photos', path.basename(dir)) : null
     })
+    this.sync.drive.onSilence = () => {
+      this.state = 'offline'
+      this.seen = null // in step again only after a whole round
+      this.journal.problem(`The shared folder “${dir}” does not answer. Tropy keeps what you do, and it is shared when the folder answers.`)
+    }
     this.project = project.id
     this.seen = null
   }

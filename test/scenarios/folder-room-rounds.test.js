@@ -621,7 +621,7 @@ test('no round stops Tropy for the folder: not the first, not one that was asked
   let ben = await g.join('ben')
   await ben.note('<p>From ben</p>'); await ben.sync()
   let stops = []
-  for (let name of ['existsSync', 'readdirSync', 'statSync', 'readFileSync', 'writeFileSync', 'renameSync']) {
+  for (let name of ['existsSync', 'readdirSync', 'statSync', 'readFileSync', 'writeFileSync', 'renameSync', 'utimesSync']) {
     let real = fs[name]
     t.mock.method(fs, name, (file, ...args) => {
       if (String(file).startsWith(g.shared)) stops.push(name)
@@ -784,6 +784,22 @@ test('“share now” on a drive that never answers: Tropy can still close', asy
   assert.deepEqual(fs.readFileSync(ada.file()), before)
 })
 
+test('“share now” on a drive that says nothing for half a minute is a problem on the page, until it answers', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  let drive = stuck(t, g.shared)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let share = ada.room.share()
+  await drive.reached
+  t.mock.timers.tick(30 * 1000)
+  assert.equal(ada.room.getStatus().state, 'offline')
+  assert.match(ada.room.dashboardStatus().problems[0].text, /does not answer/)
+  drive.answer()
+  await share
+  assert.equal(ada.room.getStatus().state, 'connected')
+})
+
 test('a project that closes while “share now” waits for a slow drive deletes nothing', async t => {
   let g = group(t)
   let ada = await g.join('ada'), ben = await g.join('ben')
@@ -797,6 +813,22 @@ test('a project that closes while “share now” waits for a slow drive deletes
   assert.match(await share, /closing/)
   await ben.sync()
   assert.deepEqual(ben.notes(), ['Keep me— ada'])
+})
+
+test('a write that the drive has not taken for half a minute is a problem on the page, until it does', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let drive = slowWrite(t)
+  await ada.note('<p>One</p>')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let round = ada.sync()
+  await drive.reached
+  t.mock.timers.tick(30 * 1000)
+  assert.equal(ada.room.getStatus().state, 'offline')
+  assert.match(ada.room.dashboardStatus().problems[0].text, /does not answer/)
+  drive.answer()
+  await round
+  assert.equal(ada.room.getStatus().state, 'connected')
 })
 
 test('closing waits for a write that is only slow', async t => {
@@ -887,4 +919,81 @@ test('a project that closes during the first look: nothing is written, nothing i
   let third = await g.join('ada', { tropy: ada.tropy })
   await g.settle(third, ben)
   assert.deepEqual([third.notes(), ben.notes()], [['Keep me'], ['Keep me— ada']])
+})
+
+test('a member’s file that another program holds just as it is read is read once it is free, though it looks the same', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  let file = ada.file(), held = true, { readFileSync } = fs, { readFile } = fs.promises
+  let check = from => { if (held && from === file) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }) }
+  t.mock.method(fs, 'readFileSync', (from, ...rest) => { check(from); return readFileSync(from, ...rest) })
+  t.mock.method(fs.promises, 'readFile', async (from, ...rest) => { check(from); return readFile(from, ...rest) })
+  await ben.sync()
+  ben.rounds()
+  for (let i = 0; i < 24; i++) { t.mock.timers.tick(5000); await ben.sync() }
+  assert.equal(ben.rounds(), 0, 'no rounds while it is held')
+  held = false
+  t.mock.timers.tick(5000)
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+})
+
+test('a member’s file that is listed, gone, and there again is read', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  let file = ada.file(), { readFile } = fs.promises, away = true
+  t.mock.method(fs.promises, 'readFile', async (from, ...rest) => {
+    if (away && from === file) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    return readFile(from, ...rest)
+  })
+  await ben.sync()
+  assert.deepEqual(ben.notes(), [])
+  away = false
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['From ada— ada'])
+})
+
+test('two changes within one tick of a drive’s clock both arrive, also when the file keeps its size', async t => {
+  let g = group(t)
+  let coarse = s => Object.assign(s, { mtimeMs: Math.floor(s.mtimeMs / 2000) * 2000, ino: 0 }) // FAT, and a drive that numbers no files
+  let { statSync } = fs, { stat } = fs.promises
+  t.mock.method(fs, 'statSync', (...args) => coarse(statSync(...args)))
+  t.mock.method(fs.promises, 'stat', async (...args) => coarse(await stat(...args)))
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  let sizes = new Set(), again = 0
+  for (let i = 0; i < 40; i++) {
+    let title = `Letter ${1000 + i}`
+    await ada.title(title); await ada.sync()
+    let { size } = statSync(ada.file())
+    if (sizes.has(size)) again++
+    sizes.add(size)
+    await ben.sync()
+    assert.equal(ben.titled(), title)
+  }
+  assert.ok(again > 10, `${again} times a size seen before`)
+})
+
+test('a drive that has not answered for half a minute is a problem on the page, until it answers', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  let drive = stuck(t, g.shared)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let look = ada.sync()
+  await drive.reached
+  t.mock.timers.tick(29 * 1000)
+  assert.equal(ada.room.getStatus().state, 'connected')
+  t.mock.timers.tick(1000)
+  let { state, problems } = ada.room.dashboardStatus()
+  assert.equal(state, 'offline')
+  assert.match(problems[0].text, /does not answer/)
+  drive.answer()
+  await look
+  assert.equal(ada.room.getStatus().state, 'connected')
 })

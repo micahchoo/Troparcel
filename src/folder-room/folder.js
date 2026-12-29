@@ -12,6 +12,7 @@ const OPEN = '.troparcel'
 const SEALED = '.sealed'
 const PATIENCE = 10 * 60 * 1000 // a sync app may leave a file cut, or old, for a while
 const RECHECK = 60 * 1000 // ms: a sync app may fill a file without a new size or time
+const TICK = 2000 // ms: the coarsest clock a drive has for its files
 const PACE = 25 // bytes per ms: how fast a member may fill the sync app's queue
 
 /**
@@ -39,7 +40,7 @@ class Folder {
     this.parsed = new Map() // file name → { stamp, file }
     this.best = new Map() // member → their newest file
     this.broken = new Map() // file name → since when it cannot be read
-    this.unread = new Map() // file name → what was in it, when read() could not take it
+    this.unread = new Map() // file name → what was in it, when read() could not take it; null: another program held it
     this.recheckAt = 0
     this.old = new Map() // member → since when only an older file is there
     this.refused = [] // what the page says about files that will not do
@@ -89,9 +90,10 @@ class Folder {
   /** Does a file that could not be taken hold something else by now, though its stamp is the same? */
   async completed(looked) {
     let now = this.now()
-    if (!this.unread.size || !isDue(this.recheckAt, now, RECHECK)) return false
-    this.recheckAt = now + RECHECK
+    let due = isDue(this.recheckAt, now, RECHECK)
+    if (due) this.recheckAt = now + RECHECK
     for (let [name, was] of this.unread) {
+      if (was && !due) continue
       let bytes = await fs.promises.readFile(path.join(this.dir, name)).catch(() => null)
       if (!bytes || hash16(bytes) === was) continue
       this.parsed.delete(name)
@@ -159,7 +161,11 @@ class Folder {
         found.push({ file: name, ...this.parse(name, stamp, got) })
         this.broken.delete(name)
       } catch (err) {
-        if (err.code === 'ENOENT') continue
+        if (err.code === 'ENOENT') {
+          this.seen.set(name, '') // when it is back it has changed, whatever its stamp
+          continue
+        }
+        if (!this.unread.has(name)) this.unread.set(name, null)
         if (err instanceof Refused) {
           this.refuse(name, err.message)
           this.broken.delete(name)
@@ -204,12 +210,12 @@ class Folder {
   parse(name, stamp, { bytes, err: failed } = {}) {
     let hit = this.parsed.get(name)
     if (!this.isParsed(name, stamp)) {
-      if (failed) throw failed
       hit = { stamp }
-      bytes = bytes || fs.readFileSync(path.join(this.dir, name))
       this.unread.delete(name)
+      if (failed) throw failed
+      bytes = bytes || fs.readFileSync(path.join(this.dir, name))
       try { hit.file = unpack(bytes, this.roomKey) } catch (err) {
-        if (!this.unread.size) this.recheckAt = this.now() + RECHECK
+        if (![...this.unread.values()].some(Boolean)) this.recheckAt = this.now() + RECHECK
         this.unread.set(name, hash16(bytes))
         if (!(err instanceof Refused)) throw err
         hit.refused = err
@@ -301,7 +307,7 @@ class Folder {
     this.last = null
     this.revs.set(this.me, { rev: data.rev, sig })
     save()
-    let stamp = await this.drive.ask(this.put(bytes))
+    let stamp = await this.drive.ask(this.drive.hear(this.put(bytes)))
     let file = { data, key: this.signer.key, sig }
     this.seen = new Map(this.seen).set(this.own, stamp)
     this.parsed.set(this.own, { stamp, file })
@@ -318,11 +324,24 @@ class Folder {
     let to = path.join(this.dir, this.own)
     let part = `${to}.tmp${this.drive.turn || ''}`
     await fs.promises.writeFile(part, bytes).catch(err => { throw err.code === 'ENOENT' ? this.missing() : err })
+    await this.setApart(part, to)
     // A rename keeps the stamp. Taken after it, it could be of a file that
     // this person's other computer put there in between.
     let stamp = stampFrom(await fs.promises.stat(part))
     if (!this.drive.closed) await fs.promises.rename(part, to)
     return stamp
+  }
+
+  /**
+   * The others know a new version by its size and time. The size may stay, and
+   * a drive or a sync app may keep times in whole seconds: so the time moves on
+   * by more than that, unless the clock was set back.
+   */
+  async setApart(file, last) {
+    try {
+      let time = (await fs.promises.stat(file)).mtimeMs, before = (await fs.promises.stat(last)).mtimeMs
+      if (time < before + TICK && time > before - 60 * 1000) await fs.promises.utimes(file, new Date(), (before + TICK) / 1000)
+    } catch { /* the first version, or a drive that lets nobody set a time */ }
   }
 }
 

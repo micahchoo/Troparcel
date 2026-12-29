@@ -1,5 +1,7 @@
 'use strict'
 
+const SILENCE = 30 * 1000 // ms: a drive that has not answered for so long is a problem to show
+
 let abandoned = 0 // in this window
 
 /**
@@ -12,6 +14,7 @@ class Drive {
   constructor() {
     this.asking = null // rounds do not overlap, so there is one at a time
     this.closed = false
+    this.onSilence = () => {}
     this.turn = abandoned // names this room's temporary file: one given up may still be written
   }
 
@@ -23,6 +26,15 @@ class Drive {
       if (this.closed) throw new Error('Troparcel stopped before the shared folder answered.') // eslint-disable-line no-unsafe-finally
     }
   }
+
+  /** The result of `work`; if it takes very long, the page tells. Not for photos: a large one may. */
+  async hear(work) {
+    this.hush()
+    let silence = this.silence = setTimeout(() => this.onSilence(), SILENCE)
+    try { return await work } finally { clearTimeout(silence) }
+  }
+
+  hush() { clearTimeout(this.silence) }
 
   giveUp() {
     abandoned++
