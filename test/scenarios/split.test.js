@@ -542,6 +542,14 @@ test('random groups that split, merge and undo: nothing typed on one grouping sh
         case 5: { let other = photos[rand(4)]; if (p.item(on) !== p.item(other)) undo.set(p, await p.merge(on, other)); break }
         case 6: if (undo.has(p)) { await undo.get(p)(); undo.delete(p) } break
         case 7: p.sync.close(); p.restart(); break
+        case 8: { // regrouped while the file is written, or waits
+          let { folder } = p.sync, other = photos[rand(4)]
+          if (rand(2)) Object.assign(folder, { wroteAt: 0, nextWrite: Infinity })
+          whileWriting(p, async () => { say(p); if (p.item(on) !== p.item(other)) undo.set(p, await p.merge(on, other)); else if (p.item(on).photos.length > 1) undo.set(p, await p.split(on)); say(p) })
+          await round(p, step); carry(p, names[rand(4)])
+          folder.nextWrite = 0
+          break
+        }
         default: await round(p, step); carry(p, names[rand(4)])
       }
     }
@@ -625,3 +633,53 @@ test('a title is typed and items are merged while my file is written: the next r
   assert.deepEqual(said(ben), [], 'ben claims none of it')
   assert.deepEqual(g.warnings, [])
 })
+
+/** Do `act` while this member's next file is written. */
+function whileWriting(m, act) {
+  let { folder } = m.sync, { write } = folder
+  folder.write = async (...args) => { folder.write = write; let done = write.apply(folder, args); await act(); await done }
+}
+
+// My items were regrouped, and are again before anyone, or my own next round, saw the first
+for (let when of ['while my file is written', 'while my file has to wait for its turn', 'and the project opens again before my file had its turn']) {
+  test(`merged and split ${when}: a tag I took off stays off, and a colleague's title goes to its part`, async t => {
+    let r = group(t)
+    let [ada, ben] = ['ada', 'ben'].map(n => r.join(n, [['a'], ['b']]))
+    await ada.title('a', 'A'); await ada.title('b', 'B'); await ada.tag('b', 'g'); await r.settle()
+    await ben.title('b', 'Bens'); await ben.round()
+    await ada.merge('a', 'b'); await ada.untag('a', 'g')
+    if (when.startsWith('while my file is')) whileWriting(ada, () => ada.split('a'))
+    else {
+      Object.assign(ada.sync.folder, { wroteAt: 0, nextWrite: Infinity })
+      await ada.sync.round({ receive: false })
+      if (when.startsWith('and')) { ada.sync.close(); ada.restart(); Object.assign(ada.sync.folder, { wroteAt: 0, nextWrite: Infinity }) }
+      await ada.split('a')
+    }
+    await ada.round()
+    ada.sync.folder.nextWrite = 0
+    await r.settle()
+    assert.deepEqual([ada.see(), ben.see()], [{ a: 'A', b: 'Bens' }, { a: 'A', b: 'Bens' }])
+    assert.deepEqual([ada, ben].flatMap(m => m.sync.differences), [])
+  })
+}
+
+for (let lost of [true, false]) {
+  test(`a project from a backup${lost ? ', without its record,' : ''} merges two items, and splits them while its first file is written: what was typed last stays, and what was missing comes`, async t => {
+    let r = group(t)
+    let [ada, ben] = ['ada', 'ben'].map(n => r.join(n, [['a'], ['b'], ['c']]))
+    await ada.title('a', 'A'); await ada.title('b', 'B'); await r.settle()
+    let before = structuredClone(ada.tropy.state())
+    for (let slice of ['items', 'photos']) for (let x of Object.values(before[slice])) for (let when of ['created', 'modified']) if (x[when]) x[when] = new Date(Date.now() - 3600000)
+    await ada.note('b', 'Hers'); await ada.title('c', 'C'); await ada.tag('c', 'g'); await r.settle()
+    ada.sync.close(); ada.tropy.replace(before)
+    if (lost) for (let f of fs.readdirSync(r.dir)) if (f.startsWith('ada.state')) fs.rmSync(path.join(r.dir, f))
+    ada.restart()
+    assert.equal(lost ? ada.sync.fresh : ada.sync.old, true)
+    await ada.merge('a', 'b'); await ada.title('a', 'Last')
+    whileWriting(ada, () => ada.split('a'))
+    await r.settle()
+    let all = { a: 'Last', b: 'Last', c: 'C | g' }
+    assert.deepEqual([ada.see(), ben.see()], [all, all])
+    assert.deepEqual(ada.notes(), ['Hers'])
+  })
+}

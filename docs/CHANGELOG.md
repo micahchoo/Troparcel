@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed: when you merged or split an item, and did so again before your file was
+  written, a tag you took off could come back for everyone, and a title could go to
+  the wrong part.
+
 ## v7.1.0 (2026-12-29) — Work arrives sooner
 
 Members with 7.0.1 and 7.1.0 can share one room.
