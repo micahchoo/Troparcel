@@ -9,7 +9,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const { FolderRoom } = require('../../src/folder-room/room')
-const { RoomKey } = require('../../src/folder-room/keys')
+const { RoomKey, Signer } = require('../../src/folder-room/keys')
 const { unpack } = require('../../src/folder-room/member-file')
 
 const KEY = RoomKey.generate()
@@ -41,7 +41,8 @@ function group(t, { roomKey = null } = {}) {
     let open = () => new FolderRoom({ syncDir: folder, roomKey, sharePhotos: true, userId, dataDir: path.join(dir, `home-${userId}`), syncMode: 'auto', autoSync: false, syncNotes: true, syncMetadata: true, ...options }, logger, tropy.store)
     let m = {
       tropy, room: open(), start: () => m.room.start(), sync: () => m.room.background(),
-      restart() { m.room = open(); return m.start() },
+      reopen() { m.room = open() },
+      restart() { m.reopen(); return m.start() },
       items: () => Object.keys(tropy.state().items).length,
       note: html => tropy.store.dispatch({ type: 'note.create', payload: { text: html, photo: 101 }, meta: { cmd: 'project' } }),
       waiting: () => m.room.dashboardStatus().photosWaiting
@@ -273,6 +274,97 @@ test('a new member whose Tropy is still loading its templates gets the first ite
   await started
   assert.equal(ben.items(), 1)
 })
+
+/**
+ * Rounds in which Tropy is killed at the `n`th thing they do, in Tropy or to a
+ * file, and that thing is half done. Nothing happens from then on, until Tropy
+ * starts again. Returns whether it came to that.
+ */
+async function killed(m, n) {
+  let dead = false
+  let count = 0
+  let undo = []
+  let mortal = (on, name, half) => {
+    let real = on[name]
+    undo.push(() => { on[name] = real })
+    on[name] = (...args) => {
+      if (!dead && ++count < n) return real.apply(on, args)
+      if (!dead) half(real.bind(on), ...args)
+      dead = true
+      throw new Error('killed')
+    }
+  }
+  let cut = body => body.slice(0, body.length >> 1)
+  // Tropy imports one item after another, each in its own transaction
+  mortal(m.tropy.store, 'dispatch', (real, a) => { if (a.type === 'item.import') real({ ...a, payload: { ...a.payload, data: cut(a.payload.data) } }) })
+  for (let name of ['writeFileSync', 'appendFileSync']) mortal(fs, name, (real, to, body, o) => real(to, cut(body), o))
+  mortal(fs, 'renameSync', () => {})
+  mortal(fs.promises, 'writeFile', (_, to, body) => { fs.closeSync(fs.openSync(to, 'w')); fs.truncateSync(to, body.length >> 1) })
+  mortal(fs.promises, 'copyFile', (_, from, to) => fs.cpSync(__filename, to))
+  for (let name of ['rename', 'rm', 'mkdir']) mortal(fs.promises, name, () => {})
+  try {
+    await m.start().catch(() => {})
+    for (let i = 0; i < 8 && !dead; i++) await m.sync()
+  } finally { for (let back of undo) back() }
+  await new Promise(r => setTimeout(r, 5))
+  return dead
+}
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let who of ['sends', 'joins', 'is put back from a backup']) {
+  test(`${kind} room: Tropy killed at any moment while a member ${who} loses nothing, and makes nothing twice`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    let moments = 0
+    for (let n = 1, more = true; more; n++) {
+      let g = group(t, { roomKey })
+      let photos = ['a', 'b', 'c', 'd', 'e'].map(g.photo)
+      let ada = g.join('ada', photos.slice(0, 4).map(p => [p]))
+      let ben = g.join('ben', [[photos[4]]])
+      let write = (m, text, photo) => m.tropy.store.dispatch({ type: 'note.create', payload: { text: `<p>${text}</p>`, photo }, meta: { cmd: 'project' } })
+      for (let i = 0; i < 4; i++) write(ada, `on ${i}`, (i + 1) * 100 + 1)
+      write(ben, 'mine', 101)
+      await new Promise(r => setTimeout(r, 2))
+      let settle = async () => { for (let i = 0; i < 6; i++) for (let m of [ada, ben]) { t.mock.timers.tick(5000); await m.sync() } }
+      let victim = who === 'sends' ? ada : ben
+      for (let me of ['ada', 'ben']) Signer.load(path.join(g.dir, `home-${me}`, 'keys'), me) // not killed while it makes its key
+      let backup = { ...structuredClone(ben.tropy.state()), qr: ben.tropy.state().qr }
+      if (who !== 'sends') await ada.start()
+      if (who.startsWith('is put back')) {
+        await ben.start(); await settle(); await ben.room.stop()
+        t.mock.timers.tick(3600000)
+        ben.tropy.replace(backup)
+        ben.reopen()
+      }
+      // Every photo takes 6 seconds: a turn ends after one or two, and other rounds come between
+      let slow = ['copyFile', 'readFile'].map(name => {
+        let real = fs.promises[name]
+        fs.promises[name] = (...args) => { t.mock.timers.tick(6000); return real.apply(fs.promises, args) }
+        return () => { fs.promises[name] = real }
+      })
+      more = await killed(victim, n)
+      for (let back of slow) back()
+      if (more) moments++
+      if (who !== 'sends') { // what the author does before Tropy starts again
+        ada.tropy.edit(ada.tropy.notes().find(q => q.text === 'on 0').id, '<p>on 0, again</p>')
+        await ada.sync()
+      }
+      let texts = ['on 0', 'on 1', 'on 2', 'on 3']
+      if (who !== 'sends') texts[0] = 'on 0, again'
+      if (more) await victim.restart()
+      await (victim === ada ? ben : ada).start()
+      await settle()
+
+      let at = `killed at ${n}; ${g.warnings.join("; ")}`
+      let notes = m => m.tropy.notes().map(q => q.text).sort()
+      assert.deepEqual([ada.items(), ben.items()], [5, 5], at)
+      assert.deepEqual(notes(ada), ['mine— ben', ...texts].sort(), at)
+      assert.deepEqual(notes(ben), ['mine', ...texts.map(x => `${x}— ada`)].sort(), at)
+      let rk = roomKey && new RoomKey(roomKey)
+      for (let p of photos) assert.deepEqual(rk ? rk.openPhoto(fs.readFileSync(p.shared)) : fs.readFileSync(p.shared), p.bytes, at)
+      assert.equal(fs.readdirSync(path.join(g.folder, 'photos')).length, 5, at)
+    }
+    assert.ok(moments > 15, `${moments} moments`)
+  })
+}
 
 test('a full folder is tried less and less often, and leaves no half file', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })

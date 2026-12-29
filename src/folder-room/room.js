@@ -38,7 +38,7 @@ class FolderRoom {
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
-    this.again = false // the last round left photos that can travel now
+    this.more = false // the last round left photos that can travel now
     this.arrived = []
   }
 
@@ -91,7 +91,7 @@ class FolderRoom {
     let { syncMode, autoSync } = this.options
     let what = { send: syncMode !== 'pull', receive: syncMode === 'auto' }
     await this.run(() => this.round(what, true)).catch(() => {})
-    if (!autoSync || this.stopping || !this.again) return
+    if (!autoSync || this.stopping || !this.more) return
     clearTimeout(this.next)
     this.next = setTimeout(() => this.background(), 0)
   }
@@ -103,7 +103,7 @@ class FolderRoom {
   async now(what) {
     let done = await this.run(async () => {
       let done = await this.round(what)
-      while (this.again) done.push(...await this.round(what))
+      while (this.more) done.push(...await this.round(what))
       return done
     })
     if (!this.sync || this.notNow) throw new Error('This project is still opening, or closing. Try again in a moment.')
@@ -118,7 +118,7 @@ class FolderRoom {
   }
 
   async round(what, ifChanged = false) {
-    this.again = false
+    this.more = false
     try {
       this.notNow = !this.isOpen()
       if (this.notNow) return []
@@ -131,7 +131,7 @@ class FolderRoom {
       let waiting = this.sync.hold || this.sync.folder.due || (what.receive && this.sync.due)
       if (ifChanged && !photosComing && !waiting && stamp === this.stamp && SLICES.every(s => now[s] === this.seen[s])) {
         if (what.send && this.photos) await this.photos.copy()
-        this.again = this.hasMore(what)
+        this.more = this.hasMore(what)
         this.lastSync = new Date()
         return []
       }
@@ -139,7 +139,7 @@ class FolderRoom {
       // Changes made in Tropy during the round are not in `now`: seen next time.
       this.stamp = stamp
       this.seen = now
-      this.again = this.hasMore(what)
+      this.more = this.hasMore(what)
       this.arrived.push(...done)
       if (!this.photos || !this.photos.toFetch) this.say(this.arrived.splice(0)) // one line, however many turns it took
       if (this.sync.elsewhere && !this.saidElsewhere) {
