@@ -57,3 +57,21 @@ test('Tropy fails half way: the rest comes later, and what was saved is still th
   await ada.tag('Seen', 5); await r.settle(2); clock.ms += 1e6
   assert.deepEqual([tagged(ada), tagged(ben), ben.sync.due], [1, 1, false])
 })
+
+test('another project opens half way: nothing goes into it, and the rest comes when this one is open again', async t => {
+  let { r, ada, ben, sent } = await letters(t, { known: true })
+  let mine = null
+  ben.tropy.store.subscribe(() => {
+    if (mine || tagged(ben) <= 100) return
+    mine = ben.tropy.state()
+    ben.tropy.replace({ ...mine, project: { ...mine.project, id: 'other', path: '/other.tropy' } })
+  })
+  await assert.rejects(ben.round(), err => err.left)
+  assert.deepEqual([tagged(ben), sent.length], [101, 2])
+  ben.tropy.replace(mine); ben.restart()
+  await r.settle(2)
+  assert.deepEqual([tagged(ada), tagged(ben), r.warnings], [N, N, []])
+  for (let i = 0; i < N; i++) await ada.untag('Seen', i)
+  await r.settle(2)
+  assert.deepEqual([tagged(ada), tagged(ben)], [0, 0], 'on no item is it ben’s own')
+})
