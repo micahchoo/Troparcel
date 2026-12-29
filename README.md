@@ -28,6 +28,8 @@ Troparcel is a plugin that connects the projects of a group. When you add a note
 
 **Matching items.** Troparcel knows that alice's item and bob's are the same one because they hold the same photo files. So everyone imports the same files, or, in a *project room*, Troparcel brings the photos to the members who lack them.
 
+**Split or merge items before you share them.** In 7.0.0, when one of you splits or merges an item that is shared, titles, tags and lists can land on the wrong part, for everyone. Notes stay on their photo.
+
 ## Get started
 
 You need Tropy 1.17 or later, opened at least once, and [Node.js](https://nodejs.org) for the installer.

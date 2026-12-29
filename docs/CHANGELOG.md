@@ -124,6 +124,10 @@
 
 ### Known limits
 
+- Split or merge items before you share them. When one of you splits or merges an
+  item that is shared, titles, other fields, tags and lists can land on the wrong
+  part, for everyone. Notes and regions stay on their photo. (Found after the
+  release.)
 - If Tropy is killed right after you delete a note of your own, the note can come
   back, for everyone.
 - When you take a tag off just as a colleague takes it off and puts it back,
