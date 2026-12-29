@@ -26,6 +26,8 @@
 - Fixed: Tropy could not be closed for minutes while a first join was running.
 - Fixed: "Share now" while another project was opening could put an empty file of
   yours in the shared folder.
+- Fixed: a title you wrote on a new region within seconds of drawing it reached
+  nobody until you changed something else.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
