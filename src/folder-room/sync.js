@@ -1,9 +1,8 @@
 'use strict'
 
-const fs = require('fs')
-const path = require('path')
 const { plan, recognise, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
+const { Record } = require('./record')
 const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
 const { Photos } = require('./photos')
@@ -25,14 +24,14 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  */
 class Sync {
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, stateFile, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
+    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
     this.tropy = new Tropy(adapter, tagOf(me))
-    let saved = null
-    try { saved = JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { /* first time here */ }
+    this.record = new Record(stateFile)
+    let saved = this.record.load()
     this.fresh = !saved
     // This Tropy project was put back from a backup. Asked before anyone edits it.
     this.old = this.restored = !!saved && saved.latest > adapter.latestChange() + SLACK
-    this.known = new Map(saved ? saved.known : [])
+    this.known = saved ? saved.known : new Map()
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had })
     this.copies = new Copies(copiesFile)
@@ -204,7 +203,7 @@ class Sync {
   async settle({ key, by, at }, whose) {
     let k = this.known.get(key)
     if (whose === 'mine') {
-      k.at = after(at)
+      this.known.set(key, { ...k, at: after(at) })
     } else {
       let theirs = this.folder.read().files.find(f => f.name === by).entries[key]
       await this.apply([{ do: 'set', key, v: theirs.v, by, at }], this.tropy.read(this.known))
@@ -223,11 +222,9 @@ class Sync {
   }
 
   save(state) {
-    fs.mkdirSync(path.dirname(this.stateFile), { recursive: true })
-    fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({
-      ...this.folder.state(), known: [...this.known], latest: this.tropy.adapter.latestChange(state), ...(this.photos ? { had: [...this.photos.had] } : {})
-    }))
-    fs.renameSync(`${this.stateFile}.tmp`, this.stateFile)
+    this.record.save(this.known, {
+      ...this.folder.state(), latest: this.tropy.adapter.latestChange(state), ...(this.photos ? { had: [...this.photos.had] } : {})
+    })
   }
 }
 
