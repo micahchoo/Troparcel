@@ -77,6 +77,37 @@ test('a lost record, a new computer, and an emptied project never delete or doub
   assert.deepEqual(ben.notes(), ['A— ada', 'B'])
 })
 
+test('after a lost record, notes that read the same are matched one to one', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  for (let i = 0; i < 3; i++) await ada.note('<p>Illegible</p>')
+  await r.settle()
+  await ben.note('<p>Illegible</p>'); await r.settle()
+  let file = () => Object.keys(ada.sync.folder.best.get('ada').data.entries).sort()
+  let before = file()
+  fs.rmSync(path.join(r.dir, 'ada.state')); ada.restart(); await r.settle()
+  assert.deepEqual(file(), before)
+  assert.deepEqual(ada.notes(), ['Illegible', 'Illegible', 'Illegible', 'Illegible— ben'])
+  assert.deepEqual(ben.notes(), ['Illegible', 'Illegible— ada', 'Illegible— ada', 'Illegible— ada'])
+})
+
+test('a selection arrives with what sits on it; its author deletes it: it stays only where I wrote on it', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben'), cyn = r.join('cyn')
+  let region = p => p.tropy.state().photos[p.photo()].selections
+  await ada.cmd('selection.create', { photo: ada.photo(), x: 1, y: 2, width: 3, height: 4, angle: 0 })
+  await ada.cmd('note.create', { text: '<p>The seal</p>', photo: ada.photo(), selection: region(ada)[0] })
+  await ada.round()
+  await ben.round(); await cyn.round()
+  assert.deepEqual([ben.notes(), cyn.notes()], Array(2).fill(['The seal— ada']))
+  await ben.cmd('note.create', { text: '<p>Not his seal</p>', photo: ben.photo(), selection: region(ben)[0] })
+  await ben.round()
+  await ada.cmd('selection.delete', { photo: ada.photo(), selections: region(ada) })
+  await r.settle()
+  assert.deepEqual([region(ada).length, region(ben).length, region(cyn).length], [0, 1, 0])
+  assert.ok(ben.notes().includes('Not his seal'))
+})
+
 test('a half-copied file and a conflicted copy change nothing', async t => {
   let r = room(t)
   let ada = r.join('ada'), ben = r.join('ben')
