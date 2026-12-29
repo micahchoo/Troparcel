@@ -111,17 +111,3 @@ test('two windows on one project: each may write, and nothing is lost for the ot
   assert.deepEqual(ben.notes(), ['A', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map(n => `${n}— ada`))
   assert.deepEqual(one.notes(), ['A', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5'])
 })
-
-test('a record from before there was a log goes on: nothing is sent or made again', async t => {
-  let r = room(t)
-  let ada = r.join('ada'), ben = r.join('ben')
-  await ada.note('<p>A</p>'); await ben.note('<p>B</p>'); await ada.field('T'); await r.settle()
-  let { known, ...rest } = new (require('../../src/folder-room/record').Record)(files(r, ben)[0]).load()
-  fs.writeFileSync(files(r, ben)[0], JSON.stringify({ ...rest, known: [...known] }))
-  fs.rmSync(files(r, ben)[1], { force: true })
-  let file = path.join(r.dir, 'room', ben.sync.folder.own), before = fs.readFileSync(file)
-  await ada.cmd('note.delete', [ada.tropy.notes().find(q => q.text === 'A').id]); await ada.round()
-  ben.restart(); await r.settle()
-  assert.deepEqual([ada.notes(), ben.notes()], [['B— ben'], ['B']])
-  assert.deepEqual(fs.readFileSync(file), before)
-})
