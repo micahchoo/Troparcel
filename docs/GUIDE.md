@@ -106,6 +106,8 @@ A reviewer who wants to read others' work without sharing their own uses `pull`.
 
 **Templates** you make travel with the photos of a project room. A template from a collaborator is added to your Tropy, for all your projects.
 
+**Splitting and merging items.** Do it before you share the items. When one of you splits or merges an item that is already shared, its titles, other fields, tags and lists can land on the wrong part, for everyone. Notes, selections and transcriptions stay on their photo.
+
 **Joining later.** A new member receives everything shared so far when they first connect.
 
 ### Deleting
@@ -128,12 +130,13 @@ Agree on these before you start:
 
 1. **Every person has a different name.** Troparcel gives a name to the first person who uses it, and refuses the second.
 2. **Never edit the photo files.** Any change breaks matching for that photo, with no message.
-3. **Agree on tag names.** "Damaged" and "damage" are different tags.
-4. **Agree who edits which metadata fields.**
-5. **Answer a note with a new note.** Do not edit someone else's.
-6. **Leave “Share what I delete” off** unless the coordinator turns it on for a cleanup.
-7. **Do not change the Connection field** without asking. Another room is another group.
-8. **Tell the coordinator** before you try to fix a sync problem yourself.
+3. **Split and merge items before you share them.** Afterwards, titles and tags can land on the wrong part ([why](#4-working-together)).
+4. **Agree on tag names.** "Damaged" and "damage" are different tags.
+5. **Agree who edits which metadata fields.**
+6. **Answer a note with a new note.** Do not edit someone else's.
+7. **Leave “Share what I delete” off** unless the coordinator turns it on for a cleanup.
+8. **Do not change the Connection field** without asking. Another room is another group.
+9. **Tell the coordinator** before you try to fix a sync problem yourself.
 
 ## 6. Troubleshooting
 

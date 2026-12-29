@@ -71,7 +71,7 @@ async function main() {
     snap('1')
 
     // 2 — A title travels
-    await mark('title', 'What one person writes appears for the others within seconds.')
+    await mark('title', 'What one person writes appears for the others.')
     await studio.click('alice', ...ITEM_VIEW.title)
     await studio.key('alice', 'ctrl+a')
     await studio.type('alice', 'Letter to Lord Castlereagh, page 1', 70)
