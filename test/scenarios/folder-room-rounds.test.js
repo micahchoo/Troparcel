@@ -1,0 +1,220 @@
+'use strict'
+
+/** When a FolderRoom runs a round, and when it does not need to: every round reads the whole project. */
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { fakeTropy, seedItem } = require('../harness/fake-tropy')
+const Plugin = require('../../src/plugin')
+const { FolderRoom } = require('../../src/folder-room/room')
+
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
+const type = 'http://www.w3.org/2001/XMLSchema#string'
+const tick = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)) }
+
+/** Members with a FolderRoom each. `m.rounds()`: how many since it was last asked. */
+function group(t) {
+  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'troparcel-rounds-'))
+  let shared = path.join(dir, 'letters')
+  fs.mkdirSync(shared)
+  let members = []
+  t.after(async () => {
+    for (let m of members) await m.room.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  let logger = { info() {}, debug() {}, warn() {} }
+  let join = async (userId, { photos = ['c1'], tropy = fakeTropy(), home = userId, ...more } = {}) => {
+    if (!Object.keys(tropy.state().items).length) {
+      tropy.replace({ ...tropy.state(), project: { ...tropy.state().project, id: userId } })
+      photos.forEach((c, i) => seedItem(tropy, { id: i + 1, photos: [c] }))
+    }
+    let plugin = new Plugin({ connection: shared, userId, autoSync: false, syncDeletions: true, dataDir: path.join(dir, `home-${home}`), ...more }, { logger })
+    await plugin.unload() // only for its options: it serves a page
+    let room = new FolderRoom(plugin.options, logger, tropy.store)
+    await room.start()
+    let { sync } = room, ran = 0, { round } = sync
+    sync.round = (...args) => { ran++; return round.apply(sync, args) }
+    let m = {
+      tropy, room,
+      rounds: () => { let n = ran; ran = 0; return n },
+      sync: () => room.background(),
+      async cmd(type, payload) { tropy.store.dispatch({ type, payload, meta: { cmd: 'project' } }); await tick() },
+      note: text => m.cmd('note.create', { text, photo: 101 }),
+      type: (text, id = tropy.notes()[0].id) => m.cmd('note.update', { id, text, state: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } } }),
+      title: text => m.cmd('metadata.save', { ids: [1], data: { [TITLE]: { text, type } } }),
+      titled: () => (tropy.state().metadata[1] || {})[TITLE]?.text,
+      notes: () => tropy.notes().map(n => n.text).sort(),
+      file: () => path.join(shared, fs.readdirSync(shared).find(f => f.startsWith(`${userId}~`) && f.endsWith('.troparcel')))
+    }
+    members.push(m)
+    return m
+  }
+  let settle = async (...people) => { for (let i = 0; i < 3; i++) for (let p of people) await p.sync() }
+  return { dir, shared, join, settle }
+}
+
+test('sending my own work needs one round, not another for my own file', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  assert.equal(ada.rounds(), 0, 'nothing happened since the first round')
+  await ada.note('<p>Mine</p>')
+  await ada.sync(); await ada.sync(); await ada.sync()
+  assert.equal(ada.rounds(), 1)
+  let ben = await g.join('ben')
+  assert.deepEqual(ben.notes(), ['Mine— ada'])
+})
+
+test('my own file is written again when it was damaged, removed or put back', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.note('<p>One</p>'); await ada.sync()
+  let old = fs.readFileSync(ada.file())
+  await ada.note('<p>Two</p>'); await ada.sync()
+  let file = ada.file()
+  let newcomers = ['ben', 'cyn', 'dov']
+  for (let harm of [() => fs.writeFileSync(file, 'half'), () => fs.unlinkSync(file), () => fs.writeFileSync(file, old)]) {
+    harm()
+    await ada.sync()
+    let ben = await g.join(newcomers.pop())
+    assert.deepEqual(ben.notes(), ['One— ada', 'Two— ada'])
+    await ada.sync() // the newcomer’s file
+    ada.rounds()
+    await ada.sync()
+    assert.equal(ada.rounds(), 0)
+  }
+})
+
+test('a file that arrives while I write mine is read next', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ben.note('<p>From ben</p>'); await ben.sync()
+  let theirs = ben.file(), late = path.join(g.dir, 'late')
+  fs.renameSync(theirs, late)
+  let { folder } = ada.room.sync, { write } = folder
+  folder.write = (...args) => { fs.renameSync(late, theirs); return write.apply(folder, args) }
+  await ada.note('<p>From ada</p>'); await ada.sync()
+  folder.write = write
+  assert.deepEqual(ada.notes(), ['From ada'])
+  await ada.sync()
+  assert.deepEqual(ada.notes(), ['From ada', 'From ben— ben'])
+})
+
+test('what my other computer wrote is taken in', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.note('<p>Desk</p>'); await ada.sync()
+  fs.cpSync(path.join(g.dir, 'home-ada', 'keys'), path.join(g.dir, 'home-laptop', 'keys'), { recursive: true })
+  let laptop = await g.join('ada', { home: 'laptop' })
+  await laptop.title('Set on the laptop'); await laptop.sync()
+  await ada.sync()
+  assert.equal(ada.titled(), 'Set on the laptop')
+})
+
+test('what someone types while a round runs is shared by the next one', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.note('<p>One</p>')
+  let round = ada.sync()
+  ada.tropy.store.dispatch({ type: 'note.create', payload: { text: '<p>Two</p>', photo: 101 }, meta: { cmd: 'project' } })
+  await round; await tick()
+  await ada.sync()
+  let ben = await g.join('ben')
+  assert.deepEqual(ben.notes(), ['One— ada', 'Two— ada'])
+})
+
+test('a change that failed is tried once more though nothing changes, and not for ever', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await ada.title('Letter'); await g.settle(ada, ben)
+  let backups = path.join(g.dir, 'home-ben', 'backups')
+  let fails = async title => {
+    fs.writeFileSync(backups, 'a file where the folder for copies should be')
+    await ada.title(title); await ada.sync()
+    ben.rounds()
+    await ben.sync()
+    assert.equal(ben.titled(), 'Letter')
+  }
+  await fails('Postcard')
+  await ben.sync(); await ben.sync(); await ben.sync()
+  assert.equal(ben.rounds(), 2)
+  await fails('Telegram')
+  fs.rmSync(backups)
+  await ben.sync()
+  assert.equal(ben.titled(), 'Telegram')
+})
+
+test('a note that Tropy saves needs no round, but the time is written down', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.note('<p>Draft</p>'); await ada.sync()
+  let backup = ada.tropy.state()
+  await new Promise(r => setTimeout(r, 2100)) // Tropy keeps some times in whole seconds
+  await ada.type('Final')
+  await ada.sync()
+  ada.rounds()
+  await ada.cmd('note.save', { id: ada.tropy.notes()[0].id })
+  await ada.sync()
+  assert.equal(ada.rounds(), 0)
+  // The computer stops here, and the project is put back from the backup
+  let again = await g.join('ada', { tropy: fakeTropy(backup) })
+  await again.sync()
+  assert.deepEqual(again.notes(), ['Final'])
+})
+
+test('looking at another list, or searching, needs no round', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync(); ada.rounds()
+  ada.tropy.replace({ ...ada.tropy.state(), qr: { items: Object.freeze([1]) } })
+  await ada.sync()
+  assert.equal(ada.rounds(), 0)
+})
+
+test('the room is in step again when its folder comes back unchanged', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  await ada.sync()
+  fs.renameSync(g.shared, `${g.shared}-away`)
+  await ada.sync()
+  assert.equal(ada.room.getStatus().state, 'offline')
+  fs.renameSync(`${g.shared}-away`, g.shared)
+  await ada.sync()
+  assert.equal(ada.room.getStatus().state, 'connected')
+})
+
+test('“share now” does not hide what others sent', async t => {
+  let g = group(t)
+  let ada = await g.join('ada'), ben = await g.join('ben')
+  await g.settle(ada, ben)
+  await ben.note('<p>From ben</p>'); await ben.sync()
+  await ada.room.share()
+  assert.deepEqual(ada.notes(), [])
+  await ada.sync()
+  assert.deepEqual(ada.notes(), ['From ben— ben'])
+})
+
+test('typing without a pause: shared after 30 s, while others’ work still arrives', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let g = group(t)
+  let ada = await g.join('ada', { autoSync: true }), ben = await g.join('ben')
+  let pass = async ms => { t.mock.timers.tick(ms); await tick(); await ada.room.queue }
+  await ada.note('<p>.</p>'); await pass(2000); await pass(5000)
+  ada.rounds()
+  for (let s = 1; s < 30; s++) { await ada.type(`word ${s}`); await pass(1000) }
+  assert.equal(ada.rounds(), 0)
+  await ada.type('word 30'); await pass(1000)
+  assert.equal(ada.rounds(), 1)
+  await ben.sync()
+  assert.deepEqual(ben.notes(), ['word 30— ada'])
+
+  await ben.title('From ben'); await ben.sync()
+  for (let s = 0; s < 6; s++) { await ada.type(`more ${s}`); await pass(1000) }
+  assert.equal(ada.titled(), 'From ben')
+  await pass(2000)
+  ben.rounds(); await ben.sync()
+  assert.deepEqual(ben.notes(), ['more 5— ada'])
+})

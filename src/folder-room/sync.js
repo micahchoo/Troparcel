@@ -45,6 +45,8 @@ class Sync {
    * large the file. Returns what changed here: [{ do, key, by }].
    */
   async round({ send = true, receive = true, urgent = false } = {}) {
+    this.failed = false // did something fail that the next round may do?
+    if (this.photos) this.photos.failing = false
     let { files, newer, hold } = this.folder.read({ joining: this.fresh })
     this.files = files
     this.hold = hold
@@ -68,6 +70,7 @@ class Sync {
     }
     let done = receive && ops.length ? await this.apply(ops, local) : []
     if (receive && this.photos) done.push(...await this.photos.importMissing(files))
+    if (this.photos && this.photos.failing) this.failed = true
     this.save()
     return done
   }
@@ -195,6 +198,7 @@ class Sync {
 
   /** An entry that fails is tried every round; it is reported once. */
   warn(key, text) {
+    this.failed = true
     if (this.warned.has(key)) return
     this.warned.add(key)
     this.logger.warn(`Troparcel: ${text}`)
