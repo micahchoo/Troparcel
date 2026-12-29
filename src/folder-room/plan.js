@@ -229,12 +229,14 @@ function plan({ me, local, known: before, files, restore = false, old = false, s
   for (let [key, k] of known) if (k.id != null) knownIds.set(`${kindOf(key)} ${k.id}`, key)
 
   let here = new Map(local.owned.map(e => [`${e.kind} ${e.id}`, e]))
+  // Drawn here since the last round: known at the end of this one, and what is said on it goes out with it
+  let drawn = new Set(local.owned.filter(e => e.kind === 'selection' && !knownIds.has(`selection ${e.id}`)).map(e => e.uuid))
   let live = key => { let k = known.get(key); return k && k.id != null && here.has(`${kindOf(key)} ${k.id}`) }
   /** 'here', 'gone' (deleted from a photo that is here) or 'absent' (no such photo). */
   let placeState = place => {
     if (place.startsWith('s:')) {
       let key = `selection ${place.slice(2)}`
-      if (live(key)) return 'here'
+      if (live(key) || drawn.has(place.slice(2))) return 'here'
       let k = known.get(key)
       return k ? (placeState(k.on) === 'absent' ? 'absent' : 'gone') : (theirs.has(key) ? 'absent' : 'gone')
     }
