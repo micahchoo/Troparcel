@@ -335,3 +335,18 @@ test('a note deleted just before Tropy closes stays deleted', async t => {
   await again.sync(); await again.sync()
   assert.deepEqual(again.notes(), [])
 })
+
+test('the page’s list of missing items is made once a round, and follows the rounds', async t => {
+  let g = group(t)
+  let ada = await g.join('ada', { photos: ['c1', 'c2'] })
+  let ben = await g.join('ben')
+  let missing = () => ben.status().unmatched
+  assert.deepEqual(missing(), { count: 0, examples: [] })
+  await ada.cmd('metadata.save', { ids: [2], data: { [TITLE]: { text: 'Not here', type } } })
+  await g.settle(ada, ben)
+  assert.deepEqual(missing(), { count: 1, examples: [{ title: 'Not here', from: 'ada' }] })
+  assert.equal(missing(), missing())
+  seedItem(ben.tropy, { id: 2, photos: ['c2'] })
+  await g.settle(ada, ben)
+  assert.deepEqual(missing(), { count: 0, examples: [] })
+})
