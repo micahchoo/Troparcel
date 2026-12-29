@@ -1,15 +1,16 @@
 'use strict'
 
-const fs = require('fs')
-const path = require('path')
 const { plan, recognise, after, OWNED, fileOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
+const { Record } = require('./record')
 const { tagOf } = require('./member-file')
 const { Tropy } = require('./tropy')
 const { Photos } = require('./photos')
 const { Copies } = require('./copies')
 
 const SLACK = 2000 // Tropy reads some times back without their milliseconds
+const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
+const LONGEST = 5 * 60000 // between two tries at a field that Tropy cannot save
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -24,19 +25,23 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
-  constructor({ adapter, logger, dir, me, signer, roomKey = null, now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, stateFile, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
+  constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
+    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
     this.tropy = new Tropy(adapter, tagOf(me))
-    let saved = null
-    try { saved = JSON.parse(fs.readFileSync(stateFile, 'utf8')) } catch { /* first time here */ }
+    this.record = new Record(stateFile)
+    let saved = this.record.load()
     this.fresh = !saved
     // This Tropy project was put back from a backup. Asked before anyone edits it.
     this.old = this.restored = !!saved && saved.latest > adapter.latestChange() + SLACK
-    this.known = new Map(saved ? saved.known : [])
+    this.known = saved ? saved.known : new Map()
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had })
     this.copies = new Copies(copiesFile)
     this.warned = new Set()
+    this.now = now
+    this.failed = new Map() // fields Tropy could not save: key → the digest already copied
+    this.failures = 0 // rounds in a row
+    this.tryAt = 0
   }
 
   /**
@@ -51,9 +56,11 @@ class Sync {
     if (hold) return [] // never join half a room
     if (newer) { // take in what my file knows and my record does not, before I write it again
       this.elsewhere = true
+      await this.tropy.adapter.whenSaved()
       let { ops } = this.plan(files, true)
       await this.apply(ops.filter(op => op.by === this.me), this.local)
     }
+    await this.tropy.adapter.whenSaved()
     let { old } = this
     if (old) this.forget()
     this.old = false
@@ -66,7 +73,7 @@ class Sync {
       this.fresh = false
       await this.folder.write({ entries: fileOf(this.me, known), items: local.groups }, { urgent, save: () => this.save() })
     }
-    let done = receive && ops.length ? await this.apply(ops, local) : []
+    let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
     if (receive && this.photos) done.push(...await this.photos.importMissing(files))
     this.save()
     return done
@@ -123,7 +130,9 @@ class Sync {
       this.known.set(op.key, { by: op.by, at: op.at, seen: src, src, ...mine, ...more })
       done.push(op)
     }
-    for (let op of ops) {
+    let isField = op => kindOf(op.key) === 'field'
+    await this.applyFields(ops.filter(isField), local, settled)
+    for (let op of ops.filter(op => !isField(op))) {
       let kind = kindOf(op.key)
       try {
         this.copy(op, local)
@@ -131,11 +140,7 @@ class Sync {
           let place = placeOf(op.key)
           let id = local.ids.get(place)
           let rest = op.key.slice(kind.length + place.length + 2)
-          if (kind === 'field') {
-            // Typed while this round was running: the next one compares it.
-            if (!this.tropy.isStill(id, rest, local.shared.get(op.key))) continue
-            await this.tropy.setField(id, rest, op.v)
-          } else if (op.v) {
+          if (op.v) {
             let group = assign.get(`${kind} ${rest}`) || { kind, v: op.v, ids: [], ops: [] }
             assign.set(`${kind} ${rest}`, group)
             group.ids.push(id)
@@ -180,6 +185,81 @@ class Sync {
     return done
   }
 
+  /**
+   * Fields of many items go in one command. If it fails, none of them is
+   * saved, and each item goes alone. A field is settled only once it is saved:
+   * settled sooner and then taken back by Tropy, the old value would look like
+   * this person's own edit, and replace the author's for everyone.
+   */
+  async applyFields(ops, local, settled) {
+    let early = this.now() < this.tryAt
+    if (early) ops = ops.filter(op => !this.failed.has(op.key))
+    let fields = ops.map(op => {
+      let place = placeOf(op.key)
+      let was = local.shared.get(op.key)
+      return { op, v: op.v, was, id: local.ids.get(place), prop: op.key.slice('field '.length + place.length + 1), copied: this.failed.get(op.key) === digest('field', was) }
+    })
+    let isStill = f => this.tropy.isStill(f.id, f.prop, f.was)
+    let byItem = fields => [...Map.groupBy(fields, f => f.id).values()]
+
+    /** Returns those that Tropy could not save. */
+    let save = async fields => {
+      fields = fields.filter(f => {
+        // Typed while this round was running: the next one compares it.
+        if (!isStill(f)) return false
+        try {
+          if (!f.copied) this.copy(f.op, local)
+          return (f.copied = true)
+        } catch (err) { this.warn(f.op.key, `set ${f.op.key}: ${err.message}`) }
+        f.uncopied = true // every round tries: that costs Tropy nothing
+        return false
+      })
+      if (!fields.length) return []
+      // No await since the check: nothing can have been typed in between.
+      let error = await this.tropy.setFields(fields).then(() => null, err => err)
+      if (error && error.running) throw error // what Tropy shows is not saved yet
+      return fields.filter(f => {
+        if (this.tropy.isSet(f)) {
+          settled(f.op)
+          return false
+        }
+        f.error = error
+        return error && isStill(f)
+      })
+    }
+
+    let items = byItem(fields)
+    let batched = new Set()
+    let refused = 0 // batches in a row; after two, this Tropy may not know the command
+    try {
+      while (items.length) {
+        let batch = items.splice(0, refused < 2 ? BATCH : 1)
+        let left = await save(batch.flat())
+        if (batch.length > 1) {
+          refused = left.length ? refused + 1 : 0
+          if (left.length) {
+            let alone = byItem(left)
+            left = []
+            for (let item of alone) left.push(...await save(item))
+            if (left.length && byItem(left).length === alone.length) items = [] // it takes nothing now: the next round tries
+          } else for (let f of batch.flat()) batched.add(f.prop)
+        }
+        for (let f of left) this.warn(f.op.key, `set ${f.op.key}: ${f.error.message}`)
+      }
+      if (batched.size) await this.tropy.adapter.sortAgain(batched)
+    } catch (err) { this.warn('fields', `fields: ${err.message}`) }
+
+    // At once the first time: the database was busy. Then less and less often.
+    let failed = fields.filter(f => !f.uncopied && isStill(f)).map(f => [f.op.key, f.copied ? digest('field', f.was) : null])
+    this.failed = new Map([...(early ? this.failed : []), ...failed])
+    if (early) return
+    this.failures = failed.length ? this.failures + 1 : 0
+    this.tryAt = this.failures < 2 ? 0 : this.now() + Math.min(1000 * 2 ** this.failures, LONGEST)
+  }
+
+  /** Fields that failed can be tried again, though nothing changed. */
+  get due() { return this.failed.size > 0 && this.now() >= this.tryAt }
+
   /** Before `op` replaces or removes something here, copy what is here. */
   copy(op, local) {
     let kind = kindOf(op.key)
@@ -204,10 +284,13 @@ class Sync {
   async settle({ key, by, at }, whose) {
     let k = this.known.get(key)
     if (whose === 'mine') {
-      k.at = after(at)
+      this.known.set(key, { ...k, at: after(at) })
     } else {
+      this.tryAt = 0
+      await this.tropy.adapter.whenSaved()
       let theirs = this.folder.read().files.find(f => f.name === by).entries[key]
-      await this.apply([{ do: 'set', key, v: theirs.v, by, at }], this.tropy.read(this.known))
+      let done = await this.apply([{ do: 'set', key, v: theirs.v, by, at }], this.tropy.read(this.known))
+      if (!done.length) throw new Error('Tropy could not save it. Try again in a moment.')
     }
     this.differences = this.differences.filter(d => d.key !== key)
     this.save()
@@ -223,11 +306,9 @@ class Sync {
   }
 
   save(state) {
-    fs.mkdirSync(path.dirname(this.stateFile), { recursive: true })
-    fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({
-      ...this.folder.state(), known: [...this.known], latest: this.tropy.adapter.latestChange(state), ...(this.photos ? { had: [...this.photos.had] } : {})
-    }))
-    fs.renameSync(`${this.stateFile}.tmp`, this.stateFile)
+    this.record.save(this.known, {
+      ...this.folder.state(), latest: this.tropy.adapter.latestChange(state), ...(this.photos ? { had: [...this.photos.had] } : {})
+    })
   }
 }
 

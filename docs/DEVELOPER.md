@@ -18,7 +18,7 @@ Tropy project window                    the shared folder
                         plan() what to do, do it
 ```
 
-`room.js` runs a round when Tropy changes (debounced) and every few seconds, and skips it when neither side changed. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`.
+`room.js` runs a round when Tropy changes (debounced) and every few seconds, and skips it when neither side changed. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`: a whole record, and beside it a log of the changes since (`record.js`).
 
 | Module | Job |
 |---|---|
@@ -32,6 +32,7 @@ Tropy project window                    the shared folder
 | `folder-room/plan.js` | Every merge decision, as a pure function |
 | `folder-room/tropy.js` | A Tropy project as entries, and entries written to Tropy |
 | `folder-room/folder.js` | The members' files: which to trust, which is newest, when to write |
+| `folder-room/record.js` | What was last agreed, on disk: a whole record and a log of changes |
 | `folder-room/member-file.js` | The bytes of one file: pack, and unpack with every check |
 | `folder-room/keys.js` | A person's signing key, and a private room's keys |
 | `folder-room/photos.js`, `item-jsonld.js` | Project rooms: photos out, missing items in |
@@ -49,7 +50,7 @@ Tropy offers plugins no API that changes a project. Troparcel uses the project w
 
 1. **It is a command:** `meta.cmd` set, `meta.done` unset. Tropy's command saga runs only then (`src/sagas/cmd.js`), and only the command writes the database.
 2. **It has no `meta.history`.** A collaborator's change is not the owner's to undo.
-3. **It resolves when its effect is visible in the store** (`_command(action, effect)`), and rejects when the command ends without it or after 15 seconds.
+3. **It resolves when its effect is visible in the store** (`_command(action, effect)`), and rejects when the command ends without it or after 15 seconds. `metadata.save`, `metadata.restore` and `note.delete` show their effect before the database has it, so they resolve only when the command has ended.
 
 `probe()` checks the state's shape at start. If it fails, no round runs and nothing is written.
 
@@ -81,6 +82,8 @@ Every one of these was a shipped defect. Each was checked against Tropy's source
 
 - **A command runs only when `meta.done` is unset.** An action with `done: true` reaches the reducer only: the change shows in the window and is never written to the database.
 - **Payloads are the action creators' shapes.** `metadata.save` takes `{ ids: [...], data }`. `tag.create` asserts a `name` and takes `items`; it assigns its own id. Copy the shape from Tropy's `src/actions/*.js` or `src/slices/*.js`.
+- **A field shows before it is saved, and goes back if saving fails** (`SQLITE_BUSY`). Troparcel once settled fields when they showed: the old value came back, looked like this person's own edit, and replaced the author's for the whole group. `applyFields` settles a field only when its command has ended and the field still holds.
+- **`metadata.restore` saves fields of many items in one transaction.** One item the database refuses takes the whole batch back. It sorts the item list only with `meta.search`.
 - **`note.create` selects the new note**, which moves the owner's view. `createNote` puts `nav` back afterwards.
 - **`history.tick` with an empty payload crashes Tropy's history reducer** (`canMerge` reads `undo.type`). There is no way to group a cycle into one undo entry; send no history instead.
 - **`dialog.notify` is a modal** that looks up `dialog.notify.<key>` in Tropy's strings. A plugin cannot add strings, so it shows an empty dialog. `dialog.info` and `dialog.warning` do not exist.
@@ -115,7 +118,7 @@ CI (`.github/workflows/test.yml`) runs `npm test` against Tropy 1.17.3 and `main
 
 1. **The entry:** choose its key and value in the table at the top of `plan.js`, give it a `digest`, and decide whether anyone may change it or only its author.
 2. **Tropy:** the reads and the write in `store-adapter.js`. Find the action creator in Tropy's source; add its type to `tropy-action-types.js` and to `tropy-drift.test.js`; add its rules to `fake-tropy.js`.
-3. **Both ways:** read it in `Tropy#read`, write it in `Tropy#create` or `#setField`.
+3. **Both ways:** read it in `Tropy#read`, write it in `Tropy#create` or `#setFields`.
 4. **Test:** a scenario in `test/scenarios/`, then a check in `test/e2e/folder-room.e2e.js`.
 
 ## Building and releasing
