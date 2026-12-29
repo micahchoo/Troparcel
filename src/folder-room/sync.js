@@ -12,6 +12,7 @@ const { Copies } = require('./copies')
 const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
 const LONGEST = 5 * 60000 // between two tries at what Tropy cannot save
+const GIVE_UP = 3 // items refused one after another: each costs a wait, and an error message in Tropy
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 
 /**
@@ -43,6 +44,7 @@ class Sync {
     this.failed = new Map() // what Tropy could not save or make: key → for a field, the digest already copied
     this.failures = 0 // rounds in a row
     this.tryAt = 0
+    this.tired = new Set() // fields refused alone, the latest last: the others go first
     this.missed = false // did anything else fail in this round?
     this.misses = 0 // rounds in a row
     this.missedAt = 0 // when to try again
@@ -149,7 +151,7 @@ class Sync {
       done.push(op)
     }
     let isField = op => kindOf(op.key) === 'field'
-    let early = this.now() < this.tryAt
+    let early = !isDue(this.tryAt, this.now(), LONGEST)
     let failed = await this.applyFields(ops.filter(isField), local, settled, early)
     let read = new Map(ops.some(op => op.id != null) ? local.owned.map(e => [`${e.kind} ${e.id}`, e]) : [])
     for (let op of ops.filter(op => !isField(op))) {
@@ -245,6 +247,8 @@ class Sync {
       let was = local.shared.get(op.key)
       return { op, v: op.v, was, id: local.ids.get(place), prop: op.key.slice('field '.length + place.length + 1), copied: this.failed.get(op.key) === digest('field', was) }
     })
+    let turn = new Map([...this.tired].map((key, i) => [key, i + 1]))
+    fields.sort((a, b) => (turn.get(a.op.key) || 0) - (turn.get(b.op.key) || 0))
     let isStill = f => this.tropy.isStill(f.id, f.prop, f.was)
     let byItem = fields => [...Map.groupBy(fields, f => f.id).values()]
 
@@ -267,6 +271,7 @@ class Sync {
       return fields.filter(f => {
         if (this.tropy.isSet(f)) {
           settled(f.op)
+          this.tired.delete(f.op.key)
           return false
         }
         f.error = error
@@ -277,17 +282,23 @@ class Sync {
     let items = byItem(fields)
     let batched = new Set()
     let refused = 0 // batches in a row; after two, this Tropy may not know the command
+    let inRow = 0 // items refused alone, one after another
+    let alone = async item => {
+      let left = await save(item)
+      inRow = left.length ? inRow + 1 : 0
+      for (let { op: { key } } of left) { this.tired.delete(key); this.tired.add(key) }
+      return left
+    }
     try {
-      while (items.length) {
+      while (items.length && inRow < GIVE_UP) { // it takes nothing now: the next round tries
         let batch = items.splice(0, refused < 2 ? BATCH : 1)
-        let left = await save(batch.flat())
+        let left = await (batch.length > 1 ? save(batch.flat()) : alone(batch[0]))
         if (batch.length > 1) {
           refused = left.length ? refused + 1 : 0
           if (left.length) {
-            let alone = byItem(left)
+            let each = byItem(left)
             left = []
-            for (let item of alone) left.push(...await save(item))
-            if (left.length && byItem(left).length === alone.length) items = [] // it takes nothing now: the next round tries
+            while (each.length && inRow < GIVE_UP) left.push(...await alone(each.shift()))
           } else for (let f of batch.flat()) batched.add(f.prop)
         }
         for (let f of left) this.warn(f.op.key, `set ${f.op.key}: ${f.error.message}`)
@@ -323,7 +334,7 @@ class Sync {
   /** What failed can be tried again, though nothing changed. */
   get due() {
     let now = this.now()
-    return (this.failed.size > 0 && now >= this.tryAt) || (this.misses > 0 && isDue(this.missedAt, now, LONGEST))
+    return (this.failed.size > 0 && isDue(this.tryAt, now, LONGEST)) || (this.misses > 0 && isDue(this.missedAt, now, LONGEST))
   }
 
   /** Before `op` replaces or removes something here, copy what is here. */

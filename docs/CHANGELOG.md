@@ -18,6 +18,9 @@
   newer ones, for everyone. A field now counts as received only once it is
   saved, and one that could not be saved is tried again.
 - Fields that arrive together are saved together: 1,000 items take seconds.
+- When Tropy's database takes nothing, Troparcel stops after three items and
+  tries again later. Before, Tropy could show an error message for each item.
+- Fixed: a field that failed waited too long when the clock was set back.
 - Fixed: when one of you added a tag while two others removed it, you could keep
   different tags for ever. The tag stays, for everyone.
 - Fixed: a tag, a list or a removal that Tropy refused twice did not arrive until
