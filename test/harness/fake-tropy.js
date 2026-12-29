@@ -143,6 +143,24 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       return { ...state, notes, photos, selections }
     },
 
+    // Notes as the database has them: what a failed note.delete took from the window is among them.
+    'note.load'(ids) {
+      let there = ids.filter(id => kept.has(id) || listed(id))
+      return { ...state, notes: { ...state.notes, ...Object.fromEntries(there.map(id => [id, { ...state.notes[id] }])) } }
+    },
+
+    'note.restore'(ids) {
+      let s = { ...state, notes: { ...state.notes }, photos: { ...state.photos }, selections: { ...state.selections } }
+      for (let id of ids) {
+        let n = s.notes[id] = { ...s.notes[id] }
+        kept.delete(id)
+        let [slice, parent] = n.selection ? ['selections', n.selection] : ['photos', n.photo]
+        let o = s[slice][parent]
+        s[slice][parent] = { ...o, notes: [...new Set([...o.notes, id])] }
+      }
+      return s
+    },
+
     // As commands/item/merge.js: moves the photos, selects the item, and only
     // then puts the photos in its list. 1.17 leaves the others as they were.
     'item.merge'([id, ...others]) {
@@ -315,6 +333,13 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
 
   for (let type of without) delete handlers[type]
 
+  let kept = new Set() // notes the window lost and the database did not
+  let listed = id => {
+    let n = state.notes[id]
+    let parent = n && (n.selection ? state.selections[n.selection] : state.photos[n.photo])
+    return !!parent && (parent.notes || []).includes(id)
+  }
+
   let touch = ids => {
     let next = { ...state }
     for (let id of ids) {
@@ -375,6 +400,9 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         original[id] = Object.fromEntries(Object.keys(data).map(prop => [prop, (state.metadata[id] || {})[prop]]))
       }
       if (fields) merge(fields)
+      // As in Tropy: gone from the window first, and not put back if the database fails
+      let deletes = action.type === 'note.delete' && handler
+      if (deletes) set(handler(action.payload))
 
       // Tropy imports one item after another, and skips one that fails
       let imports = action.type === 'item.import' && handler && !tropy.fails(action) ? [].concat(action.payload.data) : null
@@ -390,10 +418,11 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
           let error = tropy.fails(action)
           if (error) throw new Error(error)
           if (!handler) throw new Error(`fake Tropy: no command ${action.type}`)
-          if (!imports) next = handler(action.payload)
+          if (!imports && !deletes) next = handler(action.payload)
           if (meta.history) tropy.undo.push(action.type)
         } catch { // as in Tropy: the command fails, and its effect never comes
           if (fields) merge(original) // back, also over what was typed since
+          if (deletes) for (let id of action.payload) kept.add(id)
           next = state
         }
         let left = { ...(modern ? next.activities.busy : next.activities) }
@@ -406,6 +435,8 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   }
 
   tropy.store = store
+  /** Close and open the project: the window shows what the database has. */
+  tropy.reopen = () => { if (kept.size) set(handlers['note.restore']([...kept])) }
   tropy.state = () => state
   /** The notes a person sees: those their photo or selection still lists. */
   tropy.notes = () => Object.values(state.notes).filter(n => {

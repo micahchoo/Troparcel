@@ -480,8 +480,24 @@ class StoreAdapter {
       : { type: NAV.UPDATE, payload: { items, photo, selection, note } })
   }
 
-  deleteNote(id) {
-    return this._command(this._cmd(NOTE.DELETE, [id]), (s, ended) => ended && !liveNote(s, id))
+  /**
+   * Delete a note. Tropy takes it from the window first, and leaves it so when
+   * the database then fails: it is back when the project is opened again. So
+   * ask the database (note.load brings what it has), and show what is still
+   * there. The error's `hidden`: it could not be shown, or we could not ask.
+   */
+  async deleteNote(id) {
+    if (!this._getState().notes[id]) return // went with its selection, before Tropy last opened
+    try {
+      await this._command(this._cmd(NOTE.DELETE, [id]), (s, ended) => ended && !liveNote(s, id))
+      let { notes } = this._getState()
+      await this._command(this._cmd(NOTE.LOAD, [id]), (s, ended) => ended && s.notes !== notes)
+      if (this._getState().notes[id] === notes[id]) return
+      await this._command(this._cmd(NOTE.RESTORE, [id]), (s, ended) => ended && liveNote(s, id))
+    } catch (err) {
+      throw Object.assign(err, { hidden: !this.getNote(id) })
+    }
+    throw new Error('Tropy could not save that it is deleted')
   }
 
   async createSelection({ photo, x, y, width, height, angle }) {

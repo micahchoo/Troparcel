@@ -17,6 +17,9 @@
   Your old values then went out as your own edits and replaced your colleagues'
   newer ones, for everyone. A field now counts as received only once it is
   saved, and one that could not be saved is tried again.
+- Fixed: when Tropy's database could not delete a note that its author had deleted
+  or changed, the old note came back when the project was opened again, and
+  stayed. It is now tried again until it is gone.
 - Fields that arrive together are saved together: 1,000 items take seconds.
 - When Tropy's database takes nothing, Troparcel stops after three items and
   tries again later. Before, Tropy could show an error message for each item.
