@@ -111,9 +111,10 @@ async function writeIIIF(doc, dir, opts) {
   let out = toIIIF(doc, opts)
   await fs.promises.mkdir(path.join(dir, 'manifests'), { recursive: true })
   await fs.promises.mkdir(path.join(dir, 'images'), { recursive: true })
+  // One question for all of them: on a network drive, one for each would stop Tropy for seconds
+  let there = new Set(await fs.promises.readdir(path.join(dir, 'images')))
   for (let { source, file } of out.images) {
-    let dest = path.join(dir, file)
-    if (!fs.existsSync(dest)) await fs.promises.copyFile(source, dest)
+    if (!there.has(path.basename(file))) await fs.promises.copyFile(source, path.join(dir, file))
   }
   for (let { file, json } of out.manifests) {
     await fs.promises.writeFile(path.join(dir, file), JSON.stringify(json, null, 2))

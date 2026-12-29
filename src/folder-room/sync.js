@@ -12,6 +12,7 @@ const { Mine } = require('./mine')
 
 const SLACK = 2000 // Tropy reads some times back without their milliseconds
 const BATCH = 100 // items whose fields one command changes; more hold Tropy up longer and save no time
+const TOGETHER = { tag: 50, list: 100, note: 100, transcription: 100 } // how many of a kind one command takes away; Tropy shows tags item by item
 const LONGEST = 5 * 60000 // between two tries at what Tropy cannot save
 const GIVE_UP = 3 // items refused one after another: each costs a wait, and an error message in Tropy
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -28,8 +29,8 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
-  constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
+  constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, hear = work => work, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
+    Object.assign(this, { logger, me, hear, shares, shareDeletions, took: Infinity, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
     adapter.stay() // this record is of the project open now
     this.tropy = new Tropy(adapter, tagOf(me))
     this.record = new Record(stateFile)
@@ -82,10 +83,18 @@ class Sync {
     Object.assign(this, { differences, waiting, apart })
     if (send) {
       // My file says it no more after this: keep it for me
-      if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.keep({ do: 'set', key, by: this.me, at }, v, local)
+      if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.copies.keep(this.describe({ do: 'set', key, by: this.me, at }, v, local))
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
-      await this.folder.write({ entries: this.mine.from(known), items: itemsOf(this.me, local, files) }, { urgent, save: () => this.save() })
+      let before = this.tropy.items()
+      await this.hear(this.folder.write({ entries: this.mine.from(known), items: itemsOf(this.me, local, files) }, { urgent, save: () => this.save() }))
+      // A slow drive leaves time to merge items meanwhile: decide again what to receive.
+      // What is typed meanwhile is looked at before each change.
+      if (this.tropy.items() !== before && receive) {
+        ;({ ops, differences, waiting, apart } = this.plan(files, restore, old))
+        ;({ known, local } = this)
+        Object.assign(this, { differences, waiting, apart })
+      }
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
@@ -168,8 +177,21 @@ class Sync {
     let failed = await this.applyFields(ops.filter(isField), local, settled, early)
     let read = new Map(ops.some(op => op.id != null) ? local.owned.map(e => [`${e.kind} ${e.id}`, e]) : [])
     let stuck = false // the database takes nothing: other notes stay in the window, and wait
+    let away = new Map() // what goes next, and can go together
+    let takeAway = async () => {
+      let groups = [...away.values()]
+      away.clear()
+      for (let things of groups) stuck = await this.takeAway(things, { local, read, stuck, done, settled }) || stuck
+    }
     for (let op of ops.filter(op => !isField(op))) {
       let kind = kindOf(op.key)
+      let thing = goesAway(op, local)
+      if (thing) {
+        let group = `${kind} ${thing.name || ''}`
+        if (away.has(group)) away.get(group).push(thing); else away.set(group, [thing])
+        continue
+      }
+      if (op.do !== 'set') await takeAway() // in the order of `ops`; what is set waits until the end
       if (stuck && kind === 'note' && op.id != null) {
         if (op.do === 'replace') failed.push([op.key, null])
         this.trouble = this.missed = true
@@ -182,16 +204,12 @@ class Sync {
           let place = placeOf(op.key)
           let id = local.ids.get(place)
           let rest = op.key.slice(kind.length + place.length + 2)
-          if (op.v) {
-            let group = assign.get(`${kind} ${rest}`) || { kind, v: op.v, ids: [], ops: [] }
-            assign.set(`${kind} ${rest}`, group)
-            group.ids.push(id)
-            group.ops.push(op)
-            continue
-          } else await this.tropy.unassign(kind, rest, id)
-          settled(op)
+          let group = assign.get(`${kind} ${rest}`) || { kind, v: op.v, ids: [], ops: [] }
+          assign.set(`${kind} ${rest}`, group)
+          group.ids.push(id)
+          group.ops.push(op)
         } else if (op.do === 'delete') {
-          await this.tropy.remove(kind, op.id)
+          await this.tropy.remove(kind, [op.id])
           this.known.delete(op.key)
           done.push(op)
         } else {
@@ -200,7 +218,7 @@ class Sync {
             settled(op, { id: op.id, on: op.v.on, seen: this.tropy.digestNow(kind, op.id) || '' })
             continue
           }
-          if (op.do === 'replace') await this.tropy.remove(kind, op.id)
+          if (op.do === 'replace') await this.tropy.remove(kind, [op.id])
           let uuid = op.key.slice(kind.length + 1)
           let id = await this.tropy.create(kind, uuid, op.v, local.ids.get(op.v.on), op.by === this.me ? null : op.by)
           if (kind === 'selection') local.ids.set(`s:${uuid}`, id)
@@ -212,13 +230,11 @@ class Sync {
         if (err.left) throw err
         if (op.do === 'create' || op.do === 'replace') failed.push([op.key, null])
         else this.missed = true
-        if (err.hidden) {
-          stuck = true
-          this.known.set(op.key, { ...this.known.get(op.key), gone: HIDDEN })
-        }
+        if (err.kept && this.isHidden(op)) stuck = true
         this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
       }
     }
+    await takeAway()
     this.retryLater(failed, early)
     for (let [name, { kind, v, ids, ops }] of assign) {
       try {
@@ -234,6 +250,85 @@ class Sync {
       }
     }
     return done
+  }
+
+  /**
+   * Take away `things` (goesAway), many in a command. If one fails, those still
+   * here go alone, so one that Tropy refuses holds up no other; three refused
+   * one after another end it until the next try, when they go last. Only what
+   * Tropy took away is `settled` or `done`. Returns whether a note is hidden:
+   * then no other note may go in this round.
+   */
+  async takeAway(things, { local, read, stuck, done, settled }) {
+    let { kind } = things[0]
+    let turn = new Map([...this.tired].map((key, i) => [key, i + 1]))
+    let queue = [...things].sort((a, b) => (turn.get(a.op.key) || 0) - (turn.get(b.op.key) || 0))
+    let inRow = 0 // refused alone, one after another
+    let ends = () => inRow >= GIVE_UP || (kind === 'note' && stuck)
+
+    /** Returns those still here. No await until the command: what is checked and copied is what goes. */
+    let take = async batch => {
+      let error = null
+      try {
+        batch = batch.filter(({ op }) => op.id == null || this.isUntouched(op, read) || this.leave(op, local))
+        if (!batch.length) return []
+        let fresh = batch.filter(t => !t.copied)
+        this.copies.keep(...fresh.map(t => this.copyOf(t.op, local)).filter(Boolean))
+        for (let t of fresh) t.copied = true
+        await this.tropy.takeAway(batch)
+      } catch (err) {
+        if (err.left) throw err
+        error = err
+      }
+      if (error && error.running) inRow = GIVE_UP // Tropy may still do it: ask nothing more
+      return batch.filter(t => {
+        let { op } = t
+        if (this.tropy.isGone(t, error)) {
+          this.tired.delete(op.key)
+          if (op.do === 'set') settled(op)
+          else { this.known.delete(op.key); done.push(op) }
+          return false
+        }
+        t.error = error
+        if (error && error.kept && this.isHidden(op)) stuck = true
+        return true
+      })
+    }
+    let alone = async t => {
+      let refused = (await take([t])).length > 0
+      inRow = refused ? inRow + 1 : 0
+      if (!refused) return
+      this.missed = true
+      this.tired.delete(t.op.key); this.tired.add(t.op.key)
+      this.warn(t.op.key, `${t.op.do} ${t.op.key}: ${t.error ? t.error.message : 'it is still here'}`)
+    }
+
+    // The first note goes alone: if the database takes nothing, only that one is hidden
+    if (kind === 'note' && !ends()) await alone(queue.shift())
+    while (queue.length && !ends()) {
+      let batch = queue.splice(0, TOGETHER[kind])
+      let apart = batch.filter(t => this.tropy.goesAlone(t))
+      if (apart.length === batch.length) {
+        queue.unshift(...batch.slice(1))
+        await alone(batch[0])
+        continue
+      }
+      queue.push(...apart)
+      let left = await take(batch.filter(t => !apart.includes(t)))
+      if (!left.length) { inRow = 0; continue }
+      while (left.length && !ends()) await alone(left.shift())
+      for (let { op, error } of left.slice(0, 1)) this.warn(op.key, `${op.do} ${op.key}, and others: ${error ? error.message : 'still here'}`)
+      queue.unshift(...left)
+    }
+    if (queue.length) this.trouble = this.missed = true
+    return stuck
+  }
+
+  /** Did Tropy take a note from the window, and could not delete it? Then write that down (plan.js). */
+  isHidden({ key, id }) {
+    if (this.tropy.digestNow('note', id) !== null) return false
+    this.known.set(key, { ...this.known.get(key), gone: HIDDEN })
+    return true
   }
 
   /** Is what `op` replaces or deletes still as this round read it, with all that sits on it? */
@@ -260,7 +355,7 @@ class Sync {
       let { coming, ...rest } = k
       this.known.set(op.key, rest)
     }
-    if (op.by === this.me && op.v) this.keep(op, op.v, local)
+    if (op.by === this.me && op.v) this.copies.keep(this.describe(op, op.v, local))
   }
 
   /**
@@ -370,20 +465,25 @@ class Sync {
 
   /** Before `op` replaces or removes something here, copy what is here. */
   copy(op, local) {
+    let copy = this.copyOf(op, local)
+    if (copy) this.copies.keep(copy)
+  }
+
+  copyOf(op, local) {
     let kind = kindOf(op.key)
     let owned = op.id != null && local.owned.find(e => e.kind === kind && e.id === op.id)
     let was = owned ? owned.v : local.shared.get(op.key)
-    if (!was || (op.do === 'set' && digest(kind, was) === digest(kind, op.v))) return
-    this.keep(op, was, local)
+    if (!was || (op.do === 'set' && digest(kind, was) === digest(kind, op.v))) return null
+    return this.describe(op, was, local)
   }
 
-  keep(op, was, local) {
+  describe(op, was, local) {
     let kind = kindOf(op.key)
     let place = was.on || placeOf(op.key)
     let sel = place.startsWith('s:') && local.owned.find(e => e.kind === 'selection' && e.uuid === place.slice(2))
     let rep = local.items.get((sel ? sel.v.on : place).slice(2))
     let title = local.shared.get(`field i:${rep} ${TITLE}`)
-    this.copies.keep({ by: nameOf(op.by), change: op.do, kind, item: title ? title.text : null, key: op.key, was })
+    return { by: nameOf(op.by), change: op.do, kind, item: title ? title.text : null, key: op.key, was }
   }
 
   /** What fails is tried again; it is reported once. */
@@ -427,6 +527,15 @@ class Sync {
       ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
+}
+
+/** What `op` takes away together with others (tropy.js), or null. A region goes alone: few photos have many. */
+function goesAway(op, local) {
+  let kind = kindOf(op.key)
+  if (op.do === 'delete') return kind === 'selection' ? null : { op, kind, id: op.id }
+  if (op.do !== 'set' || op.v) return null
+  let place = placeOf(op.key)
+  return { op, kind, id: local.ids.get(place), name: op.key.slice(kind.length + place.length + 2) }
 }
 
 /** ms until the next try, after so many that failed. */

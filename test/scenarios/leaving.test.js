@@ -6,7 +6,8 @@
  * meant for one project fits any other.
  *
  * EVERY=1 cuts the round at every change of Tropy's store; the default takes
- * one in 9, each kind of cut other ones.
+ * one in 9, each kind of cut other ones. SLOW=2 makes every answer of the
+ * shared folder take 2 ms.
  */
 
 const test = require('node:test')
@@ -26,6 +27,7 @@ const { unpack } = require('../../src/folder-room/member-file')
 const DC = 'http://purl.org/dc/elements/1.1/'
 const type = 'http://www.w3.org/2001/XMLSchema#string'
 const EVERY = Number(process.env.EVERY) || 9
+const SLOW = Number(process.env.SLOW) || 0
 const ITEMS = 5
 
 /** A window with one project, whose items hold these photos, one each. */
@@ -149,7 +151,7 @@ async function arriving(t, { version } = {}) {
   await share(ada, 'ada')
   renew(letters, path.join(kept, 'later'))
   return {
-    letters, photo, then, atLast: seen(ada.state()),
+    letters, rooms: path.join(homes.ben, 'rooms'), photo, then, atLast: seen(ada.state()),
     later: () => { for (let f of fs.readdirSync(letters).filter(f => f.startsWith('ada'))) fs.copyFileSync(path.join(kept, 'later', f), path.join(letters, f)) },
     async ben() {
       renew(path.join(kept, 'letters'), letters); renew(path.join(kept, 'home'), homes.ben)
@@ -183,6 +185,35 @@ function otherProject(g, version) {
   return { ...s, ...own, photos, tags, lists, items }
 }
 
+/** Tropy starts again: what ben has, says and is told. */
+async function startsAgain(g, b) {
+  let ben = b.start()
+  await ben.start(); await ben.background(); await ben.background()
+  let now = seen(b.tropy.state())
+  g.later()
+  await ben.background(); await ben.background()
+  await ben.stop()
+  return { now, atLast: seen(b.tropy.state()), claims: Object.keys(sharedIn(g.letters).ben || {}), problems: ben.journal.problems(), warnings: ben.warnings }
+}
+
+const wholeOf = g => ({ now: g.then, atLast: g.atLast, claims: [], problems: [], warnings: [] })
+
+/** The nth thing asked of the shared folder waits for `answer()`; `reached` when it is asked. `slow`: ms for each. */
+function hold(t, folder, n = Infinity, slow = 0) {
+  let answer, reach, count = 0
+  let wait = new Promise(resolve => { answer = resolve }), reached = new Promise(resolve => { reach = resolve })
+  let mocks = ['access', 'copyFile', 'mkdir', 'readdir', 'readFile', 'rename', 'stat', 'utimes', 'writeFile'].map(name => {
+    let real = fs.promises[name]
+    return t.mock.method(fs.promises, name, async (...args) => {
+      let far = args.slice(0, 2).some(x => typeof x === 'string' && x.startsWith(folder))
+      if (far && ++count === n) { reach(); await wait }
+      if (far && slow) await new Promise(resolve => setTimeout(resolve, slow))
+      return real.apply(fs.promises, args)
+    })
+  })
+  return { answer, reached, count: () => count, off: () => mocks.forEach(m => m.mock.restore()) }
+}
+
 /** Runs `cut` in the nth change of the store. */
 function atChange(tropy, n, cut) {
   let count = 0
@@ -198,6 +229,7 @@ for (let version of [undefined, '1.18']) {
     let g = await arriving(t, { version })
     let other = otherProject(g, version)
 
+    if (SLOW) hold(t, g.letters, Infinity, SLOW)
     let first = await g.ben()
     let watch = atChange(first.tropy, 0)
     let room = first.start()
@@ -206,17 +238,8 @@ for (let version of [undefined, '1.18']) {
     await room.stop()
     assert.ok(changes > 60, `${changes} changes`)
 
-    /** Tropy starts again: what ben has, says and is told. */
-    let end = async b => {
-      let ben = b.start()
-      await ben.start(); await ben.background(); await ben.background()
-      let now = seen(b.tropy.state())
-      g.later()
-      await ben.background(); await ben.background()
-      await ben.stop()
-      return { now, atLast: seen(b.tropy.state()), claims: Object.keys(sharedIn(g.letters).ben || {}), problems: ben.journal.problems(), warnings: ben.warnings }
-    }
-    let whole = { now: g.then, atLast: g.atLast, claims: [], problems: [], warnings: [] }
+    let whole = wholeOf(g)
+    let end = b => startsAgain(g, b)
     assert.deepEqual(await end(await g.ben()), whole)
 
     let ways = {
@@ -287,6 +310,112 @@ for (let version of [undefined, '1.18']) {
     }
   })
 }
+
+test('the shared folder answers late, and the project is left meanwhile: nothing is lost, doubled or put elsewhere', async t => {
+  let g = await arriving(t)
+  let other = otherProject(g)
+  let settled = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)) }
+  /** ben has something to write, too. */
+  let begin = async () => {
+    let b = await g.ben()
+    let { id } = Object.values(b.tropy.state().photos)[0]
+    await b.tropy.run('note.create', { text: '<p>From ben</p>', photo: id })
+    return b
+  }
+  let looks // the first questions are the look's, the others the round's
+  let ways = {
+    async 'another project is opened'(b, ben, drive, round) {
+      let mine = b.tropy.open(other)
+      await mine.opened
+      drive.answer(); await round; await settled()
+      assert.deepEqual(all(b.tropy.state()), all(other), 'the other project is as it was')
+      await b.tropy.open(mine).opened
+      await ben.background(); await ben.stop()
+      return startsAgain(g, b)
+    },
+    async 'another project is opened, and then Tropy quits'(b, ben, drive, round) {
+      let mine = b.tropy.open(other)
+      await mine.opened
+      let stopped = ben.stop()
+      await settled()
+      drive.answer(); await round; await stopped; await settled()
+      assert.deepEqual(all(b.tropy.state()), all(other), 'the other project is as it was')
+      await b.tropy.open(mine).opened
+      let got = await startsAgain(g, b)
+      // Closing may have shared the other project too, from a file of its own: those items are no part of this one's
+      let own = items => items.filter(i => !i.tags.includes('other 0'))
+      return { ...got, now: own(got.now), atLast: own(got.atLast) }
+    },
+    async 'Troparcel stops, and starts again'(b, ben, drive, round) {
+      let stopped = ben.stop() // Tropy waits for this before it starts another
+      await settled()
+      drive.answer(); await round; await stopped
+      return startsAgain(g, b)
+    },
+    async 'Tropy quits'(b, ben, drive, round) {
+      let mine = b.tropy.close()
+      let stopped = ben.stop()
+      await settled()
+      drive.answer(); await round; await stopped
+      await b.tropy.open(mine).opened
+      return startsAgain(g, b)
+    }
+  }
+  let b = await begin(), ben = b.start(), drive = hold(t, g.letters)
+  let { run } = ben
+  ben.run = (...args) => { looks = looks || drive.count(); return run.apply(ben, args) }
+  await ben.start(); await ben.stop()
+  drive.off()
+  let asked = drive.count()
+  assert.ok(asked > 10, `asked ${asked} times`)
+  let want = await startsAgain(g, await begin())
+  assert.deepEqual([want.claims.length, want.problems, want.warnings], [1, [], []])
+  want.claims = 1
+  for (let [way, leave] of Object.entries(ways)) {
+    await t.test(way, async () => {
+      // Opened during the look, another project gets a round of its own, as it should
+      for (let n = way === 'another project is opened' ? looks + 1 : 1; n <= asked; n++) {
+        let b = await begin(), ben = b.start(), drive = hold(t, g.letters, n)
+        try {
+          let round = ben.start()
+          await drive.reached
+          let got = await leave(b, ben, drive, round, n)
+          assert.deepEqual([ben.warnings, ben.journal.problems()], [[], []])
+          assert.deepEqual({ ...got, claims: got.claims.length }, want)
+        } catch (err) {
+          err.message = `question ${n} of ${asked}: ${err.message}`
+          throw err
+        } finally { drive.off(); t.mock.timers.reset() }
+      }
+    })
+  }
+
+})
+
+test('“share now” while the project closes during the write: they are told to try again, and nothing is called a problem or done', async t => {
+  let g = await arriving(t)
+  for (let leave of ['open', 'close']) {
+    let b = await g.ben()
+    let ben = b.start({ sharePhotos: false })
+    await ben.start(); await ben.background()
+    await b.tropy.run('note.create', { text: '<p>From ben</p>', photo: Object.values(b.tropy.state().photos)[0].id })
+    let answer, reach
+    let wait = new Promise(resolve => { answer = resolve }), reached = new Promise(resolve => { reach = resolve })
+    let { writeFile } = fs.promises
+    let mock = t.mock.method(fs.promises, 'writeFile', async (...args) => { reach(); await wait; return writeFile(...args) })
+    let asked = ben.share()
+    asked.catch(() => {})
+    await reached
+    let mine = leave === 'open' ? b.tropy.open(otherProject(g)) : b.tropy.close()
+    await mine.opened
+    answer()
+    await assert.rejects(asked, /still opening, or closing/)
+    mock.mock.restore()
+    await ben.stop()
+    assert.deepEqual([ben.journal.problems(), ben.warnings], [[], []])
+    assert.equal(Object.keys(sharedIn(g.letters).ben).length, 1, 'what the drive took is there')
+  }
+})
 
 test('another project of the same person in the same room starts clean, and gets only what is for it', async t => {
   let g = await arriving(t)

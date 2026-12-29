@@ -2,13 +2,67 @@
 
 ## Unreleased
 
+- Fixed: while Tropy's window was minimised, what a colleague shared took up to a
+  minute to arrive. It now takes a few seconds at most, as with the window open.
+  This was a known limit of 7.0.1.
+- What a colleague shared shows at once, where the folder tells Troparcel that a
+  file came in. On Windows, and on most network drives, it still takes up to 5
+  seconds.
+- One tag, field, region or deletion reaches the shared folder in under a second in
+  projects up to some thousand items; before, it took 2. Typing, new items, and
+  many changes one after the other wait for a pause of 2 seconds, as before.
+- Fixed: when your file was too large to be written again at once, your next edit
+  went out up to 5 seconds later than it could.
+- On a slow network drive, Tropy no longer stands still when a project opens, or
+  when you or a colleague changed something, while Troparcel waits for the drive.
+  A drive that stops answering in the middle of this still holds up closing.
+- Tags, list entries, notes and transcriptions that a colleague removes from many
+  items go together. Other changes no longer wait for them.
+- Photos added to shared items no longer make Tropy hang in a large project, and
+  a new member gets an item together with what was added to it.
+- Photos travel faster to and from a drive that answers late, such as a network
+  drive: fewer questions for each photo, and two photos at once while each is quick.
+- While an item of hundreds of photos arrives in a project room, your notes are
+  still shared, and Tropy closes at once. Before, both waited for its last photo.
+- Fixed: a photo that was cut short in the shared folder stayed so, and whoever
+  waited for it never got the item. Its owner's Tropy now puts it right. This was
+  a known limit of 7.0.0; it remains for damage that keeps the size of the file.
+- Publishing as IIIF again, straight to a network drive, no longer stops Tropy
+  while it looks for each image that is already there.
+
+## v7.0.1 (2026-12-29) — Split and merged items
+
+Everyone in a group should update: on a computer that still has 7.0.0, titles and
+tags of split and merged items still land on the wrong part. The room stays the
+same.
+
 - Fixed: Tropy stopped for seconds when a colleague put a tag you already have on
   thousands of items. This was a known limit of 7.0.0.
 - Fixed: a tag or list you took an item off, while a colleague had just put it
   on again, stayed off for you alone until something else changed. This was a
   known limit of 7.0.0.
 - Fixed: after one of you split or merged a shared item, titles, tags and lists
-  landed on the wrong part, for everyone. This was a known limit of 7.0.0.
+  landed on the wrong part, for everyone. While you group the photos differently,
+  they now stay with each of you, and the setup page names the item and the
+  person. When you both group them alike again, sharing goes on. Notes travel all
+  the time. This was a known limit of 7.0.0.
+
+### Known limits
+
+- What 7.0.0 already put on the wrong part stays there.
+- When a colleague splits an item, you give the whole another title and then
+  split it too, Troparcel asks about each part that nobody edited. For a PDF of
+  300 pages that can be 299 questions. docs/CONFLICTS.md lists the rarer cases of
+  split and merged items.
+- When a project is put back from a backup, and Troparcel's own record in
+  `~/.troparcel/rooms` is lost too, a tag that was removed since comes back, for
+  everyone.
+- An edit you make in the last two seconds before you quit Tropy goes out when
+  you open the project again.
+- While Tropy is minimised, a colleague's work can take up to a minute to arrive.
+- The limits of 7.0.0 below stay, except those on split and merged items, on a tag
+  taken off just as a colleague puts it back, and on a tag that arrives on
+  thousands of items.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 

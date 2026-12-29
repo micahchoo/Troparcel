@@ -106,7 +106,7 @@ A reviewer who wants to read others' work without sharing their own uses `pull`.
 
 **Templates** you make travel with the photos of a project room. A template from a collaborator is added to your Tropy, for all your projects.
 
-**Splitting and merging items.** Say alice splits a shared item into three and bob keeps it whole. A title for one part is not a title for the whole, so the fields, tags and lists of that item now stay with each of them. Troparcel's page names the item and the person. When bob splits his item too, or alice undoes her split, sharing goes on and the latest edit wins. Merging works the same way. Notes, selections and transcriptions belong to a photo and travel all the time. Everyone needs a version of Troparcel later than 7.0.0 for this.
+**Splitting and merging items.** Say alice splits a shared item into three and bob keeps it whole. A title for one part is not a title for the whole, so the fields, tags and lists of that item now stay with each of them. Troparcel's page names the item and the person. When bob splits his item too, or alice undoes her split, sharing goes on and the latest edit wins. Merging works the same way. Notes, selections and transcriptions belong to a photo and travel all the time. Everyone needs Troparcel 7.0.1 or later for this.
 
 **Joining later.** A new member receives everything shared so far when they first connect.
 

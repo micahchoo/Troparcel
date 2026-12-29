@@ -82,6 +82,9 @@ class Tropy {
   /** These ids now name something new, which needs a name of its own. */
   rename(things) { for (let at of things) this.uuids.delete(at) }
 
+  /** The state's own object: another one means that something about the items changed. */
+  items() { return this.adapter._getState().items }
+
   /**
    * How many items assign() should take. Tropy shows a tag it already has on one
    * item after another, and does nothing else until all have it: 10,000 items
@@ -99,9 +102,44 @@ class Tropy {
     return this.adapter.addItemsToList(list ? list.id : (await this.adapter.createList(v)).id, itemIds)
   }
 
-  async unassign(kind, name, itemId) {
-    if (kind === 'tag') return this.adapter.removeTags(itemId, [this.adapter.findTag(name).id])
-    return this.adapter.removeItemsFromList(this.adapter.getAllLists().find(l => l.name === name).id, [itemId])
+  /**
+   * What one command can take away: `{ kind, name, id }`, an item from the tag
+   * or list `name`, or `{ kind, id }`, a note or transcription. All of `things`
+   * are of one kind, and one name. Rejects if it did not all go: ask isGone().
+   */
+  async takeAway(things) {
+    let [{ kind, name }] = things
+    let ids = things.map(t => t.id)
+    if (kind === 'note' || kind === 'transcription') return this.remove(kind, ids)
+    let from = this.named(kind, name)
+    if (!from) return // it went, with all its items
+    return kind === 'tag' ? this.adapter.removeTags(ids, [from.id]) : this.adapter.removeItemsFromList(from.id, ids)
+  }
+
+  /** After takeAway() ended, with this error or none. */
+  isGone({ kind, name, id }, err) {
+    if (kind === 'note') return !err || (!!err.kept && !err.kept.includes(Number(id)))
+    if (kind === 'transcription') return this.digestNow(kind, id) === null
+    let from = this.named(kind, name)
+    let item = this.adapter._getState().items[id]
+    return !from || !item || !(item[`${kind}s`] || []).includes(from.id)
+  }
+
+  /**
+   * Must it go in a command of its own? A selected note: Tropy then selects the
+   * next, which could be one that goes too. One of several transcriptions:
+   * Tropy 1.18 chooses the next version to show, for one photo in a command.
+   */
+  goesAlone({ kind, id }) {
+    if (kind === 'note') return this.adapter.isSelectedNote(id)
+    if (kind !== 'transcription') return false
+    let { photos, selections, transcriptions } = this.adapter._getState()
+    let { parent } = transcriptions[id] || {}
+    return ((photos[parent] || selections[parent] || {}).transcriptions || []).length > 1
+  }
+
+  named(kind, name) {
+    return kind === 'tag' ? this.adapter.findTag(name) : this.adapter.getAllLists().find(l => l.name === name)
   }
 
   /** Is the thing still here, its field as read() found it (`v`, or nothing)? */
@@ -159,11 +197,12 @@ class Tropy {
 
   photoOf(selection) { return this.adapter._getState().selections[selection].photo }
 
-  remove(kind, id) {
+  /** `ids`: one selection, or many of the others. */
+  remove(kind, ids) {
     switch (kind) {
-      case 'note': return this.adapter.deleteNote(id)
-      case 'selection': return this.adapter.deleteSelections(this.photoOf(id), [id])
-      case 'transcription': return this.adapter.removeTranscriptions([id])
+      case 'note': return this.adapter.deleteNotes(ids)
+      case 'selection': return this.adapter.deleteSelections(this.photoOf(ids[0]), ids)
+      case 'transcription': return this.adapter.removeTranscriptions(ids)
     }
   }
 }

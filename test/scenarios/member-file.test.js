@@ -274,9 +274,9 @@ for (let when of ['before', 'after']) test(`a crash just ${when} the file is wri
   let ada = r.join('ada'), ben = r.join('ben')
   await ada.note('<p>A</p>'); await r.settle()
   await ada.note('<p>B</p>')
-  let rename = fs.renameSync
-  fs.renameSync = (from, to) => { if (to.endsWith('.troparcel') && when === 'before') throw new Error('crash'); rename(from, to); if (to.endsWith('.troparcel')) throw new Error('crash') }
-  try { await assert.rejects(ada.round(), /crash/) } finally { fs.renameSync = rename }
+  let { rename } = fs.promises
+  fs.promises.rename = async (from, to) => { if (to.endsWith('.troparcel') && when === 'before') throw new Error('crash'); await rename(from, to); if (to.endsWith('.troparcel')) throw new Error('crash') }
+  try { await assert.rejects(ada.round(), /crash/) } finally { fs.promises.rename = rename }
   ada.restart(); await r.settle()
   assert.deepEqual([ada.notes(), ben.notes()], [['A', 'B'], ['A— ada', 'B— ada']])
   assert.ok(!ada.sync.elsewhere, 'her own file is not another computer’s')
