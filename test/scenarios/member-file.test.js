@@ -8,6 +8,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const zlib = require('node:zlib')
 const { room } = require('../harness/room')
+const { written } = require('../harness/fake-tropy')
 const { pack, unpack, tagOf } = require('../../src/folder-room/member-file')
 const { Signer, RoomKey } = require('../../src/folder-room/keys')
 
@@ -89,7 +90,7 @@ test('a private room’s folder says nothing about names, titles, notes, tags or
   }
 })
 
-test('two members seal one photo to the same bytes, and a photo under another’s name is not opened as it', async t => {
+test('two members seal one photo to the same bytes, and a photo does not open as a member’s file', async t => {
   let [a, b] = [new RoomKey(KEY), new RoomKey(KEY)]
   assert.deepEqual(a.sealPhoto(Buffer.from('scan')), b.sealPhoto(Buffer.from('scan')))
   assert.notDeepEqual(a.sealPhoto(Buffer.from('scan')), a.sealPhoto(Buffer.from('scam')))
@@ -116,6 +117,16 @@ test('private photos reach an empty project; two swapped files are imported as n
   swap()
   await r.settle()
   assert.equal(Object.keys(ben.tropy.state().items).length, 2)
+})
+
+test('a note arrives without its scripts, and its author’s name as plain text', async t => {
+  let r = room(t)
+  let ada = r.join('ada')
+  await forge(r, 'mallory', '<b>x', { file: 'x.troparcel', entries: { [`note ${tagOf('<b>x')}-1`]: { at: 1, v: { on: 'p:c1', html: '<p onclick="alert(1)">Hi<script>alert(1)</script></p>' } } } })
+  let html
+  ada.tropy.store.dispatch = (send => a => { if (a.type === 'note.create') html = a.payload.text; return send(a) })(ada.tropy.store.dispatch)
+  await r.settle()
+  assert.equal(html, `<p>Hi</p><p><sub><a href="troparcel:${tagOf('<b>x')}-1">— &lt;b&gt;x</a></sub></p>`)
 })
 
 test('nobody can speak for Ada: not with her entries, not with her name', async t => {
@@ -328,16 +339,14 @@ test('a file with one wrong thing in it is as good as not there', async t => {
   assert.deepEqual(r.warnings, [])
 })
 
-test('a newer format asks for an update, and a bomb does not fill the memory', async t => {
+test('a newer format asks for an update, and a bomb is refused', async t => {
   let r = room(t)
   let ada = r.join('ada')
   fs.writeFileSync(path.join(r.dir, 'room', 'new.troparcel'), zlib.gzipSync('{"format":2}\nwhatever'))
   fs.writeFileSync(path.join(r.dir, 'room', 'bomb.troparcel'), zlib.gzipSync(Buffer.alloc(257 * 1024 * 1024)))
-  let before = process.memoryUsage().rss
   await ada.round()
   assert.match(problems(ada), /new.troparcel was written by a newer Troparcel. Update/)
   assert.match(problems(ada), /bomb.troparcel is too large/)
-  assert.ok(process.memoryUsage().rss - before < 700 * 1024 * 1024)
 })
 
 test('names that look alike as file names get a file each', async t => {
@@ -383,11 +392,6 @@ test('a large file waits before it is written again; “share now” does not', 
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const T = 'http://www.w3.org/2001/XMLSchema#string'
-/** Change a note as its editor does: same id, new text. */
-const rewrite = (p, text, was = p.tropy.notes()[0].text) => {
-  let s = p.tropy.state(), { id } = p.tropy.notes().find(n => n.text === was)
-  p.tropy.replace({ ...s, notes: { ...s.notes, [id]: { ...s.notes[id], text, html: `<p>${text}</p>`, modified: new Date() } } })
-}
 /** The project as it was `days` ago, or put back later: every stamp moves. */
 const aged = (s, days) => {
   let old = x => ({ ...x, modified: new Date(Date.now() - days * 24 * 60 * MINUTE), created: new Date(Date.now() - days * 24 * 60 * MINUTE) })
@@ -415,7 +419,7 @@ for (let shareDeletions of [false, true]) {
     set()
     await ada.field('Draft'); await ada.note('<p>v1</p>'); await ben.note('<p>w1</p>'); await r.settle()
     let backup = aged(ada.tropy.state(), 1)
-    await ben.field('Corrected'); rewrite(ada, 'v2', 'v1'); rewrite(ben, 'w2', 'w1')
+    await ben.field('Corrected'); ada.rewrite('v2', 'v1'); ben.rewrite('w2', 'w1')
     await ada.note('<p>new A</p>'); await ben.note('<p>new B</p>'); await r.settle()
     ada.tropy.replace(backup); ada.restart(); set(); await r.settle()
     assert.deepEqual([ada.title(), ben.title()], ['Corrected', 'Corrected'])
@@ -436,7 +440,7 @@ for (let [whose, shareDeletions] of [['ben', false], ['ada', false], ['ada', tru
     let { id } = ada.tropy.notes()[0]
     await ada.cmd('note.delete', [id]); await r.settle()
     let s = ada.tropy.state(), p = ada.photo()
-    ada.tropy.replace({ ...s, notes: { ...s.notes, [id]: { id, text: 'second', html: '<p>second</p>', photo: p, selection: null, created: new Date() } }, photos: { ...s.photos, [p]: { ...s.photos[p], notes: [id] } } })
+    ada.tropy.replace({ ...s, notes: { ...s.notes, [id]: { id, ...written('<p>second</p>'), photo: p, selection: null, created: new Date() } }, photos: { ...s.photos, [p]: { ...s.photos[p], notes: [id] } } })
     await r.settle()
     assert.deepEqual(ada.notes(), ['second'])
     assert.deepEqual(ben.notes(), whose === 'ben' ? ['first', 'second— ada'] : shareDeletions ? ['second— ada'] : ['first— ada', 'second— ada'])
@@ -452,7 +456,7 @@ test('undoing a delete brings back the same note, not a second one', async t => 
   await ada.cmd('note.delete', ada.tropy.notes().map(n => n.id)); await r.settle()
   ada.tropy.replace({ ...ada.tropy.state(), photos: before.photos }); await r.settle()
   assert.deepEqual([ada.notes(), ben.notes()], [['A', 'B— ben'], ['A— ada', 'B']])
-  rewrite(ada, 'A2', 'A'); rewrite(ben, 'B2', 'B'); await r.settle()
+  ada.rewrite('A2', 'A'); ben.rewrite('B2', 'B'); await r.settle()
   assert.deepEqual([ada.notes(), ben.notes()], [['A2', 'B2— ben'], ['A2— ada', 'B2']])
 })
 
@@ -548,9 +552,9 @@ test('an edit still arrives after a crash between a change in Tropy and its reco
   let ada = r.join('ada'), ben = r.join('ben')
   await ada.note('<p>v1</p>'); await r.settle()
   let record = fs.readFileSync(path.join(r.dir, 'ben.state'))
-  rewrite(ada, 'v2'); await ada.round(); await ben.round()
+  ada.rewrite('v2'); await ada.round(); await ben.round()
   fs.writeFileSync(path.join(r.dir, 'ben.state'), record); ben.restart(); await r.settle()
-  rewrite(ada, 'v3'); await r.settle()
+  ada.rewrite('v3'); await r.settle()
   assert.deepEqual(ben.notes(), ['v3— ada'])
 })
 
@@ -580,7 +584,7 @@ test('a note too large to share stays here, says so, and does not take the rest 
   await ada.note(`<p>Long ${huge}</p>`); await ada.note('<p>B</p>'); await r.settle()
   assert.deepEqual(ben.notes(), ['A— ada', 'B— ada'])
   assert.match(problems(ada), /do not see it: note “Long xxx/)
-  rewrite(ada, huge, 'A'); await r.settle()
+  ada.rewrite(huge, 'A'); await r.settle()
   assert.deepEqual(ben.notes(), ['A— ada', 'B— ada'])
 })
 

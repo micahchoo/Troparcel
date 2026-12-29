@@ -40,6 +40,8 @@ jobs:
       - run: npm test
         env:
           TROPY_SRC: ${{ github.workspace }}/tropy-src
+          # Random groups: 40 on a pull request, 1000 in the weekly run
+          SEEDS: ${{ github.event_name == 'schedule' && '1000' || '40' }}
       - run: npm run build
 
   # Only the drift test reads Tropy's source, so only it runs again.

@@ -58,13 +58,16 @@ describe('reading a pasted invite', () => {
   let roots = syncRoots(home)
 
   it('takes the invite out of what a chat or an email wraps around it', () => {
-    for (let pasted of [
-      'troparcel://folder/tropy-letters',
-      '  <troparcel://folder/tropy-letters>  ',
-      '"troparcel://folder/tropy-letters".',
-      '`troparcel://file/mnt/share/letters?photos=1`',
-      'Here is the invite: troparcel://file/mnt/share/letters?photos=1\nsee you there'
-    ]) assert.match(readInvite(pasted, roots), /^troparcel:\/\/[^\s"`<>]+[^.\s"`<>]$/, pasted)
+    let file = 'troparcel://file/mnt/share/letters?photos=1'
+    let secret = `troparcel://file/mnt/share/letters?key=${'k'.repeat(42)}A&photos=1`
+    for (let [pasted, invite] of [
+      ['troparcel://folder/tropy-letters', 'troparcel://folder/tropy-letters'],
+      ['  <troparcel://folder/tropy-letters>  ', 'troparcel://folder/tropy-letters'],
+      ['"troparcel://folder/tropy-letters".', 'troparcel://folder/tropy-letters'],
+      ['`' + file + '`', file],
+      [`Here is the invite: ${file}\nsee you there`, file],
+      [`"${secret}", he wrote`, secret]
+    ]) assert.equal(readInvite(pasted, roots), invite, pasted)
   })
 
   it('says what a wrong address is, and what to paste instead', () => {
