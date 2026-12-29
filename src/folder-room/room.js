@@ -38,8 +38,7 @@ class FolderRoom {
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
-    this.more = false // the last round left photos that can travel now
-    this.arrived = []
+    this.arrived = [] // while photos are still coming: what to say at the end
   }
 
   get name() { return this.options.syncFolder || path.basename(this.options.syncDir || '') }
@@ -90,8 +89,8 @@ class FolderRoom {
   async background() {
     let { syncMode, autoSync } = this.options
     let what = { send: syncMode !== 'pull', receive: syncMode === 'auto' }
-    await this.run(() => this.round(what, true)).catch(() => {})
-    if (!autoSync || this.stopping || !this.more) return
+    await this.run(what, true).catch(() => {})
+    if (!autoSync || !this.hasMore(what)) return
     clearTimeout(this.next)
     this.next = setTimeout(() => this.background(), 0)
   }
@@ -101,24 +100,20 @@ class FolderRoom {
 
   /** Rounds someone asked for, until the photos have travelled too. Say so if they could not run. */
   async now(what) {
-    let done = await this.run(async () => {
-      let done = await this.round(what)
-      while (this.more) done.push(...await this.round(what))
-      return done
-    })
+    let done = await this.run(what)
+    while (this.hasMore(what)) done.push(...await this.run(what))
     if (!this.sync || this.notNow) throw new Error('This project is still opening, or closing. Try again in a moment.')
     if (this.sync.hold) throw new Error('Your sync app is still copying the others’ files. Nothing was shared or received yet. Troparcel does it by itself when they are here.')
     return done
   }
 
-  run(work) {
-    let round = this.queue.then(() => this.stopping ? [] : work())
+  run(what, ifChanged = false) {
+    let round = this.queue.then(() => this.stopping ? [] : this.round(what, ifChanged))
     this.queue = round.catch(() => {})
     return round
   }
 
-  async round(what, ifChanged = false) {
-    this.more = false
+  async round(what, ifChanged) {
     try {
       this.notNow = !this.isOpen()
       if (this.notNow) return []
@@ -131,7 +126,6 @@ class FolderRoom {
       let waiting = this.sync.hold || this.sync.folder.due || (what.receive && this.sync.due)
       if (ifChanged && !photosComing && !waiting && stamp === this.stamp && SLICES.every(s => now[s] === this.seen[s])) {
         if (what.send && this.photos) await this.photos.copy()
-        this.more = this.hasMore(what)
         this.lastSync = new Date()
         return []
       }
@@ -139,7 +133,6 @@ class FolderRoom {
       // Changes made in Tropy during the round are not in `now`: seen next time.
       this.stamp = stamp
       this.seen = now
-      this.more = this.hasMore(what)
       this.arrived.push(...done)
       if (!this.photos || !this.photos.toFetch) this.say(this.arrived.splice(0)) // one line, however many turns it took
       if (this.sync.elsewhere && !this.saidElsewhere) {
@@ -162,8 +155,10 @@ class FolderRoom {
     }
   }
 
+  /** Did the last round leave photos that can travel at once? */
   hasMore({ send, receive }) {
-    return !!this.photos && !this.sync.hold && ((send && this.photos.toSend) || (receive && this.photos.toFetch))
+    if (!this.photos || this.stopping || this.notNow || this.sync.hold || this.state === 'offline') return false
+    return (send && this.photos.toSend) || (receive && this.photos.toFetch)
   }
 
   open(project) {
@@ -229,7 +224,7 @@ class FolderRoom {
     })
     this.queue = turn.catch(() => {})
     await turn
-    await this.run(() => this.round({ send: this.options.syncMode !== 'pull', receive: false, urgent: true }))
+    await this.run({ send: this.options.syncMode !== 'pull', receive: false, urgent: true })
   }
 
   titleOf(place) {
