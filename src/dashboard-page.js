@@ -191,6 +191,14 @@ function attention(e) {
       $('p', { class: 'muted' }, 'Troparcel matches items by their photo files. Your copies of these photos differ from your collaborators’: re-saved, converted, or imported with other settings. Import the original files, or ask the group to switch to a project room, where the photos travel too.'),
       e.unmatched.examples.length ? $('ul', {}, e.unmatched.examples.map(x => $('li', {}, (x.title || 'An untitled item') + ' (from ' + x.from + ')'))) : null))
   }
+  if (e.regrouped && e.regrouped.count) {
+    const n = e.regrouped.count
+    parts.push($('div', { class: 'conflict' },
+      $('p', {}, $('b', {}, n + (n === 1 ? ' item' : ' items')), (n === 1 ? ' is' : ' are') + ' split or merged differently in a collaborator’s project.'),
+      $('p', { class: 'muted' }, 'Fields, tags and lists of these items wait until you both group the photos the same way. Notes still travel.'),
+      $('ul', {}, e.regrouped.examples.map(x => $('li', {}, x.title + ' (grouped differently by ' + x.people.join(', ') + ')'))),
+      n > e.regrouped.examples.length ? $('p', { class: 'muted' }, 'And ' + (n - e.regrouped.examples.length) + ' more.') : null))
+  }
   for (const p of (e.problems || []).slice(0, 3)) {
     parts.push($('div', { class: 'conflict' }, $('p', {}, p.text + (p.count > 1 ? ' (' + p.count + ' times)' : '')), $('p', { class: 'muted' }, ago(p.at))))
   }

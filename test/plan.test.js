@@ -36,6 +36,8 @@ function world(seed) {
   /** Only a file may put a selection on another one; `ours`: what this computer took in never does. */
   let entry = (key, ours) => ({ at: 1 + rand(3), v: OWNED.includes(kindOf(key)) ? value(kindOf(key), ours) : (rand(5) ? sharedValue(key) : null) })
 
+  let grouped = () => pick([{}, {}, { a: ['a', 'b'] }, { a: ['a', 'b', 'c'] }, { b: ['b', 'c'] }, { a: ['a'], b: ['b'] }, { a: ['a'], b: ['b', 'c', 'd'] }])
+
   let id = 0
   let owned = some(14, () => {
     let kind = pick(OWNED)
@@ -55,14 +57,17 @@ function world(seed) {
     return [k, { by, at: e.at, id: o ? o.id : rand(6) ? 900 + rand(5) : rand(2) ? null : undefined, on: e.v.on, seen: o && rand(3) ? digest(kind, o.v) : d, src: rand(8) ? d : null, ...gone, ...coming, ...mine }]
   }))
   let files = NAMES.slice(rand(2)).slice(0, rand(6)).map(name => ({
-    name, entries: Object.fromEntries(some(14, () => { let k = key(); return [k, entry(k, name === ME)] })), items: rand(3) ? {} : { a: ['a', 'b'] }
+    name, entries: Object.fromEntries(some(14, () => { let k = key(); return [k, entry(k, name === ME)] })), items: grouped()
   }))
   let items = new Map(photos.map(p => [p, rand(3) ? p : photos[0]]))
-  return { me: ME, local: { shared, owned, items }, known, files, restore: !rand(3), old: !rand(4), shareDeletions: !!rand(4) }
+  if (photos.length > 2 && !rand(4)) items.delete('b') // so that `former` a+b can be a+c now
+  let groups = {}
+  for (let [p, rep] of items) if (p !== rep) groups[rep] = [...(groups[rep] || [rep]), p]
+  return { me: ME, local: { shared, owned, items, groups }, known, files, former: rand(3) ? grouped() : undefined, restore: !rand(3), old: !rand(4), shareDeletions: !!rand(4) }
 }
 
 /** The order counts too: ops run in it, and it settles which of two equal notes is matched. */
-const flat = ({ known, ops, differences, waiting }) => ({ known: [...known], ops, differences, waiting: [...waiting] })
+const flat = ({ known, waiting, apart, ...rest }) => ({ ...rest, known: [...known], waiting: [...waiting], apart: apart.map(a => `${a.place} ${a.by}`).sort() })
 
 test('plan() decides exactly what searching through everything would', () => {
   // SEEDS=400 FROM=100001 tries 40,000 others

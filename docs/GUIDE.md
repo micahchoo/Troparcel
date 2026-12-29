@@ -106,6 +106,8 @@ A reviewer who wants to read others' work without sharing their own uses `pull`.
 
 **Templates** you make travel with the photos of a project room. A template from a collaborator is added to your Tropy, for all your projects.
 
+**Splitting and merging items.** Say alice splits a shared item into three and bob keeps it whole. A title for one part is not a title for the whole, so the fields, tags and lists of that item now stay with each of them. Troparcel's page names the item and the person. When bob splits his item too, or alice undoes her split, sharing goes on and the latest edit wins. Merging works the same way. Notes, selections and transcriptions belong to a photo and travel all the time. Everyone needs a version of Troparcel later than 7.0.0 for this.
+
 **Joining later.** A new member receives everything shared so far when they first connect.
 
 ### Deleting
@@ -128,12 +130,13 @@ Agree on these before you start:
 
 1. **Every person has a different name.** Troparcel gives a name to the first person who uses it, and refuses the second.
 2. **Never edit the photo files.** Any change breaks matching for that photo, with no message.
-3. **Agree on tag names.** "Damaged" and "damage" are different tags.
-4. **Agree who edits which metadata fields.**
-5. **Answer a note with a new note.** Do not edit someone else's.
-6. **Leave “Share what I delete” off** unless the coordinator turns it on for a cleanup.
-7. **Do not change the Connection field** without asking. Another room is another group.
-8. **Tell the coordinator** before you try to fix a sync problem yourself.
+3. **Who splits or merges a shared item tells the others.** Its titles, tags and lists wait until all of you group the photos the same way ([why](#4-working-together)).
+4. **Agree on tag names.** "Damaged" and "damage" are different tags.
+5. **Agree who edits which metadata fields.**
+6. **Answer a note with a new note.** Do not edit someone else's.
+7. **Leave “Share what I delete” off** unless the coordinator turns it on for a cleanup.
+8. **Do not change the Connection field** without asking. Another room is another group.
+9. **Tell the coordinator** before you try to fix a sync problem yourself.
 
 ## 6. Troubleshooting
 

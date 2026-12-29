@@ -14,7 +14,7 @@ Troparcel is a plugin that connects the projects of a group. When you add a note
 
 [![A note written in alice's Tropy arrives in bob's, marked with alice's name](docs/media/note-arrives.gif)](docs/media/troparcel.mp4)
 
-**[Watch the 68-second film](docs/media/troparcel.mp4)** of two real Tropys and a newcomer.
+**[Watch the 64-second film](docs/media/troparcel.mp4)** of two real Tropys and a newcomer.
 
 ## How it works
 
@@ -27,6 +27,8 @@ Troparcel is a plugin that connects the projects of a group. When you add a note
 **Your name.** Each member chooses a name. Others see it on everything you add: your notes end with "— alice".
 
 **Matching items.** Troparcel knows that alice's item and bob's are the same one because they hold the same photo files. So everyone imports the same files, or, in a *project room*, Troparcel brings the photos to the members who lack them.
+
+**Split or merge an item together.** When one of you splits or merges an item that is shared, its fields, tags and lists stop travelling between you and those who have it as it was. Troparcel's page names the item and the person. Once you both group the photos the same way, sharing goes on. Notes travel all the time.
 
 ## Get started
 

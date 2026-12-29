@@ -13,7 +13,7 @@ const { Changed, Known } = require('../../src/folder-room/changed')
 const { StoreAdapter } = require('../../src/store-adapter')
 
 Changed.MOST = Infinity // the projects of tests are small
-const count = { rounds: 0, parts: 0, partsWithWork: 0 }
+const count = { rounds: 0, parts: 0, partsWithWork: 0, partsApart: 0 }
 
 /** Uuids made since Tropy started are random. Call them by the thing they were made for. */
 const namer = tropy => {
@@ -25,7 +25,7 @@ function decided(sync, ops) {
   let name = namer(sync.tropy)
   let { items, ids, groups } = sync.local
   return {
-    known: name(sync.known), ops: name(ops), differences: name(sync.differences), waiting: name(sync.waiting),
+    known: name(sync.known), ops: name(ops), differences: name(sync.differences), waiting: name(sync.waiting), apart: name(sync.apart),
     items: name(items), ids: name([...ids].filter(([place]) => !place.startsWith('s:'))), groups: Object.entries(groups), // `ids` keeps selections that went
     latest: sync.tropy.adapter.latestChange(sync.tropy.adapter.store.getState())
   }
@@ -43,6 +43,7 @@ Sync.prototype.plan = function (files, how = {}) {
   if (this.parts > parts) {
     count.parts++
     if (result.ops.length) count.partsWithWork++
+    if (result.ops.length && this.apart.length) count.partsApart++ // someone groups an item otherwise
   }
   try {
     assert.deepEqual(decided(this, result.ops), decided(everything, plan.call(everything, files, how).ops))

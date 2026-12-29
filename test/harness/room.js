@@ -52,4 +52,4 @@ function room(t, { roomKey = null, now } = {}) {
   return { dir, join, settle, warnings, group }
 }
 
-module.exports = { room }
+module.exports = { room, TITLE, type }

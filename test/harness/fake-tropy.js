@@ -188,6 +188,39 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       return { ...state, items: { ...state.items, [id]: { ...state.items[id], photos: [...state.items[id].photos, ...moved], tags: union('tags') } } }
     },
 
+    /** Undoes a merge, with the items as they were before it. */
+    'item.split'({ item, items, data }) {
+      need(state.items[item.id] && items.length, 'item.split: unknown item')
+      let back = Object.fromEntries(items.map(i => [i.id, i]))
+      let photos = Object.fromEntries(items.flatMap(i => i.photos.map(p => [p, { ...state.photos[p], item: i.id }])))
+      set({ ...state, photos: { ...state.photos, ...photos }, metadata: { ...state.metadata, [item.id]: { id: item.id, ...data } } })
+      return { ...state, items: { ...state.items, ...back, [item.id]: item } }
+    },
+
+    /** The first photo stays; each other one gets a copy of the item: its fields, tags and lists. */
+    'item.explode'({ id, photos = state.items[id].photos.slice(1) }) {
+      let item = state.items[id], made = {}, moved = {}, fields = {}
+      for (let p of photos) {
+        need(item.photos.includes(p), `item.explode: photo ${p} is not in item ${id}`)
+        let copy = nextId++
+        made[copy] = { ...item, id: copy, photos: [p] }
+        moved[p] = { ...state.photos[p], item: copy }
+        fields[copy] = { ...state.metadata[id], id: copy }
+      }
+      set({ ...state, metadata: { ...state.metadata, ...fields } })
+      set({ ...state, photos: { ...state.photos, ...moved } })
+      return { ...state, items: { ...state.items, ...made, [id]: { ...item, photos: item.photos.filter(p => !photos.includes(p)) } } }
+    },
+
+    /** Undoes a split: `item` as it was before, its fields as they are now. */
+    'item.implode'({ item, items }) {
+      need(state.items[item.id] && items.every(i => state.items[i]), 'item.implode: unknown item')
+      set({ ...state, photos: { ...state.photos, ...Object.fromEntries(item.photos.map(p => [p, { ...state.photos[p], item: item.id }])) } })
+      let left = { ...state.items, [item.id]: item }
+      for (let i of items) delete left[i]
+      return { ...state, items: left }
+    },
+
     'selection.create'({ photo, x, y, width, height, angle }) {
       need(state.photos[photo], `selection.create: photo ${photo} not found`)
       need([x, y, width, height].every(Number.isFinite), 'selection.create: bad region')

@@ -2,7 +2,7 @@
 
 /**
  * A round plans only what changed (changed.js). Random groups do here what
- * could make it miss something: merge, split, add and delete items and
+ * could make it miss something: merge, split, undo that, add and delete items and
  * photos, put one photo in two items, write on regions, rename tags, lists
  * and files, use an id again, paste a note with its footer, put back a
  * backup, lose the record, type or close the project while a round runs. Each round is planned
@@ -18,6 +18,9 @@ const path = require('node:path')
 const { room } = require('../harness/room')
 const { written } = require('../harness/fake-tropy')
 const TITLE = 'http://purl.org/dc/elements/1.1/title', type = 'http://www.w3.org/2001/XMLSchema#string'
+
+/** What changes how the photos are grouped: after it everything is planned. */
+const REGROUPS = new Set(['merge', 'split', 'explode', 'undo', 'addPhoto', 'consolidate', 'backup', 'lose', 'restart'])
 
 async function group(t, seed) {
   let x = seed * 2654435761 >>> 0
@@ -39,7 +42,7 @@ async function group(t, seed) {
       else fs.writeFileSync(to, body)
     }
   }
-  let backups = new Map(), n = 0, nid = 50000
+  let backups = new Map(), undo = new Map(), n = 0, nid = 50000
   for (let step = 0; step < 70; step++) {
     let p = pick(people), s = p.tropy.state()
     let set = more => p.tropy.replace({ ...p.tropy.state(), ...more })
@@ -65,7 +68,19 @@ async function group(t, seed) {
       dropTag: () => { let t = pick(Object.values(s.tags)); if (t) { let tags = { ...s.tags }; delete tags[t.id]; set({ tags }) } },
       list: () => { let l = Object.values(s.lists).filter(l => l.id); return l.length && rand(3) ? p.cmd('list.item.add', { id: pick(l).id, items: [item.id] }) : p.cmd('list.create', { name: `l${rand(3)}`, parent: 0 }) },
       relist: () => { let l = pick(Object.values(s.lists).filter(l => l.id)); if (l) set({ lists: { ...s.lists, [l.id]: { ...l, name: `m${++n}` } } }) },
-      merge: () => { let b = pick(items); return b !== item && p.cmd('item.merge', [item.id, b.id]) },
+      merge: async () => {
+        let b = pick(items), { id, ...data } = s.metadata[item.id] || {}
+        if (b === item) return
+        await p.cmd('item.merge', [item.id, b.id])
+        undo.set(p, () => p.cmd('item.split', { item, items: [b], data }))
+      },
+      explode: async () => { // every photo gets an item, with the fields, tags and lists of the whole
+        if (item.photos.length < 2) return
+        await p.cmd('item.explode', { id: item.id })
+        let made = Object.keys(p.tropy.state().items).filter(i => !s.items[i]).map(Number)
+        undo.set(p, () => p.cmd('item.implode', { item, items: made }))
+      },
+      undo: async () => { let back = undo.get(p); undo.delete(p); if (back) await back().catch(() => {}) }, // what it was of may be gone
       split: () => {
         if (item.photos.length < 2) return
         let id = ++nid, gone = item.photos.at(-1)
@@ -93,6 +108,7 @@ async function group(t, seed) {
       breaks: () => { p.tropy.fails = rand(2) ? null : a => rand(3) ? null : 'SQLITE_BUSY'; p.tropy.fails = p.tropy.fails || (() => null) }
     }
     let name = rand(2) ? 'round' : pick(Object.keys(acts))
+    if (step > 34 && REGROUPS.has(name)) continue // from here on they stay as they are, also where they differ
     if (name !== 'round') { await acts[name](); continue }
     let half = rand(8), how = half === 0 ? { receive: false } : half === 1 ? { send: false } : {}
     if (!rand(6)) how.whole = true
@@ -123,7 +139,7 @@ test('planning only what changed decides what planning everything does', async t
     process.env.SEED = seed // both-ways.js names it
     await group(t, seed)
   }
-  assert.ok(count.parts > count.rounds / 2 && count.partsWithWork > seeds, JSON.stringify(count))
+  assert.ok(count.parts > count.rounds / 2 && count.partsWithWork > seeds && count.partsApart > seeds, JSON.stringify(count))
 })
 
 test('what Tropy refused, or was not asked because it had refused others, is planned again though nothing there changed', async t => {

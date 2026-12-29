@@ -1,6 +1,6 @@
 'use strict'
 
-const { plan, recognise, findSelections, after, HIDDEN, OWNED, digest, kindOf, placeOf, nameOf } = require('./plan')
+const { plan, recognise, findSelections, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf } = require('./plan')
 const { Folder } = require('./folder')
 const { isDue } = require('./due')
 const { Record } = require('./record')
@@ -31,7 +31,7 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  */
 class Sync {
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
-    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), files: [], hold: false })
+    Object.assign(this, { logger, me, shares, shareDeletions, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
     adapter.stay() // this record is of the project open now
     this.tropy = new Tropy(adapter, tagOf(me))
     this.record = new Record(stateFile)
@@ -78,6 +78,8 @@ class Sync {
     this.files = files
     this.hold = hold
     if (hold) return [] // never join half a room
+    let own = files.find(f => f.name === this.me)
+    this.former = own && !newer && !this.fresh && !this.old ? own.items : undefined
     if (newer) { // take in what my file knows and my record does not, before I write it again
       this.elsewhere = true
       await this.tropy.adapter.whenSaved()
@@ -87,12 +89,15 @@ class Sync {
     await this.tropy.adapter.whenSaved()
     let { old } = this
     if (old) this.forget()
-    let { ops, local } = this.plan(files, { restore: this.fresh || old, old, whole })
+    let restore = this.fresh || old
+    let { ops, local, skipped } = this.plan(files, { restore, old, whole })
     let { known } = this
     if (send) {
+      // My file says it no more after this: keep it for me
+      if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.keep({ do: 'set', key, by: this.me, at }, v, local)
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
-      await this.folder.write({ entries: this.mine.from(known), items: this.local.groups }, { urgent, save: () => this.save() })
+      await this.folder.write({ entries: this.mine.from(known), items: itemsOf(this.me, this.local, files) }, { urgent, save: () => this.save() })
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
@@ -136,9 +141,10 @@ class Sync {
   plan(files, { restore = false, old = false, whole = false } = {}) {
     let { known, changed } = this
     let items = this.tropy.adapter.getAllItemsFull()
-    let part = restore || old ? null : changed.part({ known, items, files })
+    let { former } = this
+    let part = restore || old ? null : changed.part({ known, items, files, former })
     let result = this.decide(whole ? null : part, files, { restore, old })
-    let { local, ops } = result
+    let { local, ops, skipped } = result
     if (part && !whole) {
       this.merge(part, result)
       this.parts++
@@ -149,12 +155,15 @@ class Sync {
       this.local = { items: local.items, ids: local.ids, groups: byName(Object.entries(local.groups)) }
       this.differences = result.differences
       this.waiting = result.waiting
+      this.apart = result.apart
       this.wholeAt = this.now()
       this.parts = 0
     }
     // With `restore` or `old`, plan() asks something else than the next round will
-    if (restore || old) changed.reset(); else changed.planned(whole ? null : part, { known: this.known, items, files, ops, local })
-    return { ops, local }
+    if (restore || old) changed.reset(); else changed.planned(whole ? null : part, {
+      known: this.known, items, files, former, ops, local, toWrite: itemsOf(this.me, this.local, files)
+    })
+    return { ops, local, skipped }
   }
 
   /** Everything was planned, and `part` is all that should have had something to do. Say so once if it is not. */
@@ -200,6 +209,7 @@ class Sync {
       local: { ...local, shared: new Map(shared(local.shared)), owned: local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) },
       known: new Map(shared(known)),
       files: files.map(f => ({ ...f, entries: Object.fromEntries(shared(Object.entries(f.entries))) })),
+      former: this.former,
       restore,
       old,
       shareDeletions: this.shareDeletions
@@ -220,7 +230,7 @@ class Sync {
   }
 
   /** Put what plan() said of a part in its place. */
-  merge({ keys, photos }, { known, local, differences, waiting, touched }) {
+  merge({ keys, photos }, { known, local, differences, waiting, apart, touched }) {
     this.known.touched = new Set()
     for (let key of touched) if (known.has(key)) this.known.set(key, known.get(key)); else this.known.delete(key)
 
@@ -237,6 +247,8 @@ class Sync {
 
     let isHere = d => keys.has(d.key) || photos.has(placeOf(d.key).slice(2))
     if (this.differences.some(isHere) || differences.length) this.differences = [...this.differences.filter(d => !isHere(d)), ...differences]
+    let isApart = d => photos.has(d.place.slice(2))
+    if (apart.length || this.apart.some(isApart)) this.apart = [...this.apart.filter(d => !isApart(d)), ...apart]
     if (waiting.size || places.some(place => this.waiting.has(place))) { // a new one: room.js counts it again
       let here = new Set(places)
       this.waiting = new Set([...[...this.waiting].filter(place => !here.has(place)), ...waiting])
@@ -245,7 +257,7 @@ class Sync {
 
   async apply(ops, local) {
     let done = []
-    let assign = new Map() // one command per tag or list, however many items
+    let assign = new Map() // few commands per tag or list, however many items
     let settled = (op, more) => {
       let mine = op.by === this.me ? { v: op.v } : {}
       let src = digest(kindOf(op.key), op.v)
@@ -311,8 +323,11 @@ class Sync {
     this.retryLater(failed, early)
     for (let [name, { kind, v, ids, ops }] of assign) {
       try {
-        await this.tropy.assign(kind, v, ids)
-        for (let op of ops) settled(op)
+        let most = this.tropy.mostAtOnce(kind, v.name)
+        for (let i = 0; i < ids.length; i += most) {
+          await this.tropy.assign(kind, v, ids.slice(i, i + most))
+          for (let op of ops.slice(i, i + most)) settled(op) // these are saved, whatever comes of the rest
+        }
       } catch (err) {
         if (err.left) throw err
         this.missed = true

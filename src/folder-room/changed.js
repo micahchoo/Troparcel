@@ -30,6 +30,11 @@ class Known extends Map {
  * So where nothing changed since plan() last looked, and it then had nothing
  * to do and nothing to write down, it would say the same again.
  *
+ * How each member groups the photos into items is the exception: it is
+ * compared as a whole, and a split or a merge moves entries between items. When
+ * any grouping changed, or mine is not in my file yet, everything is planned.
+ * An item that someone groups otherwise for good is an item like any other.
+ *
  * `links` says what belongs together: a photo (`p:<name>`, as places are
  * named in plan.js), the local items that have it (their ids), and the
  * entries on it (their keys). An entry on a selection hangs on the
@@ -51,6 +56,8 @@ class Changed {
     this.all = null // the adapter's items, when they were last planned…
     this.items = new Map() // …and each by its id
     this.files = new Map() // the others' files, by member, when they were last planned
+    this.former = undefined // plan()'s: how my own file grouped the photos then
+    this.isWritten = true // …and is that how they are grouped here?
     this.todo = new Set() // the keys of what plan() wanted done: until it is, plan() must say so again
   }
 
@@ -59,9 +66,10 @@ class Changed {
    * with it. null: plan everything. `items` as the adapter nests them: the same
    * object if nothing in it changed.
    */
-  part({ known, items, files }) {
+  part({ known, items, files, former }) {
     let others = files.filter(f => f.name !== this.me)
     if (!this.links || others.length !== this.files.size || !others.every(f => this.files.has(f.name))) return null
+    if (!this.isWritten || !isSame(former, this.former) || others.some(f => !isSame(f.items, this.files.get(f.name).items))) return null
     let from = new Set([...this.todo, ...known.touched])
     for (let key of from) this.linkEntry(key, known.get(key))
     if (items !== this.all) {
@@ -69,18 +77,23 @@ class Changed {
       for (let item of items) {
         let id = item['@id']
         left.delete(id)
-        if (this.items.get(id) === item) continue
+        let was = this.items.get(id)
+        if (was === item) continue
+        if (isRegrouped(was, item)) return null
         this.linkItem(item, known)
         from.add(id)
       }
-      for (let id of left) from.add(id)
+      for (let id of left) {
+        if (isRegrouped(this.items.get(id))) return null
+        from.add(id)
+      }
     }
     for (let f of others) if (this.files.get(f.name) !== f) for (let node of this.newIn(f, this.files.get(f.name))) from.add(node)
     return from.size > (known.size + items.length) * Changed.MOST ? null : this.reach(from)
   }
 
   /** plan() has looked at `part` (null: at everything), and wants `ops` done. */
-  planned(part, { known, items, files, ops, local }) {
+  planned(part, { known, items, files, former, ops, local, toWrite }) {
     let others = files.filter(f => f.name !== this.me)
     if (!part) {
       this.reset()
@@ -94,6 +107,8 @@ class Changed {
     if (items !== this.all) this.items = new Map(items.map(i => [i['@id'], i]))
     this.all = items
     this.files = new Map(others.map(f => [f.name, f]))
+    this.former = former
+    this.isWritten = !former || isSame(former, toWrite)
     this.todo = new Set(ops.map(op => op.key))
   }
 
@@ -107,11 +122,6 @@ class Changed {
       yield key
     }
     for (let key in before.entries) if (!(key in file.entries)) yield key
-    for (let photo in { ...before.items, ...file.items }) {
-      if (isSame(before.items[photo], file.items[photo])) continue
-      this.linkGroup(photo, file.items[photo])
-      yield `p:${photo}`
-    }
   }
 
   linkFile(file, known) {
@@ -192,6 +202,14 @@ class Changed {
 }
 
 const nodeOf = place => place.startsWith('s:') ? `selection ${place.slice(2)}` : `p:${place.slice(2)}`
+
+const namesOf = item => item.photo.filter(p => p.checksum).map(photoName).sort().join()
+
+/** Was the item (then, now) split, merged, or given another photo? A new or deleted item of one photo regroups nothing. */
+function isRegrouped(was, now) {
+  if (was && now) return namesOf(was) !== namesOf(now)
+  return (was || now).photo.length > 1
+}
 
 /** Do two values made of JSON say the same? */
 function isSame(a, b) {
