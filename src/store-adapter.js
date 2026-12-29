@@ -268,10 +268,16 @@ class StoreAdapter {
    * no load is running" means loaded, whenever we first look. Timing
    * cannot: in a small project the loads end ~50 ms after it opens, before
    * Troparcel has started, and in a 10,000-item one they start ~2 s after.
+   * Tropy 1.18 (known by `qr.matches`) freezes the initial array too, but
+   * sets `project.isReady` once it takes commands; it drops earlier ones.
    * test/scenarios/tropy-drift.test.js checks Tropy still works this way.
    */
+  isLoaded() {
+    return isLoaded(this._getState())
+  }
+
   whenLoaded({ fallback = 15000 } = {}) {
-    let loaded = () => isLoaded(this._getState())
+    let loaded = () => this.isLoaded()
     if (loaded()) return Promise.resolve()
     return new Promise(resolve => {
       let unsub = () => {}
@@ -403,10 +409,11 @@ class StoreAdapter {
         }
         if (result) return finish(resolve, result)
         // The command ran to the end without its effect: it failed.
-        if (seq && state.activities && !state.activities[seq] && seenActivity) {
+        let running = !!seq && seq in runningCommands(state)
+        if (seq && !running && seenActivity) {
           finish(reject, new Error(`${action.type} finished without effect`))
         }
-        if (seq && state.activities && state.activities[seq]) seenActivity = true
+        if (running) seenActivity = true
       }
       let seenActivity = false
       let timer = setTimeout(() =>
@@ -467,7 +474,7 @@ class StoreAdapter {
   _restoreNav(nav) {
     let now = pickNav(this._getState().nav)
     if (JSON.stringify(now) === JSON.stringify(nav)) return
-    this.store.dispatch({ type: NAV.UPDATE, payload: nav })
+    this.store.dispatch(nav.select ? selectAction(nav.select) : { type: NAV.UPDATE, payload: nav })
   }
 
   deleteNote(id) {
@@ -753,21 +760,48 @@ function liveNote(state, id) {
 }
 
 function isLoaded(state) {
-  let items = state && state.qr && state.qr.items
-  return Array.isArray(items) && Object.isFrozen(items) && !isLoading(state)
+  let qr = state && state.qr
+  if (!qr || isLoading(state)) return false
+  if ('matches' in qr) return !!(state.project && state.project.isReady) // 1.18
+  return Array.isArray(qr.items) && Object.isFrozen(qr.items)
+}
+
+/** Commands now running, by sequence number. 1.18 keeps past ones beside them. */
+function runningCommands(state) {
+  let activities = (state && state.activities) || {}
+  return activities.busy || activities
 }
 
 function isLoading(state) {
-  return Object.values((state && state.activities) || {}).some(a => /load$/i.test(String(a && a.type)))
+  return Object.values(runningCommands(state)).some(a => /load$/i.test(String((a && a.type) || a)))
 }
 
-/** The parts of the view a Troparcel write may disturb; only those set. */
+/**
+ * The parts of the view a Troparcel write may disturb; only those set.
+ * Tropy 1.18 keeps what is selected in `nav.select`; before, flat in `nav`.
+ */
 function pickNav(nav = {}) {
+  if (nav.select) {
+    let { item, photo, note } = nav.select
+    return { select: { item, photo, note } }
+  }
   let out = {}
   for (let k of ['mode', 'query', 'items', 'photo', 'selection', 'note']) {
     if (nav[k] !== undefined) out[k] = nav[k]
   }
   return out
+}
+
+/**
+ * Select again what was selected (Tropy 1.18). The reducer takes the item
+ * selection whole, and `photo` may name a photo or a selection. `photos` and
+ * `notes` are its defaults for a missing cursor: none, so none is chosen.
+ */
+function selectAction({ item, photo, note }) {
+  return {
+    type: NAV.SELECT_ITEM,
+    payload: { item, photo: photo.cursor, note: note.cursor, photos: [null], notes: {} }
+  }
 }
 
 module.exports = { StoreAdapter }

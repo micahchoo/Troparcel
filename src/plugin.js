@@ -4,8 +4,8 @@
  * Troparcel — collaboration for Tropy.
  *
  * Shares notes, tags, metadata, selections, transcriptions and lists
- * between Tropy projects through CRDTs (Yjs), over a Troparcel server or a
- * shared folder. Items are matched by their photos' checksums, so each
+ * between Tropy projects, through a shared folder (folder-room/) or a
+ * Troparcel server (sync-engine.js). Items are matched by their photos' checksums, so each
  * researcher keeps their own photos and only the annotations travel.
  *
  * Modes:
@@ -16,6 +16,7 @@
  */
 
 const { SyncEngine } = require('./sync-engine')
+const { FolderRoom } = require('./folder-room/room')
 const { parseConnectionString } = require('./connection-string')
 const { findRoomFolder } = require('./sync-folders')
 const { Journal } = require('./journal')
@@ -232,12 +233,19 @@ class TroparcelPlugin {
     }
   }
 
+  /** Encrypted folder rooms still need SyncEngine: FolderRoom writes plain files. */
+  _newEngine() {
+    let { transport, roomKey } = this.options
+    let Engine = transport === 'file' && !roomKey ? FolderRoom : SyncEngine
+    return new Engine(this.options, this.context.logger, this._store())
+  }
+
   async startBackgroundSync() {
     if (this.engine || this._unloading) return
     let delay = 5000
 
     while (!this._unloading) {
-      this.engine = new SyncEngine(this.options, this.context.logger, this._store())
+      this.engine = this._newEngine()
       try {
         await this.engine.start({ skipStartupDelay: true })
         this.notify('sync.started', { room: this.options.room, mode: this.options.syncMode })
@@ -265,7 +273,7 @@ class TroparcelPlugin {
   /** An engine for one hook call when background sync is not running. */
   async _withEngine(fn) {
     if (this.engine) return fn(this.engine)
-    let engine = new SyncEngine(this.options, this.context.logger, this._store())
+    let engine = this._newEngine()
     await engine.start({ skipStartupDelay: true, skipInitialSync: true })
     try {
       return await fn(engine)
@@ -294,6 +302,8 @@ class TroparcelPlugin {
 
     try {
       let count = await this._withEngine(async engine => {
+        // A folder round costs the same for one item as for all.
+        if (engine instanceof FolderRoom) return (await engine.share(), ids.size)
         let items = engine.readSyncableItems()
           .filter(item => ids.size === 0 || ids.has(item['@id']))
         await engine.pushLocal(items, engine.vault.nextPushSeq())
@@ -332,9 +342,11 @@ class TroparcelPlugin {
       this.context.logger.warn('Troparcel Import: mode is "push" — nothing is received')
       return
     }
-    if (this.engine) this.engine.pause()
+    let running = this.engine instanceof SyncEngine ? this.engine : null
+    if (running) running.pause()
     try {
       let result = await this._withEngine(async engine => {
+        if (engine instanceof FolderRoom) return { applied: (await engine.receive()).length }
         // A fresh engine needs a moment to receive the room's state.
         if (engine !== this.engine) await new Promise(r => setTimeout(r, 3000))
         return engine.applyOnDemand()
@@ -346,7 +358,7 @@ class TroparcelPlugin {
       this.context.logger.error(`Troparcel Import: failed — ${err.message}`)
       this.notify('sync.error', { op: 'import', room: this.options.room, message: err.message })
     } finally {
-      if (this.engine) this.engine.resume()
+      if (running) running.resume()
     }
   }
 

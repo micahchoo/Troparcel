@@ -1,5 +1,20 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- **Shared folders, rewritten without a CRDT.** Each member writes one plain
+  JSON file and reads the others'. Upgrade a group together: folders written by
+  6.1 (`.yjs` files) are not read. Nothing in anyone's Tropy project is lost.
+  Server rooms and private rooms work as before.
+- In a shared folder a retracted note is removed, not struck through; there are
+  no `@name` tags, no received list, no signatures and no backup files, and a
+  template travels only with the photos of a project room.
+- One person can share several projects in one folder.
+- **Ready for Tropy 1.18**, checked against its source: a note that arrives does
+  not move your view, sync waits for the project to load, and a command that
+  fails is reported at once.
+- `npm test` takes 8 seconds instead of 64.
+
 ## v6.1.0 (2026-10-05) — Set up from a page, rooms for every group
 
 ### New

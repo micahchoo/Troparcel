@@ -2,6 +2,23 @@
 
 What happens when collaborators change the same thing, and why. For the code that does it, see [DEVELOPER.md](DEVELOPER.md).
 
+## Shared folders
+
+A shared folder without encryption works by simpler rules, all in one pure function, `plan()` in `src/folder-room/plan.js`. The rest of this page is about server rooms and private rooms.
+
+Each member writes one file: the entries they were the last to change. Nothing merges files, because no file has two writers. Each computer compares three things: Tropy now, what it last agreed on with the group, and what each member's file says.
+
+| What | Rule |
+|---|---|
+| Field, tag, list membership | Every change adds 1 to the entry's number. The highest number wins |
+| Two people change one field at once | Same number, different values: each keeps their own and both pages ask. "Keep mine" and "Use theirs" settle it for everyone |
+| Two people add and remove a tag at once | Adding wins |
+| Note, selection, transcription | Only its author's file holds it. When it leaves that file, it is deleted for the others, unless they edited their copy or wrote on it |
+| A file that is missing or half copied | Says nothing. Nothing is deleted because of it |
+| A photo that is not in this project | What the others wrote about it waits |
+
+Items are matched by any photo they share, so adding, merging or splitting photos does not lose them.
+
 ## The room
 
 A room is one [Yjs](https://docs.yjs.dev/) document. Yjs merges concurrent changes to it without a server deciding; the Troparcel server only relays and stores. Troparcel then decides, per kind of data, what a merged change means for each person's Tropy project.
