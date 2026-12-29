@@ -355,10 +355,10 @@ class FolderRoom {
     }
   }
 
-  /** `identity` and `field` as dashboardStatus() gave them. */
-  async resolveConflict(identity, field, choice) {
+  /** `key` as dashboardStatus() gave it. */
+  async resolveConflict(key, choice) {
     let turn = this.queue.then(async () => {
-      let d = this.sync && this.sync.differences.find(d => d.key === `field ${identity} ${field}`)
+      let d = this.sync && this.sync.differences.find(d => d.key === key)
       if (!d) throw new Error('That is already settled.')
       this.seen = null // the choice is mine to publish, and “mine” changes nothing in Tropy: no round may be skipped before it is out
       await this.sync.settle(d, choice)
@@ -378,7 +378,7 @@ class FolderRoom {
     return this.sync.differences.map(({ key, mine, theirs, by }) => {
       let place = placeOf(key)
       return {
-        identity: place,
+        key,
         field: key.slice('field '.length + place.length + 1),
         title: this.titleOf(place),
         localValue: mine,

@@ -178,8 +178,8 @@ function attention(e) {
         $('div', { class: 'value' }, $('b', {}, 'Yours'), c.localValue || '(empty)'),
         $('div', { class: 'value' }, $('b', {}, (c.remoteAuthor || 'Theirs') + '’s'), c.remoteValue || '(empty)')),
       $('div', { class: 'row' },
-        $('button', { onclick: () => act('resolve', { identity: c.identity, field: c.field, choice: 'theirs' }) }, 'Use theirs'),
-        $('button', { onclick: () => act('resolve', { identity: c.identity, field: c.field, choice: 'mine' }) }, 'Keep mine'))))
+        $('button', { onclick: () => act('resolve', { key: c.key, choice: 'theirs' }) }, 'Use theirs'),
+        $('button', { onclick: () => act('resolve', { key: c.key, choice: 'mine' }) }, 'Keep mine'))))
   }
   if (e.unmatched.count) {
     const n = e.unmatched.count

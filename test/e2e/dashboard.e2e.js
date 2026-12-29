@@ -126,7 +126,7 @@ test('the dashboard: setup, status, conflicts, and only for this computer', { ti
     assert.equal(c.field, TITLE)
     assert.match(c.remoteValue, /carol/)
 
-    let res = await dash.act('resolve', { identity: c.identity, field: c.field, choice: 'theirs' })
+    let res = await dash.act('resolve', { key: c.key, choice: 'theirs' })
     assert.equal(res.ok, true, JSON.stringify(res))
     await until('alice to have carol\'s title', async () =>
       ((await alice.api.data(item.id))[TITLE] || {}).text === 'Letter to Castlereagh (carol)', { timeout: 20000 })

@@ -138,7 +138,7 @@ async function perform(plugin, action, input) {
     }
     case 'resolve':
       if (!engine) throw new Error('Troparcel is not connected yet.')
-      await engine.resolveConflict(input.identity, input.field, input.choice)
+      await engine.resolveConflict(input.key, input.choice)
       return input.choice === 'theirs' ? 'Their value is in your project now.' : 'Your value is being sent to the group.'
     case 'share':
       if (!engine) throw new Error('Troparcel is not connected yet.')

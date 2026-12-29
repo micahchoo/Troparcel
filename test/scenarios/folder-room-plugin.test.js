@@ -75,7 +75,7 @@ for (let version of ['1.17', '1.18']) {
     await g.settle(ada, ben)
     let [c] = ada.status().conflicts
     assert.deepEqual([c.title, c.localValue, c.remoteValue, c.remoteAuthor, c.field], ['ADA', 'ADA', 'BEN', 'ben', TITLE])
-    await ada.room.resolveConflict(c.identity, c.field, 'theirs')
+    await ada.room.resolveConflict(c.key, 'theirs')
     await g.settle(ada, ben)
     assert.equal(ada.tropy.state().metadata[1][TITLE].text, 'BEN')
     assert.deepEqual(ada.status().conflicts, [])

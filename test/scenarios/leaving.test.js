@@ -489,7 +489,7 @@ test('a choice between two titles made after another project was opened changes 
   let other = otherProject(g)
   let mine = b.tropy.open(other)
   await mine.opened
-  for (let choice of ['mine', 'theirs']) await assert.rejects(ben.resolveConflict(place, `${DC}title`, choice), /still opening, or closing/)
+  for (let choice of ['mine', 'theirs']) await assert.rejects(ben.resolveConflict(differs.key, choice), /still opening, or closing/)
   assert.deepEqual(all(b.tropy.state()), all(other))
   await ben.stop()
 })

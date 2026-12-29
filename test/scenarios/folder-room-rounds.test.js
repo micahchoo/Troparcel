@@ -434,7 +434,7 @@ for (let [choice, title] of [['theirs', 'BEN'], ['mine', 'ADA']]) {
     // The folder is away just when the choice is to be written
     let { folder } = ada.room.sync, { write } = folder
     folder.write = async () => { throw new Error('ENOENT') }
-    await assert.rejects(ada.room.resolveConflict(c.identity, c.field, choice), /ENOENT/)
+    await assert.rejects(ada.room.resolveConflict(c.key, choice), /ENOENT/)
     ada.rounds()
     await ada.sync()
     assert.equal(ada.rounds(), 1)
@@ -453,7 +453,7 @@ for (let [choice, title] of [['theirs', 'BEN'], ['mine', 'ADA']]) {
     await ada.title('ADA'); await ben.title('BEN'); await g.settle(ada, ben)
     let [c] = ada.room.conflicts()
     ada.rounds()
-    let chosen = ada.room.resolveConflict(c.identity, c.field, choice)
+    let chosen = ada.room.resolveConflict(c.key, choice)
     await Promise.all([chosen, ada.sync()])
     assert.equal(ada.rounds(), 2)
     await ben.sync()
@@ -634,7 +634,7 @@ test('random groups that look every 5 s, and skip what they can, end in step, wh
       let m = people.find(m => m.room.conflicts().length)
       if (!m) break
       let [c] = m.room.conflicts()
-      await m.room.resolveConflict(c.identity, c.field, rand(2) ? 'mine' : 'theirs')
+      await m.room.resolveConflict(c.key, rand(2) ? 'mine' : 'theirs')
       await quiet()
     }
     let view = ({ tropy }) => {
