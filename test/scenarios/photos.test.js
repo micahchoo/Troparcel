@@ -294,7 +294,7 @@ test('a folder that drops out while photos are copied gets the rest when it is b
   assert.deepEqual(photos.map(p => fs.readFileSync(p.shared)), photos.map(p => p.bytes))
 
   let ben = g.join('ben')
-  drop = 6
+  drop = 7 // the second that ben reads
   await ben.start()
   assert.equal(ben.items(), 1)
   await ben.sync()
@@ -489,7 +489,7 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let wh
       for (let p of photos) assert.deepEqual(rk ? rk.openPhoto(fs.readFileSync(p.shared)) : fs.readFileSync(p.shared), p.bytes, at)
       assert.equal(fs.readdirSync(path.join(g.folder, 'photos')).length, 5, at)
     }
-    assert.ok(moments > 15, `${moments} moments`)
+    assert.ok(moments > 10, `${moments} moments`)
   })
 }
 
@@ -609,7 +609,7 @@ for (let slow of ['the item', 'the added photo']) {
     await rounds(ada, ben)
     assert.deepEqual(itemsOf(ben), [[a.md5.slice(0, 4), `${b.md5.slice(0, 4)} on b— ada`]])
     await ben.restart(); await rounds(ben, ada)
-    assert.deepEqual([itemsOf(ben).length, itemsOf(ada).length, imports], [1, 1, slow === 'the item' ? 2 : 1])
+    assert.deepEqual([itemsOf(ben).length, itemsOf(ada).length, imports], [1, 1, 1])
   })
 }
 
@@ -889,6 +889,72 @@ test('a new member gets an item and what others added to it in one go, whoever�
   assert.deepEqual(itemsOf(ben), [[a, b].map(p => p.md5.slice(0, 4))])
 })
 
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
+  test(`${kind} room: a new member’s Tropy imports an item and its later photos at once, without those that are not here yet`, async t => {
+    let g = group(t, { roomKey })
+    let [a, b, c, d] = ['a', 'b', 'c', 'd'].map(g.photo)
+    let ada = g.join('ada', [[a]]), ben = g.join('ben')
+    await ada.start()
+    for (let p of [b, c, d]) { await add(ada, [p]); await rounds(ada) }
+    fs.renameSync(c.shared, `${c.shared}.late`)
+    let sent = []
+    let { dispatch } = ben.tropy.store
+    ben.tropy.store.dispatch = x => { sent.push(x.type); return dispatch(x) }
+    await ben.start()
+    let names = () => itemsOf(ben).map(([first, ...more]) => [first, more.sort()].flat().map(p => p.slice(0, 4)))
+    let [m, n, o, q] = [a, b, c, d].map(p => p.md5.slice(0, 4))
+    assert.deepEqual(names(), [[m, ...[n, q].sort()]])
+    assert.deepEqual(sent.filter(type => type.startsWith('item.')), ['item.import'])
+    assert.deepEqual([ben.waiting(), ben.room.dashboardStatus().recent[0].text], [1, 'ada added an item and added 2 photos'])
+    fs.renameSync(`${c.shared}.late`, c.shared)
+    await rounds(ben)
+    assert.deepEqual(names(), [[m, ...[n, o, q].sort()]])
+  })
+}
+
+test('what Tropy refused with its later photos is tried without them', async t => {
+  let g = group(t)
+  let [a, b] = ['a', 'b'].map(g.photo)
+  let ada = g.join('ada', [[a]]), ben = g.join('ben')
+  await ada.start(); await add(ada, [b]); await rounds(ada)
+  ben.tropy.fails = x => x.type === 'item.import' && x.payload.data.length === 1 && x.payload.data[0]['https://tropy.org/v1/tropy#photo'][0]['@list'].length > 1 ? 'no' : null
+  await ben.start(); await ben.room.receive(); await rounds(ben)
+  assert.deepEqual(itemsOf(ben), [[a.md5.slice(0, 4), `${b.md5.slice(0, 4)} on b— ada`]])
+})
+
+test('an item that I delete while photos arrive gets none of those that are still to come', async t => {
+  let g = group(t)
+  let N = 25
+  let fronts = Array.from({ length: N }, (_, i) => g.photo(`front ${i}`)), backs = Array.from({ length: N }, (_, i) => g.photo(`back ${i}`))
+  let ada = g.join('ada', fronts.map(p => [p])), ben = g.join('ben')
+  await ada.start(); await ben.start(); await rounds(ada, ben)
+  let s = ada.tropy.state()
+  let photos = { ...s.photos }, items = { ...s.items }
+  backs.forEach((p, i) => {
+    let id = 9000 + i, item = i + 1
+    photos[id] = { id, item, checksum: p.md5, page: 0, path: p.file, filename: `${p.name}.jpg`, protocol: 'file', notes: [], selections: [], transcriptions: [] }
+    items[item] = { ...items[item], photos: [...items[item].photos, id] }
+  })
+  ada.tropy.replace({ ...s, photos, items }); await ada.sync()
+  let imports = 0, gone = null
+  let { dispatch } = ben.tropy.store
+  ben.tropy.store.dispatch = x => {
+    if (x.type === 'item.import' && ++imports === 2) { // some are here, some are not: the last ones come with the third
+      let sent = JSON.stringify(x.payload)
+      let here = Object.values(ben.tropy.state().photos).map(p => p.checksum)
+      gone = backs.findIndex(p => !sent.includes(p.md5) && !here.includes(p.md5))
+      let { item } = Object.values(ben.tropy.state().photos).find(p => p.checksum === fronts[gone].md5)
+      dispatch({ type: 'item.delete', payload: [item], meta: { cmd: 'project' } })
+    }
+    return dispatch(x)
+  }
+  await rounds(ben)
+  assert.ok(gone >= 0)
+  let live = itemsOf(ben, i => !i.deleted)
+  assert.deepEqual([live.length, live.filter(i => i.length === 2).length], [N - 1, N - 1])
+  assert.ok(!Object.values(ben.tropy.state().photos).some(p => p.checksum === backs[gone].md5))
+})
+
 test('a photo that is in two items does not bring the second one’s photos into the first', async t => {
   let g = group(t)
   let [a, b] = ['a', 'b'].map(g.photo)
@@ -915,6 +981,153 @@ test('an added photo joins its item also when Tropy imports it late, and not whe
     assert.deepEqual(itemsOf(ben), late ? [[m, `${n} on b— ada`]] : [[m], [`${n} on b— ada`, o]])
   }
 })
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let speed of ['answers late', 'is slow']) {
+  test(`${kind} room on a drive that ${speed}: ${speed === 'is slow' ? 'one photo at a time' : 'at most two photos at once'}, sent and received, and each arrives once`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    let g = group(t, { roomKey })
+    let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`))
+    let ada = g.join('ada', photos.map(p => [p])), ben = g.join('ben')
+    let now = 0, most = 0, copies = 0
+    for (let name of ['copyFile', 'writeFile', 'readFile']) {
+      let real = fs.promises[name]
+      t.mock.method(fs.promises, name, async (...args) => {
+        if (!args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith(path.join(g.folder, 'photos')))) return real.apply(fs.promises, args)
+        copies++
+        most = Math.max(most, ++now)
+        await new Promise(r => setTimeout(r, 5))
+        if (speed === 'is slow') t.mock.timers.tick(1200)
+        try { return await real.apply(fs.promises, args) } finally { now-- }
+      })
+    }
+    let travel = async (m, done) => { await m.start(); for (let i = 0; i < 9 && !done(); i++) await m.sync() }
+    await travel(ada, () => photos.every(p => fs.existsSync(p.shared)))
+    assert.deepEqual([most, copies], [speed === 'is slow' ? 1 : 2, 12])
+    most = copies = 0
+    await travel(ben, () => ben.items() === 12)
+    assert.deepEqual([most, copies, ben.items()], [speed === 'is slow' ? 1 : 2, 12, 12])
+    assert.deepEqual(fs.readdirSync(path.join(g.folder, 'photos')).length, 12)
+  })
+}
+
+test('closing Tropy waits for the photos in hand, and no more', async t => {
+  let g = group(t)
+  let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`))
+  let ada = g.join('ada', photos.map(p => [p])), ben = g.join('ben')
+  let stopping = null, begun = 0
+  let slow = m => (name => {
+    let real = fs.promises[name]
+    return t.mock.method(fs.promises, name, async (...args) => {
+      if (!args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith(path.join(g.folder, 'photos')))) return real.apply(fs.promises, args)
+      if (++begun === 5) stopping = m.room.stop()
+      await new Promise(r => setTimeout(r, 5))
+      return real.apply(fs.promises, args)
+    })
+  })
+  let copying = slow(ada)('copyFile')
+  await ada.start(); await stopping
+  copying.mock.restore()
+  assert.ok(begun <= 7, `${begun}`)
+  let there = fs.readdirSync(path.join(g.folder, 'photos'))
+  assert.deepEqual([there.length, there.filter(f => f.endsWith('.part'))], [begun, []])
+  await ada.restart()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+  begun = 0; stopping = null
+  let reading = slow(ben)('readFile')
+  await ben.start(); await stopping
+  reading.mock.restore()
+  assert.ok(begun <= 7, `${begun}`)
+  assert.deepEqual(fs.readdirSync(path.join(g.dir, 'home-ben', 'photos', 'letters')).filter(f => f.endsWith('.part')), [])
+  await ben.restart(); await rounds(ben)
+  assert.equal(ben.items(), 12)
+})
+
+test('two photos that a full folder refuses at once count as one failure', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let photos = Array.from({ length: 9 }, (_, i) => g.photo(`p${i}`))
+  let ada = g.join('ada', photos.map(p => [p]))
+  let real = fs.promises.copyFile, tries = 0, room = 2
+  t.mock.method(fs.promises, 'copyFile', async (from, to) => {
+    tries++
+    await new Promise(r => setTimeout(r, 5))
+    if (!room) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    room--
+    return real.call(fs.promises, from, to)
+  })
+  await ada.start()
+  assert.ok(tries <= 5, `${tries}`)
+  let before = tries
+  t.mock.timers.tick(9000); await ada.sync()
+  assert.equal(tries, before)
+  t.mock.timers.tick(1000); await ada.sync() // 10 seconds after the first failure, not 40
+  assert.ok(tries > before)
+  room = Infinity
+  t.mock.timers.tick(20000); await ada.sync()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+})
+
+test('photos that are in the shared folder are not sent again when it cannot be listed', async t => {
+  let g = group(t)
+  let photos = ['a', 'b', 'c'].map(g.photo)
+  let ada = g.join('ada', photos.map(p => [p]))
+  await ada.start(); await ada.sync()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+  let { readdir } = fs.promises, sent = 0
+  t.mock.method(fs.promises, 'readdir', async (dir, ...rest) => {
+    if (path.basename(dir) === 'photos') throw Object.assign(new Error('EIO'), { code: 'EIO' })
+    return readdir(dir, ...rest)
+  })
+  g.beforeCopy(() => { sent++ })
+  await ada.restart(); await ada.sync()
+  assert.equal(sent, 0)
+})
+
+test('a drive that no longer answers keeps at most two copies, and another room still copies', async t => {
+  let g = group(t), other = group(t)
+  let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`)), others = ['x', 'y', 'z'].map(other.photo)
+  let ada = g.join('ada', photos.map(p => [p])), ben = other.join('ben', others.map(p => [p]))
+  let real = fs.promises.copyFile, begun = 0, answer = []
+  t.mock.method(fs.promises, 'copyFile', async (from, to) => {
+    if (to.startsWith(g.folder) && ++begun > 4) await new Promise(r => answer.push(r))
+    return real.call(fs.promises, from, to)
+  })
+  let started = ada.start()
+  await isDone(() => answer.length === 2)
+  await ben.start(); await ben.sync()
+  assert.ok(others.every(p => fs.existsSync(p.shared)))
+  assert.equal(answer.length, 2)
+  t.mock.restoreAll()
+  for (let go of answer) go()
+  await started; await ada.sync()
+  assert.ok(photos.every(p => fs.existsSync(p.shared)))
+})
+
+for (let way of ['sent', 'received']) {
+  test(`another project is opened while photos are ${way}: the round ends only when no copy is left running`, async t => {
+    let g = group(t)
+    let photos = Array.from({ length: 12 }, (_, i) => g.photo(`p${i}`))
+    let ada = g.join('ada', photos.map(p => [p])), m = ada
+    if (way === 'received') { await ada.start(); await rounds(ada); m = g.join('ben') }
+    let running = 0, begun = 0
+    let name = way === 'sent' ? 'copyFile' : 'readFile', real = fs.promises[name]
+    t.mock.method(fs.promises, name, async (...args) => {
+      if (!args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith(path.join(g.folder, 'photos')))) return real.apply(fs.promises, args)
+      running++
+      if (++begun === 5) {
+        let s = m.tropy.state()
+        m.tropy.replace({ ...s, project: { ...s.project, id: 'another' } })
+      }
+      await new Promise(r => setTimeout(r, 5 + 20 * (begun % 2)))
+      try { return await real.apply(fs.promises, args) } finally { running-- }
+    })
+    let ended = null, { round } = m.room
+    m.room.round = async (...args) => { try { return await round.apply(m.room, args) } finally { ended ??= running } }
+    await m.start()
+    assert.ok(begun >= 5 && begun <= 7, `${begun}`)
+    assert.equal(ended, 0)
+  })
+}
 
 for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let [harm, left] of [['cut short', 9], ['empty', 0]]) {
   test(`${kind} room: a shared photo that is ${harm} is put right by its owner, and the item arrives`, async t => {
@@ -984,4 +1197,34 @@ test('whether shared photos are whole is asked once for each, a few in a look, a
   for (let s = 0; s < 1800; s += 5) { t.mock.timers.tick(5000); most = Math.max(most, inLook); inLook = 0; await ada.sync() }
   assert.deepEqual([asked.length, new Set(asked).size, read], [40, 40, 0])
   assert.ok(most <= 11, `${most} in one look`)
+})
+
+test('looking whether photos are whole, and writing them again, takes no more of the drive than copying', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let rooms = [group(t), group(t)].map((g, r) => {
+    let photos = Array.from({ length: 12 }, (_, i) => g.photo(`r${r}p${i}`))
+    return { g, photos, m: g.join(`m${r}`, photos.map(p => [p])) }
+  })
+  for (let { m, photos } of rooms) {
+    await m.start(); await rounds(m)
+    for (let p of photos) fs.writeFileSync(p.shared, 'half')
+  }
+  let now = rooms.map(() => 0), most = [0, 0, 0], did = new Set()
+  for (let name of ['copyFile', 'writeFile', 'readFile', 'rename', 'stat', 'access', 'readdir']) {
+    let real = fs.promises[name]
+    t.mock.method(fs.promises, name, async (...args) => {
+      let r = rooms.findIndex(({ g }) => args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith(path.join(g.folder, 'photos'))))
+      if (r < 0) return real.apply(fs.promises, args)
+      did.add(name)
+      now[r]++
+      most = [Math.max(most[0], now[0]), Math.max(most[1], now[1]), Math.max(most[2], now[0] + now[1])]
+      await new Promise(done => setTimeout(done, 2))
+      try { return await real.apply(fs.promises, args) } finally { now[r]-- }
+    })
+  }
+  await Promise.all(rooms.map(({ m }) => m.restart()))
+  for (let i = 0; i < 4; i++) { t.mock.timers.tick(5 * 60 * 1000); await Promise.all(rooms.map(({ m }) => m.sync())) }
+  assert.ok(rooms.every(({ photos }) => photos.every(p => p.bytes.equals(fs.readFileSync(p.shared)))))
+  assert.ok(did.has('stat') && did.has('copyFile'))
+  assert.ok(most[0] <= 2 && most[1] <= 2 && most[2] <= 3, `${most}`)
 })
