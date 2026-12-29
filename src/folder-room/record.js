@@ -22,6 +22,7 @@ class Record {
     Object.assign(this, { file, log: `${file}.log` })
     this.known = new Map() // as saved
     this.rest = {} // as saved: name → JSON
+    this.from = {} // name → the value that JSON was made of
     this.id = null // of the whole record
     this.end = null // the sum that the next line continues; null: write a whole record
     this.size = 0 // of the log, in bytes
@@ -75,9 +76,11 @@ class Record {
     let more = {}
     let dropped = Object.keys(this.rest).some(name => rest[name] === undefined)
     for (let [name, v] of Object.entries(rest)) {
+      if (v === this.from[name] && Object.isFrozen(v)) continue // how the photos are grouped can be a megabyte
       let json = JSON.stringify(v)
       if (json !== this.rest[name]) more[name] = v
       this.rest[name] = json
+      this.from[name] = v
     }
 
     // Another window on this project may have saved since: a line of mine would not fit its record.

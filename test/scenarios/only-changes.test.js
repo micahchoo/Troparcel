@@ -112,6 +112,8 @@ async function group(t, seed) {
     if (name !== 'round') { await acts[name](); continue }
     let half = rand(8), how = half === 0 ? { receive: false } : half === 1 ? { send: false } : {}
     if (!rand(6)) how.whole = true
+    let { folder: file } = p.sync, isPutOff = !rand(6) // my file was large: its next write waits, and `known` runs ahead of it
+    if (isPutOff) Object.assign(file, { wroteAt: 0, nextWrite: Infinity }); else if (file.nextWrite === Infinity) file.nextWrite = 0
     if (!rand(4)) { // the drive is slow, and someone groups or edits items while the file is written: the round plans again
       let { sync } = p, { folder, tropy } = sync, act = pick(step > 34 ? ['title', 'tag'] : ['merge', 'explode', 'undo', 'title', 'tag'])
       folder.write = async (...args) => {
@@ -143,7 +145,7 @@ async function group(t, seed) {
     if (half !== 1) carry(p.me, pick(names), rand(9))
   }
   // In the end nothing changes, and nothing must be left to plan
-  for (let p of people) p.tropy.fails = () => null
+  for (let p of people) { p.tropy.fails = () => null; p.sync.folder.nextWrite = 0 }
   for (let k = 0; k < 4; k++) { for (let p of people) { p.sync.tryAt = 0; await p.round() } for (let a of names) for (let b of names) carry(a, b, 9) }
   fs.rmSync(r.dir, { recursive: true, force: true })
 }

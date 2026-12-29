@@ -31,7 +31,7 @@ const PIECES = {
   'what was set since': [', ...known.touched]', ']'],
   'an item that is gone': ['        from.add(id)\n      }\n    }', '      }\n    }'],
   'photos regrouped by another member': [' || others.some(f => !isSame(f.items, this.files.get(f.name).items))', ''],
-  'photos regrouped in my own file, or not yet in it': ['if (!this.isWritten || !isSame(former, this.former) ||', 'if (']
+  'my photos regrouped since everything was planned': ['if (!isSame(former, this.former) ||', 'if (']
 }
 
 // Random groups meet these too seldom: a test of only-changes.test.js that needs just this piece

@@ -6,6 +6,9 @@
   for less long: Troparcel looks only at what changed, not at the whole project.
   It looks at the whole project at every start, when you click "Share now" or
   "Receive now", and, in small steps, at moments when nothing happens in Tropy.
+- Fixed: when you merged or split an item, and did so again before your file was
+  written, a tag you took off could come back for everyone, and a title could go to
+  the wrong part.
 
 ## v7.1.0 (2026-12-29) — Work arrives sooner
 

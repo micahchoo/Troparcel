@@ -33,7 +33,7 @@ class Known extends Map {
  *
  * How each member groups the photos into items is the exception: it is
  * compared as a whole, and a split or a merge moves entries between items. When
- * any grouping changed, or mine is not in my file yet, everything is planned.
+ * any grouping changed, everything is planned.
  * An item that someone groups otherwise for good is an item like any other.
  *
  * `links` says what belongs together: a photo (`p:<name>`, as places are
@@ -58,8 +58,7 @@ class Changed {
     this.all = null // the adapter's items, when they were last planned…
     this.items = new Map() // …and each by its id
     this.files = new Map() // the others' files, by member, when they were last planned
-    this.former = undefined // plan()'s: how my own file grouped the photos then
-    this.isWritten = true // …and is that how they are grouped here?
+    this.former = undefined // plan()'s: how my photos were grouped before that
     this.todo = new Set() // the keys of what plan() wanted done: until it is, plan() must say so again
   }
 
@@ -71,7 +70,7 @@ class Changed {
   part({ known, items, files, former }) {
     let others = files.filter(f => f.name !== this.me)
     if (!this.links || others.length !== this.files.size || !others.every(f => this.files.has(f.name))) return null
-    if (!this.isWritten || !isSame(former, this.former) || others.some(f => !isSame(f.items, this.files.get(f.name).items))) return null
+    if (!isSame(former, this.former) || others.some(f => !isSame(f.items, this.files.get(f.name).items))) return null
     if (this.linking) finish(this.linking) // no time for it since
     let from = new Set([...this.todo, ...known.touched])
     for (let key of from) this.linkEntry(key, known.get(key))
@@ -96,7 +95,7 @@ class Changed {
   }
 
   /** plan() has looked at `part` (null: at everything), and wants `ops` done. */
-  planned(part, { known, items, files, former, ops, local, toWrite }) {
+  planned(part, { known, items, files, former, ops, local }) {
     let others = files.filter(f => f.name !== this.me)
     if (!part) {
       this.reset()
@@ -109,7 +108,6 @@ class Changed {
     this.all = items
     this.files = new Map(others.map(f => [f.name, f]))
     this.former = former
-    this.isWritten = !former || isSame(former, toWrite)
     this.todo = new Set(ops.map(op => op.key))
   }
 

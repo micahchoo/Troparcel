@@ -41,6 +41,7 @@ class Sync {
     // This Tropy project was put back from a backup. Asked before anyone edits it.
     this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange(adapter.lastOpen) + SLACK)
     this.known = new Known(saved ? saved.known : [])
+    this.grouped = saved ? saved.grouped : undefined // how the photos were grouped when `known` was decided; 7.1.0 did not save it
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
     this.photos = photosDir && new Photos({ adapter, logger, room: dir, dir: photosDir, roomKey, had: saved && saved.had, joining: saved && saved.joining })
     this.copies = new Copies(copiesFile)
@@ -80,7 +81,8 @@ class Sync {
     this.hold = hold
     if (hold) return [] // never join half a room
     let own = files.find(f => f.name === this.me)
-    this.former = own && !newer && !this.fresh && !this.old ? own.items : undefined
+    // My file may be behind `known`: its write can be put off, or cut short
+    this.former = own && !newer && !this.fresh && !this.old ? this.grouped || own.items : undefined
     if (newer) { // take in what my file knows and my record does not, before I write it again
       this.elsewhere = true
       await this.tropy.adapter.whenSaved()
@@ -98,11 +100,14 @@ class Sync {
       if (restore) for (let [key, { at, v }] of Object.entries(skipped)) if (v) this.copies.keep(this.describe({ do: 'set', key, by: this.me, at }, v, local))
       if (this.photos) this.photos.share({ known, files, me: this.me, restore: this.fresh || newer || old })
       this.fresh = false
+      let mine = { entries: this.mine.from(known), items: itemsOf(this.me, this.local, files) }
       let before = this.tropy.items()
-      await this.hear(this.folder.write({ entries: this.mine.from(known), items: itemsOf(this.me, this.local, files) }, { urgent, save: () => this.save() }))
+      await this.hear(this.folder.write(mine, { urgent, save: () => this.save() }))
       // A slow drive leaves time to merge items meanwhile: decide again what to receive.
       // What is typed meanwhile is looked at before each change.
       if (this.tropy.items() !== before && receive) {
+        this.former = this.grouped
+        files = files.map(f => f === own ? { ...f, ...mine } : f) // not what I said before: the parts would get it back
         ;({ ops, local } = this.plan(files, { restore, old }))
         ;({ known } = this)
       }
@@ -170,9 +175,10 @@ class Sync {
       this.apart = result.apart
       this.parts = 0
     }
+    this.grouped = this.local.groups
     // With `restore` or `old`, plan() asks something else than the next round will
     if (restore || old) changed.reset(); else changed.planned(whole ? null : part, {
-      known: this.known, items, files, former, ops, local, toWrite: itemsOf(this.me, this.local, files)
+      known: this.known, items, files, former, ops, local
     })
     if (changed.linking) this.link(changed.linking)
     return { ops, local, skipped }
@@ -197,9 +203,9 @@ class Sync {
    * what it found.
    */
   async check(goOn, slices) {
-    let { known, files, former } = this
+    let { known, files, grouped } = this
     let { adapter } = this.tropy
-    let part = this.changed.part({ known, items: adapter.getAllItemsFull(), files, former })
+    let part = this.changed.part({ known, items: adapter.getAllItemsFull(), files, former: grouped }) // as the next round would ask
     if (!part) return false // the next round plans everything
     let touched = known.touched.size
     let self = this
@@ -682,7 +688,7 @@ class Sync {
   save() {
     let { adapter } = this.tropy
     this.record.save(this.known, {
-      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
+      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, grouped: this.grouped, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
 }
@@ -699,7 +705,8 @@ function goesAway(op, local) {
 /** ms until the next try, after so many that failed. */
 const pauseAfter = failures => failures < 2 ? 0 : Math.min(1000 * 2 ** failures, LONGEST)
 
-const byName = groups => Object.fromEntries(groups.sort(([a], [b]) => a < b ? -1 : 1))
+/** Frozen: record.js then sees at once that it is the same. */
+const byName = groups => Object.freeze(Object.fromEntries(groups.sort(([a], [b]) => a < b ? -1 : 1)))
 
 /** In the order of a member's file, which is sorted. */
 const pick = (entries, keys) => Object.fromEntries([...keys].filter(key => Object.hasOwn(entries, key)).sort().map(key => [key, entries[key]]))
