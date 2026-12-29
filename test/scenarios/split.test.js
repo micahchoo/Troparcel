@@ -180,6 +180,16 @@ test('the other splits too: what was typed on the parts arrives, and untouched c
   assert.equal(ada.says('c'), 'Part c, by ben | t0 tc | l0')
 })
 
+test('a title typed on a part stays, however often the other edited the whole before splitting it too', async t => {
+  let [r, ada, ben] = await shared(t, ['a', 'b', 'c'], 'ben')
+  await ada.split('a'); await ada.title('b', 'Part b'); await r.settle()
+  for (let n of [2, 3, 4]) { await ben.title('a', `Whole, ${n}`); await r.settle() }
+  await ben.split('a'); await r.settle()
+  assert.deepEqual([ada, ben].map(m => m.says('b')), ['Part b | t0 | l0', 'Part b | t0 | l0'])
+  // Two copies that nobody typed, of an older and a newer title of the whole: the two are asked
+  assert.deepEqual([ada, ben].map(m => m.sync.differences.map(d => [d.mine, d.theirs])), [[['Whole', 'Whole, 4']], [['Whole, 4', 'Whole']]])
+})
+
 test('a limit: a tag taken off the whole, while the other had it split, comes back on the later parts when both have it split', async t => {
   let [r, ada, ben] = await shared(t, ['a', 'b', 'c'], 'ben')
   await ada.split('a'); await r.settle()
