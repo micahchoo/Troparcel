@@ -745,25 +745,54 @@ test('a member’s file that is listed, gone, and there again is read', async t 
   assert.deepEqual(ben.notes(), ['From ada— ada'])
 })
 
-test('two changes within one tick of a drive’s clock both arrive, also when the file keeps its size', async t => {
-  let g = group(t)
-  let coarse = s => Object.assign(s, { mtimeMs: Math.floor(s.mtimeMs / 2000) * 2000, ino: 0 }) // FAT, and a drive that numbers no files
+/** A drive with FAT's clock, that numbers no files. */
+function coarseDrive(t) {
+  let coarse = s => s && Object.assign(s, { mtimeMs: Math.floor(s.mtimeMs / 2000) * 2000, ino: 0 })
   let { statSync } = fs, { stat } = fs.promises
   t.mock.method(fs, 'statSync', (...args) => coarse(statSync(...args)))
   t.mock.method(fs.promises, 'stat', async (...args) => coarse(await stat(...args)))
+}
+
+test('changes within one tick of a drive’s clock all arrive, also when the file has a size it had before', async t => {
+  let g = group(t)
+  coarseDrive(t)
   let ada = await g.join('ada'), ben = await g.join('ben')
   await g.settle(ada, ben)
-  let sizes = new Set(), again = 0
-  for (let i = 0; i < 40; i++) {
-    let title = `Letter ${1000 + i}`
-    await ada.title(title); await ada.sync()
-    let { size } = statSync(ada.file())
-    if (sizes.has(size)) again++
-    sizes.add(size)
-    await ben.sync()
-    assert.equal(ben.titled(), title)
+  let n = 1000, sizeNow = () => fs.statSync(ada.file()).size
+  let save = async () => { await ada.title(`Letter ${++n}`); await ada.sync() }
+  for (let i = 0; i < 40; i++) { // ben looks after each
+    await save(); await ben.sync()
+    assert.equal(ben.titled(), `Letter ${n}`)
   }
-  assert.ok(again > 10, `${again} times a size seen before`)
+  let again = 0
+  for (let known = sizeNow(), i = 0; i < 200; i++) { // ben looks only when the file has the size again that he knows
+    await save()
+    if (sizeNow() !== known && i % 40 < 39) continue
+    if (sizeNow() === known) again++
+    known = sizeNow()
+    await ben.sync()
+    assert.equal(ben.titled(), `Letter ${n}`)
+  }
+  assert.ok(again > 5, `${again} times`)
+})
+
+test('files saved quickly keep their true time, and one that needs another time is less than 4 s ahead', async t => {
+  let g = group(t)
+  let ada = await g.join('ada')
+  let ahead = () => fs.statSync(ada.file()).mtimeMs - Date.now()
+  let sizes = new Set(), text = ''
+  for (let i = 0; i < 12; i++) {
+    await ada.title(text += require('node:crypto').randomBytes(60).toString('base64')); await ada.sync()
+    sizes.add(fs.statSync(ada.file()).size)
+    assert.ok(ahead() < 10, `${ahead()} ms ahead`)
+  }
+  assert.equal(sizes.size, 12)
+  let most = 0
+  for (let i = 0; i < 100; i++) {
+    await ada.title(`Letter ${1000 + i}`); await ada.sync()
+    most = Math.max(most, ahead())
+  }
+  assert.ok(most > 1000 && most < 4000, `${most} ms ahead`)
 })
 
 test('a drive that has not answered for half a minute is a problem on the page, until it answers', async t => {

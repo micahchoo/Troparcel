@@ -41,6 +41,7 @@ class Folder {
     this.broken = new Map() // file name → since when it cannot be read
     this.unread = new Map() // file name → what was in it, when read() could not take it; null: another program held it
     this.recheckAt = 0
+    this.times = new Map() // size → the time of my last file that had it
     this.old = new Map() // member → since when only an older file is there
     this.refused = [] // what the page says about files that will not do
     this.last = null // the content of my file, if it is in the folder as I wrote it
@@ -292,15 +293,19 @@ class Folder {
   }
 
   /**
-   * The others know a new version by its size and time. The size may stay, and
-   * a drive or a sync app may keep times in whole seconds: so the time moves on
-   * by more than that, unless the clock was set back.
+   * The others know a new version by its size and time, and a drive or a sync
+   * app may keep times in whole seconds. So one that has the size of an earlier
+   * one, of about the same time, gets a time of its own. No other: a sync
+   * app may hold back a file from the future. This one is less than 4 s ahead.
    */
   setApart(file, last) {
     try {
-      let time = fs.statSync(file).mtimeMs, before = fs.statSync(last).mtimeMs
-      if (time < before + TICK && time > before - 60 * 1000) fs.utimesSync(file, new Date(), (before + TICK) / 1000)
-    } catch { /* the first version, or a drive that lets nobody set a time */ }
+      let there = fs.statSync(last, { throwIfNoEntry: false })
+      if (there) this.times.set(there.size, there.mtimeMs)
+      let { size, mtimeMs } = fs.statSync(file)
+      let before = this.times.get(size)
+      if (Math.abs(mtimeMs - before) < TICK) fs.utimesSync(file, new Date(), (before + TICK) / 1000)
+    } catch { /* a drive that lets nobody set a time */ }
   }
 }
 
