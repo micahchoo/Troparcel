@@ -9,6 +9,7 @@ const path = require('node:path')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
+const { unpack } = require('../../src/folder-room/member-file')
 const { fileOf } = require('../../src/folder-room/plan')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -892,6 +893,122 @@ test('a drive that has not answered for half a minute is a problem on the page, 
   drive.answer()
   await look
   assert.equal(ada.room.getStatus().state, 'connected')
+})
+
+/**
+ * Ada works while time passes and her drive is slow. `g.pass(ms)`: only the
+ * clock moves. `g.hold()`: from now on the drive does not answer a look, until
+ * `g.answer(error)`. `g.isShared()`: is all that Tropy shows in her file?
+ */
+async function slowDrive(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
+  let g = group(t)
+  let { readdir } = fs.promises
+  let held = null, asked = 0
+  t.mock.method(fs.promises, 'readdir', async (dir, ...rest) => {
+    if (dir !== g.shared) return readdir(dir, ...rest)
+    asked++
+    let error = held && await held.answer
+    if (error) throw error
+    return readdir(dir, ...rest)
+  })
+  g.hold = () => { if (!held) { held = {}; held.answer = new Promise(resolve => { held.end = resolve }) } }
+  g.answer = async error => { let h = held; held = null; if (h) h.end(error); await g.pass(0) }
+  g.asked = () => { let n = asked; asked = 0; return n }
+  g.pass = async ms => {
+    for (let end = false; !end; ms -= 500) {
+      end = ms <= 500
+      t.mock.timers.tick(Math.min(ms, 500))
+      for (let i = 0; i < 3; i++) { await tick(); await g.ada.room.queue; if (!held) await g.ada.room.looking }
+    }
+  }
+  g.ada = await g.join('ada', { autoSync: true })
+  await g.ada.note('<p>word 0</p>'); await g.ada.title('Title 0'); await g.pass(20000)
+  g.isShared = () => {
+    let texts = Object.values(unpack(fs.readFileSync(g.ada.file()), null).data.entries).map(e => e.v.html || e.v.text)
+    return [g.ada.titled(), g.ada.notes()[0]].every(text => texts.some(shared => shared.replace(/<[^<>]*>/g, '') === text.replace(/<[^<>]*>/g, '')))
+  }
+  assert.ok(g.isShared())
+  g.asked()
+  return g
+}
+
+for (let [ends, error] of [['well', null], ['with an error, and the folder is there again unchanged', new Error('EIO')]]) {
+  for (let look of ['the poll', 'an edit']) for (let kind of ['title', 'type']) {
+    test(`${kind === 'title' ? 'a field' : 'a note'} edited around a slow look that ${look} began, and that ends ${ends}, is shared with nobody touching anything`, async t => {
+      for (let when of ['just before', 'during', 'during, while the poll looks again', 'as it ends', 'in the round right after', 'just after that round has read Tropy']) {
+        let g = await slowDrive(t)
+        let edit = () => g.ada[kind](`${kind} ${when}`)
+        g.hold()
+        if (when === 'just before') await edit()
+        if (look === 'an edit') { await g.ada.title('Something else'); await g.pass(2000) } else await g.pass(5000)
+        assert.equal(g.asked(), 1, 'one look')
+        if (when.startsWith('during')) await edit()
+        if (when.endsWith('looks again')) await g.pass(25000)
+        if (when === 'as it ends') { await edit(); await g.pass(500) }
+        let { sync } = g.ada.room, { round } = sync, { write } = sync.folder, done = false
+        let once = async () => { if (!done) { done = true; await edit() } }
+        if (when === 'in the round right after') { await g.ada.title('A round to run'); sync.round = async (...args) => { await once(); return round.apply(sync, args) } }
+        if (when.startsWith('just after')) { await g.ada.title('A round to run'); sync.folder.write = async (...args) => { await once(); return write.apply(sync.folder, args) } }
+        await g.answer(error)
+        await g.pass(15000)
+        assert.ok(g.isShared(), when)
+        if (when.includes('round')) assert.ok(done, when)
+        await g.ada.room.stop()
+        t.mock.restoreAll(); t.mock.timers.reset()
+      }
+    })
+  }
+}
+
+test('an edit during a look that never ends is shared at the next start, or by “share now”', async t => {
+  for (let how of ['closed and opened', 'share now']) {
+    let g = await slowDrive(t)
+    g.hold()
+    await g.pass(5000)
+    await g.ada.title('Typed meanwhile')
+    await g.pass(120000)
+    assert.ok(!g.isShared())
+    assert.match(g.ada.room.dashboardStatus().problems[0].text, /does not answer/)
+    if (how === 'share now') await g.ada.room.share()
+    else {
+      await g.ada.room.stop()
+      assert.ok(!g.isShared())
+      g.ada = await g.join('ada', { tropy: g.ada.tropy })
+    }
+    assert.ok(g.isShared(), how)
+    await g.ada.room.stop()
+    await g.answer()
+    t.mock.restoreAll(); t.mock.timers.reset()
+  }
+})
+
+test('however edits, slow looks and errors fall together, everything is shared 15 s after the drive answers', async t => {
+  // SEEDS=400 FROM=1001 tries others
+  let from = Number(process.env.FROM) || 1, seeds = Number(process.env.SEEDS) || 40
+  for (let seed = from; seed < from + seeds; seed++) {
+    let x = seed * 2654435761 >>> 0
+    let rand = n => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+    let g = await slowDrive(t), n = 0, did = []
+    let { sync } = g.ada.room, { write } = sync.folder
+    sync.folder.write = async (...args) => { if (!rand(4)) { did.push('edit in a round'); await g.ada.title(`Title ${++n}`) } return write.apply(sync.folder, args) }
+    for (let step = 0; step < 25; step++) {
+      let what = ['title', 'type', 'hold', 'answer', 'error', 'wait', 'wait', 'long wait'][rand(8)]
+      did.push(what)
+      if (what === 'title' || what === 'type') await g.ada[what](`${what} ${++n}`)
+      if (what === 'hold') g.hold()
+      if (what === 'answer') await g.answer()
+      if (what === 'error') await g.answer(new Error('EIO'))
+      if (what.endsWith('wait')) await g.pass(what === 'wait' ? 500 * rand(6) : 40000)
+    }
+    sync.folder.write = write
+    await g.answer()
+    await g.pass(15000)
+    assert.ok(g.isShared(), `seed ${seed}: ${did.join(', ')}`)
+    await g.ada.room.stop()
+    fs.rmSync(g.dir, { recursive: true, force: true })
+    t.mock.restoreAll(); t.mock.timers.reset()
+  }
 })
 
 /** ada draws a region, and puts a note, a transcription and this title on it before the next look. */
