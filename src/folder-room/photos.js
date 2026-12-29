@@ -15,6 +15,8 @@ const PAUSE = 500 // ms between two imports: an item is not kept waiting for a f
 // a round after one writes the notes of the new items, and that is slow in Tropy.
 const COPY_TURN = 2000
 const IMPORT_TURN = 10000
+const CHECK_TURN = 500 // ms in each look: on a slow drive, thousands of questions must not hold up notes
+const SETTLED = 10 * 60 * 1000 // ms without a change: then no sync app is still writing it
 const PATIENCE = 5 * 60 * 1000 // ms, at most, between two tries at a folder that takes no photo: it may be full
 const RECHECK = 60 * 1000 // ms: a drive with a coarse clock may not show that a file changed; an original may be on a disk that is away
 const LONGEST = 60 * 60 * 1000 // ms, at most, between two tries at an item Tropy refuses: it shows an error message each time
@@ -46,6 +48,8 @@ class Photos {
     this.joining = joining || [] // imported, or about to be, and not yet in their item: { photos, with }
     this.copied = new Set()
     this.copies = new AtOnce()
+    this.unchecked = new Map() // checksum → { photo, stamp, until }: was in the room before this start. Is it whole?
+    this.damaged = new Set() // checksums: in the room, but not whole
     this.queue = new Map() // checksum → the photo of mine that is not in the room yet
     this.toSend = this.toFetch = this.stopped = false
     this.away = new Map() // checksum → when to look again for an original that is not there
@@ -111,6 +115,11 @@ class Photos {
   /** Copy photos of mine to the room, for one turn. `urgent`: also when the folder took none just before. */
   async copy({ urgent = false } = {}) {
     this.toSend = false
+    await this.sendTurn(urgent)
+    if (!this.toSend) await this.check() // after the copies: a drive that dies then keeps one thread, not three
+  }
+
+  async sendTurn(urgent) {
     let now = Date.now()
     let queue = [...this.queue].filter(([checksum]) => urgent || isDue(this.away.get(checksum) || 0, now, RECHECK))
     if (!queue.length || this.stopped || (!isDue(this.tryAt, now, PATIENCE) && !urgent)) return
@@ -122,11 +131,17 @@ class Photos {
       let to = this.shared(checksum)
       let isThere = there.has(path.basename(to)) || (!isListed && await exists(to)) // another member may have shared it
       try {
-        if (!isThere) await this.put(p.path, to)
+        let isCopied = !isThere
+        if (this.damaged.has(checksum)) {
+          isCopied = await this.isOriginal(p)
+          if (isCopied) await this.put(p.path, to)
+          this.damaged.delete(checksum) // once for each start: something may damage it each time
+        } else if (isThere) this.unchecked.set(checksum, { photo: p })
+        else await this.put(p.path, to)
         this.copied.add(checksum)
         this.queue.delete(checksum)
         if (!refused) this.pause = 0
-        return !isThere
+        return isCopied
       } catch (err) {
         if (!await exists(p.path)) {
           this.away.set(checksum, Date.now() + RECHECK)
@@ -155,6 +170,37 @@ class Photos {
       }
     } finally { await this.copies.idle() } // the project opened next may copy the same photo
     if (refused) this.toSend = false
+  }
+
+  /**
+   * Has each photo in the room the size it must have? One question for each,
+   * once for each start, for a moment in each look. What is cut short stays
+   * so: a member who waits for it cannot say so, and its name is there.
+   */
+  async check() {
+    let end = Date.now() + CHECK_TURN
+    for (let [checksum, seen] of this.unchecked) {
+      if (seen.until && !isDue(seen.until, Date.now(), SETTLED)) continue
+      this.adapter.mustStay()
+      if (this.stopped || Date.now() >= end) return
+      let { photo } = seen
+      try {
+        let there = await fs.promises.stat(this.shared(checksum))
+        let size = photo.size || (await fs.promises.stat(photo.path)).size // an old project does not know it
+        if (there.size !== (this.roomKey ? this.roomKey.sealedSize(size) : size)) {
+          let stamp = stampFrom(there)
+          if (seen.stamp !== stamp) { this.unchecked.set(checksum, { photo, stamp, until: Date.now() + SETTLED }); continue }
+          this.damaged.add(checksum)
+          this.copied.delete(checksum)
+          this.queue.set(checksum, photo)
+        }
+      } catch { /* it, or the original, is away: the next start asks again */ }
+      this.unchecked.delete(checksum)
+    }
+  }
+
+  async isOriginal({ path: file, checksum }) {
+    return crypto.createHash('md5').update(await fs.promises.readFile(file)).digest('hex') === checksum
   }
 
   async put(from, to) {
@@ -453,11 +499,7 @@ const isNamed = p => /^[0-9a-f]{32}$/.test(p.checksum)
 
 const exists = file => fs.promises.access(file).then(() => true, () => false)
 
-async function stampOf(file) {
-  try {
-    let { mtimeMs, size, ino } = await fs.promises.stat(file)
-    return `${mtimeMs}:${size}:${ino}`
-  } catch { return null }
-}
+const stampFrom = ({ mtimeMs, size, ino }) => `${mtimeMs}:${size}:${ino}`
+const stampOf = file => fs.promises.stat(file).then(stampFrom, () => null)
 
 module.exports = { Photos }
