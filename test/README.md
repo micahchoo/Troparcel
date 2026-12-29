@@ -24,6 +24,8 @@ If Tropy surprises you, encode the surprise in `fake-tropy.js` and add the e2e c
 
 `npm run soak` runs a group at random work for `SOAK_MINUTES` (20), through a simulated sync app that delivers late, cuts files and leaves conflicted copies. `SOAK_PHOTOS=1` makes it a project room.
 
+To test another Tropy, such as a beta, unpack its Linux archive and name its program: `TROPY_BIN=/path/to/tropy-beta npm run e2e`. It gets a home folder of its own.
+
 Nothing touches your own Tropy: everything lives in `.e2e/<run>/`, which keeps the logs (`<name>/logs/`) and projects for inspection. Each run takes about a minute.
 
 ### The timeline: what happened inside Tropy

@@ -130,7 +130,7 @@ Each item below has run in real Tropy, started by the test suite:
 Not yet checked:
 
 - **use by real people.** No group has used it for real work;
-- **Tropy 1.18**, not yet released. Troparcel is written for it and checked against its source, but has not run in it;
+- **Tropy 1.18**, not yet released. The end-to-end tests pass in its beta 10, on Linux; the release may still change;
 - a published IIIF folder in an actual viewer.
 
 The current release is [6.1.0](https://github.com/micahchoo/Troparcel/releases/tag/v6.1.0). It is the last one with a server; this page describes the version after it, which cannot read 6.1's rooms.
