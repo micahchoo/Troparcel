@@ -140,6 +140,39 @@ test('a photo completed without a new size or time arrives all the same, a minut
   assert.equal(ben.items(), 1)
 })
 
+test('a photo that is completed just as it is read arrives with the next look', async t => {
+  let g = group(t)
+  let a = g.photo('a')
+  await g.join('ada', [[a]]).start()
+  fs.writeFileSync(a.shared, a.bytes.subarray(0, 9))
+  let { readFile } = fs.promises
+  t.mock.method(fs.promises, 'readFile', async (file, ...rest) => {
+    let bytes = await readFile(file, ...rest)
+    if (file === a.shared) fs.writeFileSync(a.shared, a.bytes)
+    return bytes
+  })
+  let ben = g.join('ben')
+  await ben.start()
+  assert.equal(ben.items(), 0)
+  await ben.sync()
+  assert.equal(ben.items(), 1)
+})
+
+test('of several items whose photos are missing, whichever comes first is taken', async t => {
+  let g = group(t)
+  let photos = ['a', 'b', 'c'].map(g.photo)
+  await g.join('ada', photos.map(p => [p])).start()
+  for (let p of photos) fs.rmSync(p.shared)
+  let ben = g.join('ben')
+  await ben.start()
+  assert.deepEqual([ben.items(), ben.waiting()], [0, 3])
+  for (let [i, p] of [photos[2], photos[0], photos[1]].entries()) {
+    fs.writeFileSync(p.shared, p.bytes)
+    await ben.sync()
+    assert.deepEqual([ben.items(), ben.waiting()], [i + 1, 2 - i])
+  }
+})
+
 test('photos already in the folder are not asked for one by one, nor copied again', async t => {
   let g = group(t)
   let ada = g.join('ada', ['a', 'b', 'c'].map(n => [g.photo(n)]))

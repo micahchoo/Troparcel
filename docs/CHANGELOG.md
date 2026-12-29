@@ -35,6 +35,10 @@
   that version for ever: later edits did not come, and a deleted note stayed. In
   a project just put back from a backup, a note of yours could be deleted for
   everyone.
+- Fixed: Troparcel's record of what you and the group agreed on could go back in
+  time when two windows saved it at the same moment, or start anew when another
+  program held it just as Tropy opened. A colleague's note that you had deleted
+  from your project could then come back.
 - Fixed: an invite to a folder with brackets, quotes or a Windows network path in
   its name was cut or misread, and so was one pasted with curly quotes.
 - Fixed: a new room could connect to a folder of the same name in another sync

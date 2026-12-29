@@ -331,7 +331,7 @@ class TropyInstance {
       for (let line of fs.readFileSync(path.join(this.logDir, f), 'utf8').split('\n')) {
         try {
           let j = JSON.parse(line)
-          if (j.level >= 40 && !/^SLOW|^slow db query|gio set|custom-icon/.test(`${j.msg || ''}${j.stack || ''}`)) {
+          if (j.level >= 40 && !/^SLOW|^slow db query|^slow search|gio set|custom-icon/.test(`${j.msg || ''}${j.stack || ''}`)) {
             out.push(`${j.level} ${j.msg || ''} ${String(j.stack || (j.err && j.err.stack) || '').split('\n')[0]}`)
           }
         } catch { /* not JSON */ }
