@@ -103,6 +103,7 @@ test('Tropy still deletes a note only from its parent, leaving it in state.notes
 
 test('Tropy still saves fields of many subjects in one metadata.restore, and takes them back if it fails', () => {
   let [, restore] = read('commands', 'metadata', 'save.js').split('class Restore')
+  assert.match(restore, /Restore\.register\(METADATA\.RESTORE\)/)
   assert.match(restore, /let ids = Object\.keys\(payload\)/)
   // Shown first, saved after: why saveMetadata waits for the command to end
   assert.match(restore, /act\.merge\(payload\)[\s\S]*db\.transaction[\s\S]*\*abort ?\(\)[\s\S]*act\.merge\(this\.original\)/)

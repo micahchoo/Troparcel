@@ -63,6 +63,7 @@ test('a field Tropy could not save never replaces its author’s', async t => {
   let now = titles(ben)
   await inStep(r)
   assert.deepEqual([titles(ada), titles(ben)], [want, want])
+  assert.deepEqual(ada.sync.files.find(f => f.name === 'ben').entries, {}, 'the old value never went out as ben’s own edit')
   assert.deepEqual(now, ['new 0', 'old 1', 'new 2'])
   assert.equal(r.warnings.length, 1)
 })
