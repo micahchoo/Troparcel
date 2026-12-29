@@ -37,7 +37,9 @@ module.exports = {
   // src/constants/note.js
   NOTE: {
     CREATE: 'note.create',
-    DELETE: 'note.delete'
+    DELETE: 'note.delete',
+    LOAD: 'note.load',
+    RESTORE: 'note.restore'
   },
 
   NAV: {
