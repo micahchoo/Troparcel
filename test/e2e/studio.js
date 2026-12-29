@@ -4,7 +4,7 @@
  * Real Tropy on displays you can record: the footage behind the explainer.
  *
  *   const { Studio } = require('./studio')
- *   let studio = await Studio.open(['alice', 'bob'], { photos, connection })
+ *   let studio = await Studio.open(['alice', 'bob'], { photos })
  *   await studio.shot('alice', 'file.png')
  *   studio.record('alice', 'alice.mp4'); …; await studio.stopRecording()
  *   await studio.click('bob', x, y); await studio.type('alice', 'text')
@@ -20,7 +20,7 @@ const W = 1280
 const H = 800
 
 class Studio {
-  static async open(names, { photos = [], connection, options = {}, first = 91, label = 'studio' } = {}) {
+  static async open(names, { photos = [], label = 'studio' } = {}) {
     let studio = new Studio()
     studio.run = new Run(label)
     studio.displays = new Map()
@@ -28,8 +28,7 @@ class Studio {
     studio.xvfb = []
     // Shared notes only, unless told otherwise: in a project room, importing a
     // photo the room already brought opens Tropy's duplicate dialog.
-    studio.connection = connection || `troparcel://file${studio.run.room('letters')}`
-    studio.options = options
+    studio.connection = `troparcel://file${studio.run.room('letters')}`
     // Flatpak Tropy has a private /tmp: give it copies inside the run folder.
     studio.photos = photos.map(p => {
       let dest = require('node:path').join(studio.run.photosDir, require('node:path').basename(p))
@@ -37,7 +36,7 @@ class Studio {
       return dest
     })
     try {
-      let n = first
+      let n = 91
       for (let name of names) await studio.add(name, n++, studio.photos)
     } catch (err) {
       await studio.close()
@@ -55,7 +54,7 @@ class Studio {
     await sleep(800)
     let tropy = this.run.tropy(name, {
       connection: this.connection, userId: name, dataDir: this.run.dir,
-      localDebounce: 300, filePollInterval: 500, ...this.options
+      localDebounce: 300, filePollInterval: 500
     })
     tropy.display = display
     step('starting Tropy')

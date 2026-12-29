@@ -117,12 +117,9 @@ async function act(name, input = {}) {
 }
 function stateOf(s) {
   if (!s.configured) return ['', 'Not set up yet', 'Choose your name, then join your group or start a new room.']
-  if (!s.engine) return ['warn', 'Starting…', s.problems && s.problems[0] ? s.problems[0].text : 'Waiting for the project to load.']
+  if (!s.engine) return ['warn', 'Starting…', s.problems[0] ? s.problems[0].text : 'Waiting for the project to load.']
   const e = s.engine
-  if (e.state === 'connected' || e.state === 'syncing') {
-    const last = e.lastSync ? 'last synced ' + ago(new Date(e.lastSync).getTime()) : 'syncing'
-    return ['ok', 'In sync', 'Room “' + e.room + '” in a shared folder, ' + last + '.']
-  }
+  if (e.state === 'connected') return ['ok', 'In sync', 'Room “' + e.room + '” in a shared folder, last synced ' + ago(new Date(e.lastSync).getTime()) + '.']
   if (e.state === 'connecting') return ['warn', 'Starting…', 'Room “' + e.room + '”. Waiting for the project to load.']
   return ['bad', 'Offline: working on this computer only', 'Your changes are kept and shared once Troparcel can reach the shared folder again.']
 }
@@ -137,7 +134,7 @@ function setup(s) {
       $('label', {}, $('span', {}, 'Paste the invite someone in your group sent you.'), conn),
       $('div', { class: 'row' }, $('button', { class: 'primary', type: 'submit' }, 'Join')))
   ]
-  const roots = s.syncRoots || []
+  const roots = s.syncRoots
   const OTHER = 'other'
   const touch = () => { typing = true }
   const root = $('select', { id: 'root', onchange: () => { touch(); elsewhere.hidden = root.value !== OTHER } },
@@ -174,24 +171,24 @@ function setup(s) {
 }
 function attention(e) {
   const parts = []
-  for (const c of e.conflicts || []) {
+  for (const c of e.conflicts) {
     parts.push($('div', { class: 'conflict' },
       $('p', {}, $('b', {}, field(c.field)), ' on ', $('b', {}, c.title), ': you and ' + (c.remoteAuthor || 'a collaborator') + ' changed it at the same time.'),
       $('div', { class: 'pair' },
         $('div', { class: 'value' }, $('b', {}, 'Yours'), c.localValue || '(empty)'),
         $('div', { class: 'value' }, $('b', {}, (c.remoteAuthor || 'Theirs') + '’s'), c.remoteValue || '(empty)')),
       $('div', { class: 'row' },
-        $('button', { onclick: () => act('resolve', { identity: c.identity, field: c.field, choice: 'theirs' }) }, 'Use theirs'),
-        $('button', { onclick: () => act('resolve', { identity: c.identity, field: c.field, choice: 'mine' }) }, 'Keep mine'))))
+        $('button', { onclick: () => act('resolve', { key: c.key, choice: 'theirs' }) }, 'Use theirs'),
+        $('button', { onclick: () => act('resolve', { key: c.key, choice: 'mine' }) }, 'Keep mine'))))
   }
-  if (e.unmatched && e.unmatched.count) {
+  if (e.unmatched.count) {
     const n = e.unmatched.count
     parts.push($('div', { class: 'conflict' },
       $('p', {}, $('b', {}, n + (n === 1 ? ' item' : ' items')), ' from the group ' + (n === 1 ? 'has' : 'have') + ' no match in your project.'),
       $('p', { class: 'muted' }, 'Troparcel matches items by their photo files. Your copies of these photos differ from your collaborators’: re-saved, converted, or imported with other settings. Import the original files, or ask the group to switch to a project room, where the photos travel too.'),
       e.unmatched.examples.length ? $('ul', {}, e.unmatched.examples.map(x => $('li', {}, (x.title || 'An untitled item') + ' (from ' + x.from + ')'))) : null))
   }
-  if (e.regrouped && e.regrouped.count) {
+  if (e.regrouped.count) {
     const n = e.regrouped.count
     parts.push($('div', { class: 'conflict' },
       $('p', {}, $('b', {}, n + (n === 1 ? ' item' : ' items')), (n === 1 ? ' is' : ' are') + ' split or merged differently in a collaborator’s project.'),
@@ -199,7 +196,7 @@ function attention(e) {
       $('ul', {}, e.regrouped.examples.map(x => $('li', {}, x.title + ' (grouped differently by ' + x.people.join(', ') + ')'))),
       n > e.regrouped.examples.length ? $('p', { class: 'muted' }, 'And ' + (n - e.regrouped.examples.length) + ' more.') : null))
   }
-  for (const p of (e.problems || []).slice(0, 3)) {
+  for (const p of e.problems.slice(0, 3)) {
     parts.push($('div', { class: 'conflict' }, $('p', {}, p.text + (p.count > 1 ? ' (' + p.count + ' times)' : '')), $('p', { class: 'muted' }, ago(p.at))))
   }
   if (!parts.length) return null
@@ -215,7 +212,7 @@ function render(s) {
   const e = s.engine
   if (e) {
     kids.push($('section', {}, $('h2', {}, 'People'),
-      e.members && e.members.length
+      e.members.length
         ? $('ul', { class: 'feed' }, e.members.map(m => $('li', {}, $('time', {}, m.at ? ago(m.at) : ''), $('span', {}, m.name + ' last shared'))))
         : $('p', {}, 'Nobody else has shared anything here yet.')))
     const need = attention(e)
@@ -223,11 +220,11 @@ function render(s) {
     if (e.photosWaiting) kids.push($('section', {}, $('h2', {}, 'Photos on their way'),
       $('p', {}, e.photosWaiting + (e.photosWaiting === 1 ? ' item waits' : ' items wait') + ' for photos a collaborator has not finished uploading.')))
     kids.push($('section', {}, $('h2', {}, 'Recent'),
-      e.recent && e.recent.length
+      e.recent.length
         ? $('ul', { class: 'feed' }, e.recent.slice(0, 12).map(r => $('li', {}, $('time', {}, ago(r.at)), $('span', {}, r.text))))
         : $('p', { class: 'muted' }, 'Nothing has arrived yet in this session.')))
   }
-  if (s.configured && s.invite) {
+  if (s.invite) {
     const code = $('div', { class: 'code', id: 'invite' }, s.invite.text)
     kids.push($('section', {}, $('h2', {}, 'Invite someone'),
       $('p', {}, s.invite.how),

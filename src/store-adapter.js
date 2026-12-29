@@ -4,16 +4,19 @@ const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
 const photoName = require('./photo-name')
+const { escapeHtml } = require('./sanitize')
 
+const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
 /**
- * StoreAdapter — the one module that knows how to talk to Tropy.
+ * StoreAdapter — the one module that changes something in Tropy.
  *
  * Tropy gives a plugin its project window's Redux store and nothing else
  * that can change a project. None of that is a published interface, so
- * every state shape Troparcel reads and every action it dispatches lives
- * here, and only here. The shapes are Tropy's own action creators
+ * every action Troparcel dispatches lives here, and only here. (The state
+ * is also read in folder-room/: tropy.js, photos.js, room.js.) The shapes
+ * are Tropy's own action creators
  * (src/actions/*.js, src/slices/transcriptions.js), checked against 1.17.3
  * and main; `npm run e2e` checks them against a running Tropy.
  *
@@ -36,6 +39,9 @@ class StoreAdapter {
     'project', 'items', 'photos', 'selections', 'notes', 'metadata',
     'tags', 'lists', 'ontology', 'activities', 'nav', 'transcriptions'
   ]
+
+  /** What a group can share of a project. */
+  static SHARED_SLICES = ['items', 'photos', 'selections', 'notes', 'transcriptions', 'metadata', 'tags', 'lists']
 
   static TIMEOUT = 15000
 
@@ -178,7 +184,7 @@ class StoreAdapter {
     enriched.tag = []
     for (let tid of (item.tags || [])) {
       let tag = state.tags[tid]
-      if (tag) enriched.tag.push({ id: tid, name: tag.name, color: tag.color || null })
+      if (tag) enriched.tag.push({ name: tag.name, color: tag.color || null })
     }
 
     enriched.photo = []
@@ -199,7 +205,7 @@ class StoreAdapter {
 
       for (let nid of (photo.notes || [])) {
         let note = state.notes[nid]
-        if (note) ep.note.push(this._noteEntry(nid, note, { photo: pid }))
+        if (note) ep.note.push({ '@id': nid, html: this.htmlOf(note) })
       }
 
       for (let txid of (photo.transcriptions || [])) {
@@ -224,7 +230,7 @@ class StoreAdapter {
         }
         for (let nid of (sel.notes || [])) {
           let note = state.notes[nid]
-          if (note) es.note.push(this._noteEntry(nid, note, { selection: sid }))
+          if (note) es.note.push({ '@id': nid, html: this.htmlOf(note) })
         }
         for (let txid of (sel.transcriptions || [])) {
           let tx = state.transcriptions[txid]
@@ -237,16 +243,6 @@ class StoreAdapter {
     }
 
     return enriched
-  }
-
-  _noteEntry(id, note, parent) {
-    return {
-      '@id': id,
-      text: note.text || '',
-      html: this._noteStateToHtml(note),
-      language: note.language || null,
-      ...parent
-    }
   }
 
   getAllTags() {
@@ -269,8 +265,7 @@ class StoreAdapter {
     }))
   }
 
-  /** Raw `state.ontology.template`: URI → definition. Not getAllTemplates,
-   *  which resolves and flattens and so loses the identity push needs. */
+  /** Raw `state.ontology.template`: URI → definition, as createTemplate() takes it. */
   readTemplates() {
     let state = this.store.getState()
     return (state.ontology && state.ontology.template) || {}
@@ -282,7 +277,12 @@ class StoreAdapter {
   }
 
   /** What a note says, from the document its editor shows. */
-  htmlOf(note) { return this._noteStateToHtml(note) }
+  htmlOf(note) {
+    let doc = note.state && note.state.doc
+    // Typed since the project was opened: the editor's own object, not yet JSON
+    if (doc) return renderNode(doc.toJSON ? doc.toJSON() : doc)
+    return note.text ? `<p>${escapeHtml(note.text)}</p>` : ''
+  }
 
   /**
    * Resolves once Tropy has loaded the project into its state.
@@ -333,10 +333,10 @@ class StoreAdapter {
     return this._getState().photos[id] || null
   }
 
-  /** A photo's name in Tropy: its title field, or null. */
-  getPhotoTitle(id) {
+  /** The title field of an item, photo or selection, or null. */
+  getTitle(id) {
     let meta = this._getState().metadata[id]
-    let title = meta && meta['http://purl.org/dc/elements/1.1/title']
+    let title = meta && meta[TITLE]
     return (title && title.text) || null
   }
 
@@ -482,9 +482,7 @@ class StoreAdapter {
   }
 
   /** Create a note, without moving the owner's view to it. */
-  async createNote({ photo, selection, html, language }) {
-    if (!photo && !selection) throw new Error('createNote: needs a photo or a selection')
-
+  async createNote({ photo, selection, html }) {
     let notesOf = selection
       ? s => s.selections[selection] && s.selections[selection].notes
       : s => s.photos[photo] && s.photos[photo].notes
@@ -493,7 +491,6 @@ class StoreAdapter {
     // the note on whatever the person is looking at.
     let payload = { text: html || '', photo: selection ? this._getState().selections[selection].photo : photo }
     if (selection) payload.selection = selection
-    if (language) payload.language = language
 
     return { id: await this._command(this._cmd(NOTE.CREATE, payload), this._newNote(notesOf)) }
   }
@@ -688,10 +685,6 @@ class StoreAdapter {
   }
 
   /**
-   * Add a transcription. Tropy keeps a photo's transcriptions as versions,
-   * newest active; a changed remote transcription arrives as a new version.
-   */
-  /**
    * Delete selections of one photo. Done when the photo's list no longer
    * holds them: Tropy leaves a deleted selection in `state.selections`.
    */
@@ -713,6 +706,10 @@ class StoreAdapter {
       !list.some((id, i) => parents[i] != null && holds(s, id, parents[i])))
   }
 
+  /**
+   * Add a transcription. Tropy keeps a photo's transcriptions as versions,
+   * newest active; a changed remote transcription arrives as a new version.
+   */
   async createTranscription({ photo, selection, text, data }) {
     let payload = { photo, text: text || '' }
     if (selection) payload.selection = selection
@@ -750,22 +747,18 @@ class StoreAdapter {
   // ------------------------------------------------------- Change detection
 
   /**
-   * Call `callback({ more })` when any synced slice changes. `more`: this is
+   * Call `callback({ more })` when any of SHARED_SLICES changes. `more`: this is
    * likely not all of it yet. Tropy changes a note or a transcription at every
    * key, and an import or a merge puts photos in items one step at a time.
    * Returns an unsubscribe function.
    */
   subscribe(callback) {
     this._prevState = this.store.getState()
-    let slices = [
-      'items', 'photos', 'selections', 'notes', 'metadata', 'tags',
-      'lists', 'transcriptions'
-    ]
     return this.store.subscribe(() => {
       let state = this.store.getState()
       let before = this._prevState
       this._prevState = state
-      let changed = slices.filter(s => state[s] !== before[s])
+      let changed = StoreAdapter.SHARED_SLICES.filter(s => state[s] !== before[s])
       if (!changed.length) return
       try {
         callback({ more: changed.includes('notes') || changed.includes('transcriptions') || isRegrouped(before.items, state.items) })
@@ -775,81 +768,42 @@ class StoreAdapter {
     })
   }
 
-  // --------------------------------------------------------- Note HTML
+}
 
-  /** A Tropy note (ProseMirror state + text) as HTML. */
-  _noteStateToHtml(note) {
-    if (note.html) return note.html
-    if (note.state && note.state.doc) return this._renderDoc(note.state.doc)
-    if (note.text) return `<p>${this._esc(note.text)}</p>`
-    return ''
-  }
-
-  _renderDoc(doc) {
-    if (!doc) return ''
-    if (typeof doc.toJSON === 'function') doc = doc.toJSON()
-    return childrenOf(doc).map(n => this._renderNode(n)).join('')
-  }
-
-  _renderNode(node) {
-    if (!node) return ''
-    if (typeof node.toJSON === 'function') node = node.toJSON()
-    let children = childrenOf(node).map(n => this._renderNode(n)).join('')
-
-    let type = typeof node.type === 'string' ? node.type : (node.type && node.type.name) || ''
-    switch (type) {
-      case 'paragraph': {
-        // Tropy writes 'left' as no style and 'right' as 'end'.
-        let align = node.attrs && node.attrs.align
-        if (align && align !== 'left') {
-          return `<p style="text-align: ${align === 'right' ? 'end' : align}">${children}</p>`
-        }
-        return `<p>${children}</p>`
+/** A node of a note's document (Tropy's src/editor/schema.js) as HTML. */
+function renderNode(node) {
+  let children = (node.content || []).map(renderNode).join('')
+  switch (node.type) {
+    case 'paragraph': {
+      // Tropy writes 'left' as no style and 'right' as 'end'.
+      let align = node.attrs && node.attrs.align
+      if (align && align !== 'left') {
+        return `<p style="text-align: ${align === 'right' ? 'end' : align}">${children}</p>`
       }
-      case 'blockquote': return `<blockquote>${children}</blockquote>`
-      case 'ordered_list': return `<ol>${children}</ol>`
-      case 'bullet_list': return `<ul>${children}</ul>`
-      case 'list_item': return `<li>${children}</li>`
-      case 'heading': {
-        let l = (node.attrs && node.attrs.level) || 1
-        return `<h${l}>${children}</h${l}>`
-      }
-      case 'horizontal_rule': return '<hr>'
-      case 'code_block': return `<pre><code>${children}</code></pre>`
-      case 'hard_break': return '<span class="line-break"><br></span>'
-      case 'text': {
-        let t = this._esc(node.text || '')
-        for (let m of (node.marks || [])) {
-          let mtype = typeof m.type === 'string' ? m.type : (m.type && m.type.name) || ''
-          switch (mtype) {
-            case 'bold':
-            case 'strong': t = `<strong>${t}</strong>`; break
-            case 'italic':
-            case 'em': t = `<em>${t}</em>`; break
-            case 'link': t = `<a href="${this._esc((m.attrs && m.attrs.href) || '')}">${t}</a>`; break
-            case 'superscript':
-            case 'sup': t = `<sup>${t}</sup>`; break
-            case 'subscript':
-            case 'sub': t = `<sub>${t}</sub>`; break
-            case 'strikethrough': t = `<span style="text-decoration: line-through">${t}</span>`; break
-            case 'underline': t = `<span style="text-decoration: underline">${t}</span>`; break
-            case 'overline': t = `<span style="text-decoration: overline">${t}</span>`; break
-          }
-        }
-        return t
-      }
-      default:
-        return children
+      return `<p>${children}</p>`
     }
+    case 'blockquote': return `<blockquote>${children}</blockquote>`
+    case 'ordered_list': return `<ol>${children}</ol>`
+    case 'bullet_list': return `<ul>${children}</ul>`
+    case 'list_item': return `<li>${children}</li>`
+    case 'horizontal_rule': return '<hr>'
+    case 'hard_break': return '<span class="line-break"><br></span>'
+    case 'text': return (node.marks || []).reduce(renderMark, escapeHtml(node.text))
+    default: return children // the document itself
   }
+}
 
-  _esc(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#x27;')
+function renderMark(html, { type, attrs }) {
+  switch (type) {
+    case 'bold': return `<strong>${html}</strong>`
+    case 'italic': return `<em>${html}</em>`
+    case 'link': return `<a href="${escapeHtml(attrs.href || '')}">${html}</a>`
+    case 'superscript': return `<sup>${html}</sup>`
+    case 'subscript': return `<sub>${html}</sub>`
+    case 'strikethrough': return `<span style="text-decoration: line-through">${html}</span>`
+    case 'underline': return `<span style="text-decoration: underline">${html}</span>`
+    case 'overline': return `<span style="text-decoration: overline">${html}</span>`
+    default: return html
   }
 }
 
@@ -897,14 +851,6 @@ function copyMetadata(meta) {
   return out
 }
 
-/** ProseMirror JSON keeps children in `content`; a live Fragment nests them. */
-function childrenOf(node) {
-  let c = node && node.content
-  if (!c) return []
-  if (Array.isArray(c)) return c
-  return Array.isArray(c.content) ? c.content : []
-}
-
 /**
  * A note in Tropy's state, or null once it is deleted. Tropy's note.delete
  * takes the id out of the parent's `notes` and leaves the note itself in
@@ -925,7 +871,7 @@ function isRegrouped(before, now) {
   return false
 }
 
-/** The selected note's id, in Tropy 1.18 (`nav.select`) and before. */
+/** What is selected, in Tropy 1.18 (`nav.select`) and before: its id. */
 function selectedItem({ select, items }) {
   return select ? select.item.cursor : (items || [])[0]
 }
@@ -965,4 +911,4 @@ function selectAction({ item, photo, note }) {
   }
 }
 
-module.exports = { StoreAdapter, LEFT }
+module.exports = { StoreAdapter, LEFT, TITLE }

@@ -20,8 +20,8 @@ class Journal {
     this._problems = []
   }
 
-  event(text, detail = {}) {
-    this._push(this._events, { at: Date.now(), text, ...detail })
+  event(text) {
+    this._push(this._events, { at: Date.now(), text })
   }
 
   problem(text) {

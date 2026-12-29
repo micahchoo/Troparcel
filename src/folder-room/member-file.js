@@ -43,7 +43,7 @@ async function pack(data, signer, roomKey) {
   return { bytes: roomKey ? roomKey.sealFile(bytes) : bytes, sig }
 }
 
-/** { data, key, sig }; throws Refused, or another error for a file cut or damaged. */
+/** { data, rev, key, sig }; throws Refused, or another error for a file cut or damaged. */
 function unpack(bytes, roomKey) {
   if (roomKey && roomKey.isForeign(bytes)) throw new Refused('is encrypted with a different key', true)
   let plain
@@ -57,13 +57,13 @@ function unpack(bytes, roomKey) {
   let { format, key, sig } = JSON.parse(plain.subarray(0, end))
   if (format > FORMAT) throw new Refused('was written by a newer Troparcel. Update Troparcel to read it')
   let body = plain.subarray(end + 1)
-  if (end < 0 || format !== FORMAT || !verify(key, signed(body, roomKey), sig)) throw new Refused('was changed by someone other than its author')
+  if (format !== FORMAT || !verify(key, signed(body, roomKey), sig)) throw new Refused('was changed by someone other than its author')
   let data = JSON.parse(body)
   let wrong = check(data)
   if (wrong) throw new Refused(`holds something Troparcel does not know (${wrong})`)
   // Looked up by other members' words: "constructor" must find nothing
   data.items = Object.assign(Object.create(null), data.items)
-  return { data, key, sig }
+  return { data, rev: data.rev, key, sig }
 }
 
 const isText = v => typeof v === 'string' && v.length <= LONGEST
