@@ -1,6 +1,10 @@
 # Troparcel Changelog
 
-## Unreleased
+## v7.0.1 (2026-12-29) — Split and merged items
+
+Everyone in a group should update: on a computer that still has 7.0.0, titles and
+tags of split and merged items still land on the wrong part. The room stays the
+same.
 
 - Fixed: Tropy stopped for seconds when a colleague put a tag you already have on
   thousands of items. This was a known limit of 7.0.0.
@@ -8,7 +12,27 @@
   on again, stayed off for you alone until something else changed. This was a
   known limit of 7.0.0.
 - Fixed: after one of you split or merged a shared item, titles, tags and lists
-  landed on the wrong part, for everyone. This was a known limit of 7.0.0.
+  landed on the wrong part, for everyone. While you group the photos differently,
+  they now stay with each of you, and the setup page names the item and the
+  person. When you both group them alike again, sharing goes on. Notes travel all
+  the time. This was a known limit of 7.0.0.
+
+### Known limits
+
+- What 7.0.0 already put on the wrong part stays there.
+- When a colleague splits an item, you give the whole another title and then
+  split it too, Troparcel asks about each part that nobody edited. For a PDF of
+  300 pages that can be 299 questions. docs/CONFLICTS.md lists the rarer cases of
+  split and merged items.
+- When a project is put back from a backup, and Troparcel's own record in
+  `~/.troparcel/rooms` is lost too, a tag that was removed since comes back, for
+  everyone.
+- An edit you make in the last two seconds before you quit Tropy goes out when
+  you open the project again.
+- While Tropy is minimised, a colleague's work can take up to a minute to arrive.
+- The limits of 7.0.0 below stay, except those on split and merged items, on a tag
+  taken off just as a colleague puts it back, and on a tag that arrives on
+  thousands of items.
 
 ## v7.0.0 (2026-12-29) — No server: a folder you share is the room
 
