@@ -7,6 +7,8 @@ const { nameOf } = require('./plan')
 const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
 
 const BATCH = 20
+const RECHECK = 60 * 1000 // ms: a drive with a coarse clock may not show that a file changed
+const RETRY = 4000 // ms, when a file could not be read at all: the next look, 5 s later, tries again
 
 // The templates Tropy ships (db/migrate/ontology/*.default-templates.sql):
 // every Tropy has them, so they do not travel with an item.
@@ -22,11 +24,16 @@ const isShipped = uri => !uri || SHIPPED.has(uri)
  */
 class Photos {
   constructor({ adapter, logger, room, dir, roomKey = null, had }) {
-    Object.assign(this, { adapter, logger, roomKey, room: path.join(room, 'photos'), dir, waiting: 0 })
+    Object.assign(this, { adapter, logger, roomKey, room: path.join(room, 'photos'), dir })
     this.had = new Set(had || []) // every photo this project ever held: never import one again
     this.copied = new Set()
     this.failed = new Set()
+    this.lacking = [] // per item that cannot be imported yet: the photos it waits for
+    this.incomplete = new Map() // name in the room → { stamp, until }: do not read it again before
   }
+
+  /** How many items wait for the sync app. */
+  get waiting() { return this.lacking.length }
 
   /** Describe the items nobody describes yet, and copy the photos of mine. */
   async share({ known, files, me, restore }) {
@@ -57,11 +64,14 @@ class Photos {
 
     let mine = new Set()
     for (let [key, k] of known) if (key.startsWith('item ')) for (let p of k.v.photos) mine.add(p.checksum)
-    for (let p of Object.values(this.adapter._getState().photos)) {
-      if (!mine.has(p.checksum) || this.copied.has(p.checksum) || (p.protocol && p.protocol !== 'file')) continue
+    let toCopy = Object.values(this.adapter._getState().photos)
+      .filter(p => mine.has(p.checksum) && !this.copied.has(p.checksum) && !(p.protocol && p.protocol !== 'file'))
+    if (!toCopy.length) return
+    let there = await this.names()
+    for (let p of toCopy) {
       let to = this.shared(p.checksum)
       try {
-        if (!fs.existsSync(to)) {
+        if (!there.has(path.basename(to)) && !await exists(to)) { // another member may have shared it since
           await fs.promises.mkdir(this.room, { recursive: true })
           if (this.roomKey) await fs.promises.writeFile(`${to}.part`, this.roomKey.sealPhoto(await fs.promises.readFile(p.path)))
           else await fs.promises.copyFile(p.path, `${to}.part`)
@@ -77,16 +87,18 @@ class Photos {
     let here = new Set(this.adapter.getAllChecksums())
     for (let c of here) this.had.add(c)
     let ready = []
-    this.waiting = 0
+    let there = null
+    this.lacking = []
     // A new Tropy loads its templates after the project; an import before fails
     if (!Object.keys(this.adapter.readTemplates()).length) return []
     for (let f of files) {
       for (let [key, { v }] of Object.entries(f.entries)) {
         if (!key.startsWith('item ') || v.photos.some(p => here.has(p.checksum) || this.had.has(p.checksum))) continue
-        let paths = await this.fetch(v.photos)
-        if (!paths) { this.waiting++; continue }
+        there ||= await this.names()
+        let lacks = await this.fetch(v.photos, there)
+        if (lacks.length) { this.lacking.push(lacks); continue }
         for (let p of v.photos) here.add(p.checksum)
-        ready.push({ key, by: f.name, record: v, files: paths })
+        ready.push({ key, by: f.name, record: v, files: v.photos.map(p => this.local(p)) })
       }
     }
     let done = []
@@ -105,27 +117,66 @@ class Photos {
   }
 
   shared(checksum) { return path.join(this.room, this.roomKey ? this.roomKey.photoName(checksum) : checksum) }
+  local(photo) { return path.join(this.dir, photo.checksum + extension(photo)) }
 
-  /** Local copies of the photos, or null while the sync app still brings one. */
-  async fetch(photos) {
-    let paths = []
-    for (let p of photos) {
-      if (!/^[0-9a-f]{32}$/.test(p.checksum)) return null // it names a file
-      let to = path.join(this.dir, p.checksum + extension(p))
-      if (!fs.existsSync(to)) {
-        let bytes
-        try {
-          bytes = await fs.promises.readFile(this.shared(p.checksum))
-          if (this.roomKey) bytes = this.roomKey.openPhoto(bytes)
-        } catch { return null }
-        if (crypto.createHash('md5').update(bytes).digest('hex') !== p.checksum) return null
-        await fs.promises.mkdir(this.dir, { recursive: true })
-        await fs.promises.writeFile(`${to}.part`, bytes)
-        await fs.promises.rename(`${to}.part`, to)
-      }
-      paths.push(to)
+  /** What the room's photos folder holds: one question to a drive that may be slow, however many photos. */
+  async names() {
+    try { return new Set(await fs.promises.readdir(this.room)) } catch { return new Set() }
+  }
+
+  /** Did the sync app bring what an item waits for? Cheap: asked every few seconds. */
+  async arrived() {
+    if (!this.waiting) return false
+    let there = await this.names()
+    for (let photos of this.lacking) {
+      let here = 0
+      for (let p of photos) { if (!await this.isNew(p, there)) break; here++ }
+      if (here === photos.length) return true
     }
-    return paths
+    return false
+  }
+
+  /** Is this photo in the room, and not the incomplete file read before? */
+  async isNew({ checksum }, there) {
+    let file = this.shared(checksum)
+    let name = path.basename(file)
+    if (!there.has(name)) return false
+    let seen = this.incomplete.get(name)
+    return !seen || Date.now() >= seen.until || await stampOf(file) !== seen.stamp
+  }
+
+  /** Make local copies of the photos. Returns those the sync app still has to bring. */
+  async fetch(photos, there) {
+    if (!photos.every(p => /^[0-9a-f]{32}$/.test(p.checksum))) return photos // it names a file
+    let lacks = []
+    for (let p of photos) {
+      let to = this.local(p)
+      if (fs.existsSync(to)) continue
+      let bytes = await this.isNew(p, there) && await this.read(p.checksum)
+      if (!bytes) { lacks.push(p); continue }
+      await fs.promises.mkdir(this.dir, { recursive: true })
+      await fs.promises.writeFile(`${to}.part`, bytes)
+      await fs.promises.rename(`${to}.part`, to)
+    }
+    return lacks
+  }
+
+  /** The photo from the room, or null. */
+  async read(checksum) {
+    let file = this.shared(checksum)
+    let name = path.basename(file)
+    let stamp = await stampOf(file) // before reading: it may grow meanwhile
+    let bytes
+    try { bytes = await fs.promises.readFile(file) } catch {
+      this.incomplete.set(name, { stamp, until: Date.now() + RETRY })
+      return null
+    }
+    try {
+      if (this.roomKey) bytes = this.roomKey.openPhoto(bytes)
+      if (crypto.createHash('md5').update(bytes).digest('hex') === checksum) return bytes
+    } catch { /* cut, or not sealed with this key */ }
+    this.incomplete.set(name, { stamp, until: Date.now() + RECHECK })
+    return null
   }
 
   async addTemplate({ template, definition }) {
@@ -139,6 +190,15 @@ class Photos {
     this.failed.add(key)
     this.logger.warn(`Troparcel: ${text}`)
   }
+}
+
+const exists = file => fs.promises.access(file).then(() => true, () => false)
+
+async function stampOf(file) {
+  try {
+    let { mtimeMs, size, ino } = await fs.promises.stat(file)
+    return `${mtimeMs}:${size}:${ino}`
+  } catch { return null }
 }
 
 module.exports = { Photos }
