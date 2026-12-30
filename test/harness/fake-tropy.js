@@ -475,6 +475,11 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         let left = { ...(modern ? next.activities.busy : next.activities) }
         delete left[meta.seq]
         set(withRunning(next, left))
+        // 1.18 looks what to list only after a command that asks for it
+        if (modern && meta.search) {
+          let items = Object.freeze(Object.values(state.items).filter(i => !i.deleted && i.photos.length).map(i => i.id))
+          set({ ...state, qr: { ...state.qr, items, matches: Object.fromEntries(items.map(id => [id, true])) } })
+        }
       }
       flying.set(meta.seq, land)
       setImmediate(imports ? importNext : land)

@@ -1,5 +1,10 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed for the beta of Tropy 1.18: items that arrived in a room that shares photos
+  were in the project, but not in the list, until you chose another view.
+
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
 Members with 7.0.1 and later can share one room.
