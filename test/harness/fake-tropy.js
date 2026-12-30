@@ -70,6 +70,9 @@ function state118() {
   }
 }
 
+/** Tropy dates each region it makes. */
+const dated = () => ({ created: new Date(), modified: new Date() })
+
 const focused = id => ({ selected: id == null ? {} : { [id]: true }, anchor: id ?? null, cursor: id ?? null, past: [] })
 
 function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
@@ -229,7 +232,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
       let p = state.photos[photo]
       return {
         ...state,
-        selections: { ...state.selections, [id]: { id, photo, x, y, width, height, angle, notes: [], transcriptions: [] } },
+        selections: { ...state.selections, [id]: { id, photo, ...dated(), x, y, width, height, angle, notes: [], transcriptions: [] } },
         photos: { ...state.photos, [photo]: { ...p, selections: [...(p.selections || []), id] } }
       }
     },
@@ -261,7 +264,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
             let [x, y, width, height, angle = 0] = ['x', 'y', 'width', 'height', 'angle'].map(k => r[`${TROPY}${k}`] && r[`${TROPY}${k}`][0]['@value'])
             need([x, y].every(Number.isFinite) && width >= 0 && height >= 0 && angle >= 0 && angle <= 360, 'item.import: bad region')
             let sid = nextId++
-            s.selections[sid] = { id: sid, photo: pid, x, y, width, height, angle, notes: [], transcriptions: [] }
+            s.selections[sid] = { id: sid, photo: pid, ...dated(), x, y, width, height, angle, notes: [], transcriptions: [] }
             s.photos[pid].selections.push(sid)
           }
           // Tropy's import keeps keys it does not know as photo metadata

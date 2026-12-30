@@ -313,6 +313,31 @@ async function takenBack(t, n, kind, before = async () => {}) {
   return { r, ada, ben, backup, more }
 }
 
+test('killed in a round that takes away the newest region and makes another, both with a note: that is no backup', async t => {
+  let bad = [], moments = 0
+  for (let n = 1, more = true; more; n++) {
+    let r = room(t), ada = r.join('ada'), ben = r.join('ben')
+    await r.settle(); age(ben, 9)
+    let drawn = async text => {
+      await draw(ada)
+      let id = Math.max(...Object.keys(ada.tropy.state().selections))
+      await ada.cmd('note.create', { text: `<p>${text}</p>`, photo: ada.photo(), selection: id })
+      return id
+    }
+    let old = await drawn('old'); await r.settle()
+    await ada.cmd('selection.delete', { photo: ada.photo(), selections: [old] })
+    await drawn('new'); await ada.round()
+    more = await killed(ben, n)
+    if (more) moments++
+    if (ben.sync.old) bad.push(n)
+    await r.settle()
+    assert.equal(ben.tropy.state().photos[ben.photo()].selections.length, 1, `killed at ${n}`)
+    assert.deepEqual(ben.notes(), ['new— ada'], `killed at ${n}`)
+  }
+  assert.deepEqual(bad, [])
+  assert.ok(moments > 4, `${moments} moments`)
+})
+
 for (let kind of ['note', 'region']) {
   test(`killed while a colleague’s deletion of the newest ${kind} came in: that is no backup, and my own deletions stay`, async t => {
     let bad = []
