@@ -31,6 +31,8 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
+  static TURN = 2000 // ms: after so long a round makes no more regions; what this person writes meanwhile waits for its end
+
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, hear = work => work, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
     Object.assign(this, { logger, me, hear, shares, shareDeletions, took: Infinity, differences: [], waiting: new Set(), apart: [], files: [], hold: false })
     adapter.stay() // this record is of the project open now
@@ -55,6 +57,7 @@ class Sync {
     this.failures = 0 // rounds in a row
     this.tryAt = 0
     this.tired = new Set() // fields refused alone, the latest last: the others go first
+    this.toMake = 0 // how many regions the last round left, because its turn was over: the next one goes on
     this.missed = false // did anything else fail in this round?
     this.misses = 0 // rounds in a row
     this.missedAt = 0 // when to try again
@@ -116,8 +119,11 @@ class Sync {
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
     if (making.length || old) this.save()
     try {
-      let done = receive && (ops.length || this.failed.size) ? await this.apply(ops, local) : []
+      let done = []
       if (receive) {
+        let left = new Set()
+        if (ops.length || this.failed.size) done = await this.apply(ops, local, { end: this.now() + Sync.TURN, left })
+        this.toMake = [...left].filter(key => kindOf(key) === 'selection' && !this.failed.has(key)).length // what failed waits for its time
         this.misses = this.missed ? this.misses + 1 : 0
         this.missedAt = this.now() + pauseAfter(this.misses)
       }
@@ -331,7 +337,12 @@ class Sync {
     }
   }
 
-  async apply(ops, local) {
+  /**
+   * Do `ops`. At `end`, the regions still to be made, and what is on them, are
+   * `left` (their keys) for the next round, so that what this person writes goes
+   * out, and other work comes in. Each turn makes one, or it might never end.
+   */
+  async apply(ops, local, { end = Infinity, left = new Set() } = {}) {
     let done = []
     let assign = new Map() // few commands per tag or list, however many items
     let settled = (op, more) => {
@@ -402,7 +413,7 @@ class Sync {
         this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
       }
     }
-    let [soon, late] = regionsLast(ops.filter(op => !isField(op)))
+    let [soon, late] = regionsLast(ops.filter(op => !isField(op)), this.failed)
     for (let op of soon) await one(op)
     await takeAway()
     for (let [name, { kind, v, ids, ops }] of assign) {
@@ -418,8 +429,14 @@ class Sync {
         this.warn(name, `${kind} “${v.name}”: ${err.message}`)
       }
     }
-    for (let op of late) await one(op)
-    this.retryLater(failed, early)
+    for (let [i, op] of late.entries()) {
+      if (i && kindOf(op.key) === 'selection' && this.now() >= end) {
+        for (let { key } of late.slice(i)) left.add(key)
+        break
+      }
+      await one(op)
+    }
+    this.retryLater(failed, early, left)
     return done
   }
 
@@ -612,12 +629,12 @@ class Sync {
   /**
    * At once the first time: the database was busy. Then less and less often.
    * A round that runs `early`, for another reason, tries what must be made too,
-   * but not the fields: many of them hold Tropy up.
+   * but not the fields: many of them hold Tropy up. What was `left` was not tried.
    */
-  retryLater(failed, early) {
-    let waiting = early ? [...this.failed].filter(([key]) => kindOf(key) === 'field') : []
+  retryLater(failed, early, left) {
+    let waiting = [...this.failed].filter(([key]) => left.has(key) || (early && kindOf(key) === 'field'))
     this.failed = new Map([...waiting, ...failed])
-    if (early && this.failed.size) return
+    if (this.failed.size && (early || !failed.length)) return
     this.failures = failed.length ? this.failures + 1 : 0
     this.tryAt = this.now() + pauseAfter(this.failures)
   }
@@ -712,9 +729,10 @@ function goesAway(op, local) {
 /**
  * `ops` in two parts: the new regions, each with what is on it, are the second.
  * For each region Tropy reads its whole photo again and makes small pictures of
- * it: about 0.3 s for one of 12 megapixels. A note takes a few ms.
+ * it: about 0.3 s for one of 12 megapixels. A note takes a few ms. Those
+ * that `failed` before come last, the latest at the end, or they could use up every turn.
  */
-function regionsLast(ops) {
+function regionsLast(ops, failed) {
   let on = new Map(ops.filter(op => op.do === 'create' && kindOf(op.key) === 'selection').map(op => [`s:${op.key.slice(10)}`, [op]]))
   let soon = []
   for (let op of ops) {
@@ -722,7 +740,8 @@ function regionsLast(ops) {
     let region = op.v && on.get(op.v.on)
     if (region) region.push(op); else soon.push(op)
   }
-  return [soon, [...on.values()].flat()]
+  let last = new Map([...failed.keys()].map((key, i) => [key, i + 1]))
+  return [soon, [...on.values()].sort(([a], [b]) => (last.get(a.key) || 0) - (last.get(b.key) || 0)).flat()]
 }
 
 /** ms until the next try, after so many that failed. */

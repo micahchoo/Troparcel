@@ -1,5 +1,12 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- While Tropy makes a colleague's regions, your own edits no longer wait for all of
+  them, and neither does a colleague's next note. Troparcel now stops about every
+  2 seconds to send and receive what came meanwhile, and then goes on. Its page
+  says how much is still to come.
+
 ## v7.3.0 (2026-12-29) — Notes before regions
 
 Members with 7.0.1 and later can share one room.

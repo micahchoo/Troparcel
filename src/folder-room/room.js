@@ -237,7 +237,7 @@ class FolderRoom {
   share() { return this.now({ send: true, receive: false, urgent: true, whole: true }) }
   receive() { return this.now({ send: false, receive: true, urgent: true, whole: true }) }
 
-  /** Rounds someone asked for, until the photos have travelled too. Say so if they could not run. */
+  /** Rounds someone asked for, until all has travelled. Say so if they could not run. */
   async now(what) {
     let done = await this.run(what)
     while (this.hasMore(what)) done.push(...await this.run({ ...what, whole: false }))
@@ -267,7 +267,7 @@ class FolderRoom {
       let typing = polled && !!this.debounce // what is typed waits for a pause; the poll does not cut in
       let edited = !this.seen || (!typing && isEdited(this.seen, now))
       let changed = edited || this.sync.hold || this.sync.folder.due || news
-      let retry = this.again || (what.receive && (this.sync.due || (!!this.photos && this.photos.due))) || this.sync.unfinished
+      let retry = this.again || (what.receive && (this.sync.toMake || this.sync.due || (!!this.photos && this.photos.due))) || this.sync.unfinished
       if (ifChanged && !changed && !retry) {
         if (what.send && this.photos) await this.photos.copy()
         if (typing) return []
@@ -289,7 +289,7 @@ class FolderRoom {
       this.seen = ifChanged ? now : null
       this.again = changed && this.sync.trouble // once: then it waits for a change
       this.arrived.push(...done)
-      if (!this.photos || !this.photos.toFetch) this.say(this.arrived.splice(0)) // one line, however many turns it took
+      if (!this.hasMore({ receive: true })) this.say(this.arrived.splice(0)) // one line, however many turns it took
       if (this.sync.elsewhere && !this.saidElsewhere) {
         this.saidElsewhere = true
         this.journal.problem(`Your file in the shared folder was newer than what this computer knew: you also use this project on another computer, or it was put back from a backup. The two were joined. What you deleted on one of them may be back.`)
@@ -343,10 +343,11 @@ class FolderRoom {
     this.queue = turn.catch(() => { this.checking = false })
   }
 
-  /** Did the last round leave photos that can travel at once? */
+  /** Did the last round leave something that can travel at once? */
   hasMore({ send, receive }) {
-    if (!this.photos || this.stopping || this.notNow || this.sync.hold || this.state === 'offline') return false
-    return (send && this.photos.toSend) || (receive && this.photos.toFetch)
+    if (!this.sync || this.stopping || this.notNow || this.sync.hold || this.state === 'offline') return false
+    let { toMake, photos } = this.sync
+    return (receive && toMake) || (!!photos && ((send && photos.toSend) || (receive && photos.toFetch)))
   }
 
   open(project) {
@@ -512,6 +513,7 @@ class FolderRoom {
       conflicts: open ? this.conflicts() : [],
       unmatched: open ? this.unmatched() : { count: 0, examples: [] },
       regrouped: open ? this.regrouped() : { count: 0, examples: [] },
+      toMake: open ? this.sync.toMake : 0,
       photosWaiting: open && this.sync.photos ? this.sync.photos.waiting : 0
     }
   }
