@@ -5,7 +5,7 @@
  * its own data folder and project, sharing a real folder.
  *
  * Nothing here touches the owner's own Tropy profile: every instance gets
- * `--data` and `--logs` inside one run folder under `.e2e/`. The folder is
+ * `--data`, `--logs` and `--cache` inside one run folder under `.e2e/`. The folder is
  * inside the repo because the Flatpak sandbox cannot see /tmp.
  *
  * Tests see a running Tropy through its HTTP API, the driver plugin (its
@@ -253,6 +253,7 @@ class TropyInstance {
     let tropy = [
       'dbus-run-session', '--', ...app,
       `--data=${this.dataDir}`, `--logs=${this.logDir}`,
+      `--cache=${path.join(this.dir, 'cache')}`, // or Tropy fills, and cleans, the owner's
       `--port=${this.port}`, this.project
     ]
     // `display` set (e.g. ':91'): run on that X display, to record it.
