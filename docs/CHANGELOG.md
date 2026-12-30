@@ -12,6 +12,8 @@
   a few seconds later. Regions on a PDF or a TIFF that you had not looked at yet did
   not come at all in Tropy 1.17; they do now. The first time you look at a photo, the
   small pictures of its regions are grey boxes for some seconds, while Tropy makes them.
+- Fixed for the beta of Tropy 1.18: items that arrived in a room that shares photos
+  were in the project, but not in the list, until you chose another view.
 
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 

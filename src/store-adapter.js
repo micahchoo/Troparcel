@@ -11,6 +11,9 @@ const { pauses } = require('./folder-room/slices')
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
+/** For a command that brings or takes items: Tropy looks again what to list. 1.18 does it only when asked. */
+const LISTED = { search: true }
+
 /**
  * StoreAdapter — the one module that changes something in Tropy.
  *
@@ -417,7 +420,7 @@ class StoreAdapter {
     let want = new Set(names)
     let keepView = this._keepView()
     let counted = null // Tropy tells ten things for each item, and there may be thousands of photos to count
-    await this._command(this._cmd(ITEM.IMPORT, { data: nodes }), s => {
+    await this._command(this._cmd(ITEM.IMPORT, { data: nodes }, LISTED), s => {
       keepView(s)
       if (s.photos === counted) return false
       counted = s.photos
@@ -436,7 +439,7 @@ class StoreAdapter {
     let moved = others.flatMap(i => this._getState().items[i].photos)
     let view = this._getState().nav
     let done = false
-    return this._command(this._cmd(ITEM.MERGE, [item, ...others]), (s, ended) => {
+    return this._command(this._cmd(ITEM.MERGE, [item, ...others], LISTED), (s, ended) => {
       let selects = s.nav !== view && moved.every(p => s.photos[p].item === item)
       if (selects && !done) {
         done = true // before the dispatch, which notifies again
@@ -544,8 +547,8 @@ class StoreAdapter {
     }
   }
 
-  _cmd(type, payload, cmd = 'project') {
-    return { type, payload, meta: { cmd } }
+  _cmd(type, payload, more) {
+    return { type, payload, meta: { cmd: 'project', ...more } }
   }
 
   /** Create a note, without moving the owner's view to it. */
@@ -807,7 +810,7 @@ class StoreAdapter {
 
   /** Create a template in the owner's ontology (shared by all projects). */
   createTemplate(uri, def) {
-    return this._command(this._cmd(ONTOLOGY.TEMPLATE.CREATE, { [uri]: def }, 'ontology'),
+    return this._command(this._cmd(ONTOLOGY.TEMPLATE.CREATE, { [uri]: def }, { cmd: 'ontology' }),
       s => !!(s.ontology.template && s.ontology.template[uri]))
   }
 

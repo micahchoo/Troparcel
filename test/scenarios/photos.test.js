@@ -1404,3 +1404,18 @@ test('looking whether photos are whole, and writing them again, takes no more of
   assert.ok(did.has('stat') && did.has('copyFile'))
   assert.ok(most[0] <= 2 && most[1] <= 2 && most[2] <= 3, `${most}`)
 })
+
+test('Tropy 1.18 lists the items that arrive, and not one whose photos went to another', async t => {
+  let g = group(t)
+  let ada = g.join('ada', [[g.photo('a')], [g.photo('b')]])
+  await ada.start()
+  let ben = g.join('ben', [], { version: '1.18' })
+  let listed = () => [...ben.tropy.state().qr.items]
+  await ben.start()
+  await isDone(() => ben.items() === 2)
+  await isDone(() => !Object.keys(ben.tropy.state().activities.busy).length)
+  assert.deepEqual(listed(), Object.values(ben.tropy.state().items).map(i => i.id))
+  let [one, other] = listed()
+  await ben.room.adapter.mergeItems(one, [other])
+  assert.deepEqual(listed(), [one])
+})
