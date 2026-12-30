@@ -151,7 +151,8 @@ function findSelections(known, local, files) {
 function arrived(known, local) {
   if (![...known.values()].some(k => k.coming)) return known
   let ids = new Map([...known].map(([key, k]) => [`${kindOf(key)} ${k.id}`, key]))
-  let position = new Map(local.owned.map((e, i) => [`${e.kind} ${e.id}`, i]))
+  let here = new Map(local.owned.map(e => [`${e.kind} ${e.id}`, e]))
+  let position = new Map([...here.keys()].map((at, i) => [at, i]))
   let free = new Set(local.owned.filter(e => !ids.has(`${e.kind} ${e.id}`)))
   let bySource = finder([...free].filter(e => e.source), free, e => `${e.kind} ${e.source}`)
   let byPlace = finder(free, free, e => `${e.kind} ${e.v.on}`)
@@ -160,7 +161,13 @@ function arrived(known, local) {
   for (let [key, { coming, ...k }] of known) {
     let kind = kindOf(key)
     let at = `${kind} ${k.id}`
-    if (!coming || k.gone === HIDDEN || (position.has(at) && ids.get(at) === key)) { result.set(key, k); continue } // not begun
+    if (!coming || k.gone === HIDDEN) { result.set(key, k); continue }
+    if (here.has(at) && ids.get(at) === key) {
+      // Only a region is changed in place: is that done, or was it not begun?
+      let now = digest(kind, here.get(at).v)
+      result.set(key, kind === 'selection' && now === digest(kind, coming) ? { ...k, on: coming.on, seen: now, src: now } : k)
+      continue
+    }
     let [made] = [bySource(key), byPlace(`${kind} ${coming.on}`, e => sameThing(kind, e.v, coming, k.by))].filter(Boolean)
       .sort((a, b) => position.get(`${kind} ${a.id}`) - position.get(`${kind} ${b.id}`)) // the first in Tropy
     if (made) {

@@ -122,13 +122,13 @@ class Tropy {
     return kind === 'tag' ? this.adapter.removeTags(ids, [from.id]) : this.adapter.removeItemsFromList(from.id, ids)
   }
 
-  /** After takeAway() ended, with this error or none. */
+  /** Was it gone as takeAway() ended, with this error or none? The person may have put it back since. */
   isGone({ kind, name, id }, err) {
     if (kind === 'note') return !err || (!!err.kept && !err.kept.includes(Number(id)))
-    if (kind === 'transcription') return this.digestNow(kind, id) === null
+    if (kind === 'transcription') return this.digestThen(kind, id) === null
     let from = this.named(kind, name)
-    let item = this.adapter._getState().items[id]
-    return !from || !item || !(item[`${kind}s`] || []).includes(from.id)
+    let item = from && this.adapter.landedState().items[id]
+    return !item || !(item[`${kind}s`] || []).includes(from.id)
   }
 
   /**
@@ -160,11 +160,16 @@ class Tropy {
    * digest), or null if it is not here any more. Tropy's editor puts every key
    * in the store at once, except while an input method composes a word.
    */
-  digestNow(kind, id) {
-    let { photos, selections, transcriptions } = this.adapter._getState()
+  digestNow(kind, id) { return this.digestIn(this.adapter._getState(), kind, id) }
+
+  /** The same, as our last command ended: what the person changed since is an edit of theirs. */
+  digestThen(kind, id) { return this.digestIn(this.adapter.landedState(), kind, id) }
+
+  digestIn(state, kind, id) {
+    let { photos, selections, transcriptions } = state
     let lists = (things, parent) => parent && (parent[things] || []).includes(Number(id))
     if (kind === 'note') {
-      let note = this.adapter.getNote(id)
+      let note = this.adapter.getNote(id, state)
       return note && digest(kind, { html: this.adapter.htmlOf(note) })
     }
     if (kind === 'transcription') {
@@ -174,6 +179,15 @@ class Tropy {
     let s = selections[id]
     let photo = s && photos[s.photo]
     return lists('selections', photo) ? digest(kind, { ...s, on: `p:${photoName(photo)}` }) : null
+  }
+
+  /** The selections on the photos of these names, as our last command ended: photo name → ids, in order. `names`: a Map or Set. */
+  regionsOn(names) {
+    let on = new Map()
+    if (names.size) for (let p of Object.values(this.adapter.landedState().photos)) {
+      if (p.checksum && names.has(photoName(p)) && !on.has(photoName(p))) on.set(photoName(p), p.selections || [])
+    }
+    return on
   }
 
   /** The notes and transcriptions on a selection now, as [kind, id]. */
@@ -189,7 +203,7 @@ class Tropy {
     return this.adapter.saveMetadata(changes)
   }
 
-  isSet({ id, prop, v }) { return this.adapter.holds(id, prop, v || EMPTY) }
+  isSet({ id, prop, v }) { return this.adapter.holds(id, prop, v || EMPTY, this.adapter.landedState()) }
 
   /** Make a note, selection or transcription; returns its id. `by`: who wrote it, if not us. */
   async create(kind, uuid, v, placeId, by) {

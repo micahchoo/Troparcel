@@ -1,5 +1,52 @@
 # Troparcel Changelog
 
+## v7.5.0 (2026-12-30) — Regions come with their photos
+
+Members with 7.0.1 and later can share one room.
+
+- Fixed: when Tropy crashed just as a colleague's move of a region arrived, that
+  region did not follow its author any more: later moves, and its deletion, did not
+  reach you.
+- When you join a room that shares photos, the regions (selections) your colleagues
+  drew come in together with the photos. Before, Tropy read the whole photo again for
+  each region, about a third of a second each: 300 regions took a minute and a half,
+  and the notes on them waited. Now they are there in a second or two, and the notes
+  a few seconds later. Regions on a PDF or a TIFF that you had not looked at yet did
+  not come at all in Tropy 1.17; they do now. The first time you look at a photo, the
+  small pictures of its regions are grey boxes for some seconds, while Tropy makes them.
+  If one item has more than 1,500 regions, the rest still come one by one.
+- Fixed for the beta of Tropy 1.18: items that arrived in a room that shares photos
+  were in the project, but not in the list, until you chose another view.
+- If you share much text, such as machine-read transcriptions or long notes, each of
+  your edits stopped Tropy for a moment, however small the edit: 0.2 s with 100 pages
+  of 200 kB, about 1 s with 1,000 pages. Troparcel now writes your file a piece at a
+  time, and goes through the rest of it only when the file is due.
+- Fixed: when Tropy crashed just as a colleague's deletion of the newest note or
+  region arrived, Troparcel took your project for one put back from a backup. What you
+  deleted yourself before the next round then came back.
+- Fixed: while you looked at the items with a tag, or at a list, an item that a
+  colleague's change brought there, or took away, was not shown so until you chose
+  the tag or the list again.
+- Fixed: while a colleague's notes arrived in a `.tpy` project on a slow disk, a change
+  of your own could be lost with the error "database is locked", or Tropy 1.17 closed
+  the project. Both had to wait for Troparcel, and Tropy gives up after 5 s. Troparcel
+  now leaves the database alone for a moment after each second of writing. Work
+  takes a little longer to arrive in a `.tpy` project for that; a `.tropy` project is
+  as quick as before.
+
+### Known limits
+
+- The gaps come between Tropy's steps, not inside one. On a slow disk, many items
+  that arrive at once, or one item with hundreds of photos, can still hold a `.tpy`
+  project for more than 5 s. Then a change of your own can fail, or Tropy 1.17
+  closes the project.
+- If you delete the newest thing in a project yourself, and Tropy crashes before
+  the next save, it comes back.
+- A project with about 160 MB of transcriptions or more never finishes its first sync.
+- In Tropy 1.17, a region that a colleague draws later on a PDF or TIFF waits until
+  you have looked at that photo.
+- The limits of 7.4.1 below stay.
+
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
 Members with 7.0.1 and later can share one room.
@@ -435,7 +482,6 @@ cannot read the new layout.
 - CI against Tropy 1.17.3 and `main`.
 
 ## v5.0.0 (2026-02-11) — Schema v4, Logic-Based Conflicts
-
 
 ### CRDT Schema v4
 

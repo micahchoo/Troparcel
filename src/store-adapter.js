@@ -1,15 +1,24 @@
 'use strict'
 
+const { createHash } = require('crypto')
 const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
+const timers = require('timers') // Node's: see folder-room/room.js
 const photoName = require('./photo-name')
 const { footerUuid } = require('./note-footer')
 const { escapeHtml } = require('./sanitize')
 const { pauses } = require('./folder-room/slices')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
+// How a round lets others write. See StoreAdapter#_letIn.
+const HELD = 1000 // ms of writing, then a gap
+const GAP = 150 // ms: longer than SQLite's longest sleep, 100
+const QUICK = 20 // ms: after a command that is quicker, the lock is found free soon enough. Some of these ms are not the lock's
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
+
+/** For a command that brings or takes items: Tropy looks again what to list. 1.18 does it only when asked. */
+const LISTED = { search: true }
 
 /**
  * StoreAdapter — the one module that changes something in Tropy.
@@ -51,6 +60,9 @@ class StoreAdapter {
     this.store = store
     this.logger = logger
     this.commands = 0 // that Tropy runs for us now
+    this.held = 0 // ms that slow commands took since the last gap
+    this._endGap = () => {} // Troparcel stops, or the project closes: do not wait
+    this._landed = null // see landedState()
   }
 
   /**
@@ -100,11 +112,15 @@ class StoreAdapter {
 
   leave() {
     this.left = true
+    this._endGap()
     if (this._unstay) this._unstay()
   }
 
   /** Troparcel stops: send Tropy nothing new. What it is doing is waited for. */
-  finish() { this.finishing = true }
+  finish() {
+    this.finishing = true
+    this._endGap()
+  }
 
   /** If Tropy runs a command that it cannot cancel, for us or for the person: resolves when that has ended. Else null. */
   commandInHand() {
@@ -124,6 +140,12 @@ class StoreAdapter {
   _getState() {
     this.mustStay()
     return this.store.getState()
+  }
+
+  /** The state as our last command ended. A gap may have followed: what is new since then is not ours. */
+  landedState() {
+    this.mustStay()
+    return this._landed || this.store.getState() // no command yet
   }
 
   // ------------------------------------------------------------------ Reads
@@ -172,7 +194,7 @@ class StoreAdapter {
       let deps = this._itemInputs(state, id)
       let hit = cache.get(id)
       if (!hit || !sameRefs(hit.deps, deps)) {
-        hit = { deps, value: this._buildItemFull(state, id), latest: latestIn(state, state.items[key]) }
+        hit = { deps, value: this._buildItemFull(state, id), latest: latestOf(listedIn(state, state.items[key])) }
         cache.set(id, hit)
       }
       if (hit.value) items.push(hit.value)
@@ -315,8 +337,8 @@ class StoreAdapter {
   }
 
   /** A note, while its photo or selection still lists it. */
-  getNote(id) {
-    return liveNote(this._getState(), id)
+  getNote(id, state = this._getState()) {
+    return liveNote(state, id)
   }
 
   /** What a note says, from the document its editor shows. */
@@ -417,7 +439,7 @@ class StoreAdapter {
     let want = new Set(names)
     let keepView = this._keepView()
     let counted = null // Tropy tells ten things for each item, and there may be thousands of photos to count
-    await this._command(this._cmd(ITEM.IMPORT, { data: nodes }), s => {
+    await this._command(this._cmd(ITEM.IMPORT, { data: nodes }, LISTED), s => {
       keepView(s)
       if (s.photos === counted) return false
       counted = s.photos
@@ -436,7 +458,7 @@ class StoreAdapter {
     let moved = others.flatMap(i => this._getState().items[i].photos)
     let view = this._getState().nav
     let done = false
-    return this._command(this._cmd(ITEM.MERGE, [item, ...others]), (s, ended) => {
+    return this._command(this._cmd(ITEM.MERGE, [item, ...others], LISTED), (s, ended) => {
       let selects = s.nav !== view && moved.every(p => s.photos[p].item === item)
       if (selects && !done) {
         done = true // before the dispatch, which notifies again
@@ -476,7 +498,9 @@ class StoreAdapter {
    * completes what we were doing, so it is sent even when we finish.
    */
   _command(action, effect, { timeout = StoreAdapter.TIMEOUT, more = false } = {}) {
+    let started = performance.now()
     let dispatched
+    this._landed = this.store.getState() // if it does not even start
     try {
       this.mustStay()
       if (this.finishing && !more) throw Object.assign(new Error(LEFT), { left: true })
@@ -522,10 +546,39 @@ class StoreAdapter {
       unsub = this.store.subscribe(check)
       check()
     })
-    let count = () => { this.commands-- }
     this.commands++
-    ended.then(count, count)
-    return ended
+    let end = () => {
+      this.commands-- // now: closing does not wait for the gap
+      this._landed = this.store.getState()
+      return this._letIn(action, performance.now() - started)
+    }
+    return ended.then(async value => { await end(); return value }, async err => { await end(); throw err })
+  }
+
+  /**
+   * Leave the database alone for a moment, if our commands kept it busy.
+   *
+   * What this person changes, and what Tropy writes by itself, goes through
+   * another connection. SQLite has no queue for its lock: who finds it taken
+   * sleeps and looks again, after 1 ms at first, but soon only every 100 ms,
+   * and gives up after 5 s (Tropy's `busy_timeout`). Our commands follow each
+   * other within a few ms. Where each takes long (a hard disk, a .tpy project,
+   * many fields at once), all those looks can miss: the person's change is
+   * lost with an error, or Tropy 1.17 closes the project.
+   *
+   * So a gap must be longer than one sleep, and there must be some within any
+   * 5 s: that is why time counts, and not how many commands there were. Two
+   * can wait (Tropy has three connections), and each gap lets in one at least.
+   */
+  _letIn({ type }, took) {
+    // To make a region, Tropy reads the photo first: the lock is free meanwhile
+    if (took > QUICK && type !== SELECTION.CREATE) this.held += took
+    if (this.held < HELD || this.finishing || this.left) return
+    this.held = 0
+    return new Promise(resolve => {
+      let timer = timers.setTimeout(resolve, GAP)
+      this._endGap = () => { timers.clearTimeout(timer); resolve() }
+    })
   }
 
   /**
@@ -544,8 +597,8 @@ class StoreAdapter {
     }
   }
 
-  _cmd(type, payload, cmd = 'project') {
-    return { type, payload, meta: { cmd } }
+  _cmd(type, payload, more) {
+    return { type, payload, meta: { cmd: 'project', ...more } }
   }
 
   /** Create a note, without moving the owner's view to it. */
@@ -642,6 +695,17 @@ class StoreAdapter {
    * the thing changed last is deleted.
    */
   latestChange(state) { return this._look(state).latest }
+
+  /**
+   * The project as it is once the things in `gone` (`note 5`) are taken away:
+   * when it last changed, and a sum over what is in it.
+   */
+  without(gone, state) {
+    let away = new Set(gone)
+    let listed = Object.values(state.items).flatMap(item => listedIn(state, item, away))
+    let sum = createHash('md5').update(listed.map(([name]) => name).sort().join()).digest('hex')
+    return { gone, latest: latestOf(listed), sum }
+  }
 
   /**
    * Save fields of items, photos or selections, all or none of them.
@@ -741,13 +805,13 @@ class StoreAdapter {
   /** Give one item, or many, these tags: one command however many. */
   addTags(itemIds, tagIds) {
     let ids = [].concat(itemIds)
-    return this._command(this._cmd(ITEM.TAG.CREATE, { id: ids, tags: tagIds }), s =>
+    return this._command(this._cmd(ITEM.TAG.CREATE, { id: ids, tags: tagIds }, LISTED), s =>
       ids.every(i => tagIds.every(t => (s.items[i]?.tags || []).includes(t))))
   }
 
   removeTags(itemIds, tagIds) {
     let ids = [].concat(itemIds)
-    return this._command(this._cmd(ITEM.TAG.DELETE, { id: ids, tags: tagIds }), s =>
+    return this._command(this._cmd(ITEM.TAG.DELETE, { id: ids, tags: tagIds }, LISTED), s =>
       ids.every(i => tagIds.every(t => !(s.items[i]?.tags || []).includes(t))))
   }
 
@@ -796,18 +860,18 @@ class StoreAdapter {
   }
 
   addItemsToList(listId, itemIds) {
-    return this._command(this._cmd(LIST.ITEM.ADD, { id: listId, items: itemIds }), s =>
+    return this._command(this._cmd(LIST.ITEM.ADD, { id: listId, items: itemIds }, LISTED), s =>
       itemIds.every(i => (s.items[i]?.lists || []).includes(listId)))
   }
 
   removeItemsFromList(listId, itemIds) {
-    return this._command(this._cmd(LIST.ITEM.REMOVE, { id: listId, items: itemIds }), s =>
+    return this._command(this._cmd(LIST.ITEM.REMOVE, { id: listId, items: itemIds }, LISTED), s =>
       itemIds.every(i => !(s.items[i]?.lists || []).includes(listId)))
   }
 
   /** Create a template in the owner's ontology (shared by all projects). */
   createTemplate(uri, def) {
-    return this._command(this._cmd(ONTOLOGY.TEMPLATE.CREATE, { [uri]: def }, 'ontology'),
+    return this._command(this._cmd(ONTOLOGY.TEMPLATE.CREATE, { [uri]: def }, { cmd: 'ontology' }),
       s => !!(s.ontology.template && s.ontology.template[uri]))
   }
 
@@ -874,23 +938,30 @@ function renderMark(html, { type, attrs }) {
   }
 }
 
-/** When an item, or something on it, last changed, in ms. */
-function latestIn(s, item) {
-  let latest = 0
-  let see = (...things) => {
-    for (let { created, modified } of things.filter(Boolean)) {
-      latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
+/**
+ * An item and what is on it: [name, thing]. Only what is listed: Tropy keeps a
+ * deleted note in its state until it closes. Nor what is in `gone`, by name.
+ */
+function listedIn(s, item, gone = new Set()) {
+  let found = []
+  let see = (kind, ids, then = () => {}) => {
+    for (let id of ids || []) {
+      let thing = s[`${kind}s`][id], name = `${kind} ${id}`
+      if (!thing || gone.has(name)) continue
+      found.push([name, thing])
+      then(thing)
     }
   }
-  // Only what is listed: Tropy keeps a deleted note in its state until it closes.
-  let written = thing => {
-    see(thing, ...(thing.notes || []).map(id => s.notes[id]), ...(thing.transcriptions || []).map(id => s.transcriptions[id]))
-  }
-  if (item.deleted) return 0
-  see(item)
-  for (let photo of (item.photos || []).map(id => s.photos[id]).filter(Boolean)) {
-    written(photo)
-    for (let id of photo.selections || []) if (s.selections[id]) written(s.selections[id])
+  let written = thing => { see('note', thing.notes); see('transcription', thing.transcriptions) }
+  if (!item.deleted) see('item', [item.id], () => see('photo', item.photos, photo => { written(photo); see('selection', photo.selections, written) }))
+  return found
+}
+
+/** When the last of `listed` changed, in ms. */
+function latestOf(listed) {
+  let latest = 0
+  for (let [, { created, modified }] of listed) {
+    latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
   }
   return latest
 }

@@ -87,6 +87,11 @@ test('Tropy still marks a loaded project (whenLoaded)', () => {
   assert.match(read('sagas', 'search.js'), /put\(act\.qr\.update\(result\)\)/)
 })
 
+test('Tropy still lists what an import or a merge brings when the command says `search` (LISTED)', () => {
+  let actions = read('actions', 'item.js')
+  for (let type of ['IMPORT', 'MERGE']) assert.match(actions, new RegExp(`type: ITEM\\.${type},[^}]*?search: true`), type)
+})
+
 test('Tropy still runs a command only without meta.done, and lists it while it runs', () => {
   assert.match(MODERN ? read('slices', 'cmd.js') : read('sagas', 'cmd.js'), /!meta\.done && meta\.cmd === scope/,
     'store-adapter.js relies on this; see its header')
@@ -145,4 +150,10 @@ test('Tropy still says that the window closes before it unloads the plugins (plu
   assert.match(window, /this\.isUnloading = true[\s\S]*unload of|this\.isUnloading = true[\s\S]*this\.unloaders\.map/)
   let [, reload] = window.split("'plugins-reload'")
   assert.doesNotMatch(reload.slice(0, 200), /isUnloading/)
+})
+
+test('Tropy still lists again what has a tag, or is in a list, when the command says `search` (LISTED)', () => {
+  for (let [file, types] of [['item.js', ['ITEM.TAG.CREATE', 'ITEM.TAG.DELETE']], ['list.js', ['LIST.ITEM.ADD', 'LIST.ITEM.REMOVE']]]) {
+    for (let type of types) assert.match(read('actions', file), new RegExp(`type: ${type.replaceAll('.', '\\.')}\\b(?:(?!type:)[^])*?search: true`), type)
+  }
 })

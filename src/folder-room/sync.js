@@ -31,6 +31,11 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
+  /**
+   * Regions that come in with one item. Tropy saves an item in one go, and all
+   * else that writes waits for that, 5 s at most. Each region adds about 0.3 ms.
+   */
+  static WITH_ITEM = 1500
   static TURN = 2000 // ms: after so long a round makes no more regions; what this person writes meanwhile waits for its end
 
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, hear = work => work, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
@@ -41,7 +46,7 @@ class Sync {
     let saved = this.record.load()
     this.fresh = !saved
     // This Tropy project was put back from a backup. Asked before anyone edits it.
-    this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange(adapter.lastOpen) + SLACK)
+    this.old = this.restored = !!saved && (saved.old || isOlder(adapter, saved))
     this.known = new Known(saved ? saved.known : [])
     this.grouped = saved ? saved.grouped : undefined // how the photos were grouped when `known` was decided; 7.1.0 did not save it
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
@@ -117,7 +122,8 @@ class Sync {
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
-    if (making.length || old) this.save()
+    let going = receive ? ops.filter(isTakenAway).map(op => `${kindOf(op.key)} ${op.id}`) : []
+    if (making.length || going.length || old) this.save(going)
     try {
       let done = []
       if (receive) {
@@ -130,10 +136,67 @@ class Sync {
       this.old = false
       // Photos last: a large one takes longer than everything above
       if (send && this.photos) await this.photos.copy({ urgent })
-      if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent }))
+      if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent, withRegions: this.regionsWith(files) }))
       if (this.photos && this.photos.failing) this.trouble = true
       return done
     } finally { this.save() } // cut short, too: the next round goes on from there
+  }
+
+  /**
+   * For photos that are imported (photos.js): the regions others drew on them
+   * come in with them. Made one by one, Tropy reads the whole photo again for
+   * each (regionsLast); an import reads none, and Tropy makes the small
+   * pictures when someone looks at the photo. Only what is plain, and not too
+   * many: the next rounds make the rest, and what is written on the regions.
+   * `items`: for each, the names of its photos.
+   */
+  regionsWith(files) {
+    let on = null // photo name → [{ key, by, at, v }]
+    return async (items, work) => {
+      on = on || this.plainRegions(files)
+      let coming = new Map()
+      for (let names of items) {
+        let room = Sync.WITH_ITEM
+        for (let name of new Set(names)) {
+          let regions = coming.has(name) ? [] : (on.get(name) || []).filter(({ key }) => !this.known.has(key)).slice(0, room)
+          if (regions.length) coming.set(name, regions)
+          room -= regions.length
+        }
+      }
+      let all = [...coming.values()].flat()
+      for (let { key, by, at, v } of all) this.known.set(key, { by, at, coming: v })
+      if (all.length) this.save() // killed after that, the next start finds them (plan.js, arrived)
+      await work(new Map([...coming].map(([name, regions]) => [name, regions.map(({ v }) => v)])))
+      // As the import ended: since then the person may have changed one
+      let done = []
+      let here = this.tropy.regionsOn(coming)
+      for (let [name, regions] of coming) {
+        let ids = here.get(name) || [] // in the order of the import
+        if (ids.length < regions.length) continue // the next round looks what became of them
+        for (let [i, { key, by, at, v }] of regions.entries()) {
+          this.known.set(key, { by, at, id: ids[i], on: v.on, seen: this.tropy.digestThen('selection', ids[i]) || '', src: digest('selection', v) })
+          done.push({ do: 'create', key, by })
+        }
+      }
+      return done
+    }
+  }
+
+  /**
+   * The regions that plan() would make, on each photo. Not one that several
+   * files name, or mine: plan() knows which counts. Nor one that Tropy's
+   * tables refuse: its item would not come.
+   */
+  plainRegions(files) {
+    let found = new Map()
+    for (let { name, entries } of files) {
+      for (let [key, { at, v }] of Object.entries(entries)) {
+        if (kindOf(key) !== 'selection' || !this.shares(key)) continue
+        let isPlain = !found.has(key) && name !== this.me && v && v.on.startsWith('p:') && v.width >= 0 && v.height >= 0 && !(v.angle < 0 || v.angle > 360)
+        found.set(key, isPlain ? { key, by: name, at, v } : null)
+      }
+    }
+    return Map.groupBy([...found.values()].filter(Boolean), ({ v }) => v.on.slice(2))
   }
 
   /**
@@ -394,7 +457,7 @@ class Sync {
         } else {
           if (op.do === 'replace' && kind === 'selection') { // in place: notes sit on it
             await this.tropy.adapter.saveSelection(op.id, op.v)
-            settled(op, { id: op.id, on: op.v.on, seen: this.tropy.digestNow(kind, op.id) || '' })
+            settled(op, { id: op.id, on: op.v.on, seen: this.tropy.digestThen(kind, op.id) || '' })
             return
           }
           if (op.do === 'replace') await this.tropy.remove(kind, [op.id])
@@ -402,8 +465,8 @@ class Sync {
           let id = await this.tropy.create(kind, uuid, op.v, local.ids.get(op.v.on), op.by === this.me ? null : op.by)
           if (kind === 'selection') local.ids.set(`s:${uuid}`, id)
           // Tropy rewrites a note's HTML: what counts as unedited is what it
-          // stored. Asked at once: later, it could be what the person typed.
-          settled(op, { id, on: op.v.on, seen: this.tropy.digestNow(kind, id) || '' })
+          // stored, and not what the person typed since.
+          settled(op, { id, on: op.v.on, seen: this.tropy.digestThen(kind, id) || '' })
         }
       } catch (err) {
         if (err.left) throw err
@@ -709,13 +772,29 @@ class Sync {
   }
 
   /** Also when the project is closed by now: it asks only what Tropy showed last with it open. */
-  save() {
+  save(going = []) {
     let { adapter } = this.tropy
     this.record.save(this.known, {
-      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, grouped: this.grouped, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
+      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), going: going.length ? adapter.without(going, adapter.lastOpen) : null, old: this.old, grouped: this.grouped, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
 }
+
+/**
+ * Is the project older than its record, so put back from a backup? It also looks
+ * older if Tropy was killed while it took away what came last. Then all the
+ * rest is there, and nothing else; in a backup, what came or went since differs.
+ */
+function isOlder(adapter, { latest, going }) {
+  let { lastOpen } = adapter
+  if (latest <= adapter.latestChange(lastOpen) + SLACK) return false
+  if (!going) return true
+  let now = adapter.without(going.gone, lastOpen)
+  return now.sum !== going.sum || going.latest > now.latest + SLACK
+}
+
+/** Does `op` take something out of Tropy? A note is replaced by a new one; a region is changed where it is. */
+const isTakenAway = op => op.id != null && (op.do === 'delete' || (op.do === 'replace' && kindOf(op.key) !== 'selection'))
 
 /** What `op` takes away together with others (tropy.js), or null. A region goes alone: few photos have many. */
 function goesAway(op, local) {

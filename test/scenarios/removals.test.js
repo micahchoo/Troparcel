@@ -208,3 +208,18 @@ for (let kind of Object.keys(KINDS)) {
     assert.deepEqual([K.left(ben).length, r.warnings], [0, []])
   })
 }
+
+test('a colleague takes a tag off, and my copy of it cannot be written just after Tropy started: it goes in a later round', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  await ada.tag('seal'); await r.settle()
+  await ada.untag('seal'); await ada.round()
+  ben.restart()
+  let { keep } = ben.sync.copies
+  ben.sync.copies.keep = () => { throw new Error('ENOSPC: no space left on device') }
+  await ben.round()
+  assert.deepEqual(ben.tags(), ['seal'])
+  ben.sync.copies.keep = keep
+  await ben.round()
+  assert.deepEqual(ben.tags(), [])
+})

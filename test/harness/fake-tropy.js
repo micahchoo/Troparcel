@@ -27,6 +27,7 @@
  *   new StoreAdapter(tropy.store, logger)
  *   tropy.undo       // undo entries commands added
  *   tropy.fails = action => 'SQLITE_BUSY'   // asked as each one commits
+ *   tropy.perform = (action, end) => …          // how long each one takes (slow-disk.js)
  *   tropy.open(project), tropy.close()      // File > Open, and quitting
  *
  * fakeTropy(initial, { version: '1.18' }) keeps the view, the search result
@@ -77,7 +78,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   let listeners = []
   let seq = 0
   let nextId = 1000
-  let tropy = { undo: [], fails: () => null }
+  let tropy = { undo: [], fails: () => null, perform: (action, end) => setImmediate(end) }
 
   let flying = new Map() // the commands that run: seq → end it
   let quiet = false
@@ -239,7 +240,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
     'item.import'({ data }) {
       need(Array.isArray(data), 'item.import: payload.data must be JSON-LD nodes')
       need(Object.keys(state.ontology.template).length, 'item.import: templates not loaded yet')
-      let s = { ...state, items: { ...state.items }, photos: { ...state.photos } }
+      let s = { ...state, items: { ...state.items }, photos: { ...state.photos }, selections: { ...state.selections } }
       for (let node of data) {
         let list = (node[`${TROPY}photo`] || [])[0]
         need(list && Array.isArray(list['@list']), 'item.import: an item without photos')
@@ -254,6 +255,14 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
             id: pid, item: id, checksum: val('checksum'), path: val('path'),
             mimetype: val('mimetype'), filename: val('filename'), page: val('page') || 0,
             notes: [], selections: [], transcriptions: []
+          }
+          // One region that its tables do not take, and the whole item is skipped
+          for (let r of p[`${TROPY}selection`] ? p[`${TROPY}selection`][0]['@list'] : []) {
+            let [x, y, width, height, angle = 0] = ['x', 'y', 'width', 'height', 'angle'].map(k => r[`${TROPY}${k}`] && r[`${TROPY}${k}`][0]['@value'])
+            need([x, y].every(Number.isFinite) && width >= 0 && height >= 0 && angle >= 0 && angle <= 360, 'item.import: bad region')
+            let sid = nextId++
+            s.selections[sid] = { id: sid, photo: pid, x, y, width, height, angle, notes: [], transcriptions: [] }
+            s.photos[pid].selections.push(sid)
           }
           // Tropy's import keeps keys it does not know as photo metadata
           let title = p['http://purl.org/dc/elements/1.1/title']
@@ -475,9 +484,14 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         let left = { ...(modern ? next.activities.busy : next.activities) }
         delete left[meta.seq]
         set(withRunning(next, left))
+        // 1.18 looks what to list only after a command that asks for it
+        if (modern && meta.search) {
+          let items = Object.freeze(Object.values(state.items).filter(i => !i.deleted && i.photos.length).map(i => i.id))
+          set({ ...state, qr: { ...state.qr, items, matches: Object.fromEntries(items.map(id => [id, true])) } })
+        }
       }
       flying.set(meta.seq, land)
-      setImmediate(imports ? importNext : land)
+      tropy.perform(action, imports ? importNext : land)
       return action
     }
   }

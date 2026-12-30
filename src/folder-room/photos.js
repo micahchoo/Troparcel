@@ -219,7 +219,11 @@ class Photos {
     }
   }
 
-  /** Import the items this project lacks and never had, for one turn. `urgent`: also what Tropy refused just before. Returns what arrived. */
+  /**
+   * Import the items this project lacks and never had, for one turn. Returns
+   * what arrived. `urgent`: also what Tropy refused just before. `withRegions`:
+   * see Sync.regionsWith().
+   */
   async importMissing(files, options) {
     // Photos to copy next; local file → does it come, and is it here?; did a copy end well?
     let turn = { ahead: [], brought: new Map(), copied: false }
@@ -229,7 +233,7 @@ class Photos {
     }
   }
 
-  async importTurn(files, turn, { save = () => {}, urgent = false } = {}) {
+  async importTurn(files, turn, { save = () => {}, urgent = false, withRegions } = {}) {
     if (!this.adapter.isImporting()) this.landing.clear()
     let here = new Set(this.adapter.getPhotoNames())
     for (let name of here) this.had.add(name)
@@ -261,7 +265,7 @@ class Photos {
       let added = batch.filter(b => b.record.with).map(b => ({ photos: b.record.photos.map(photoName), with: b.record.with }))
       this.joining = [...this.joining.filter(j => !added.some(a => a.photos.includes(j.photos[0]))), ...added]
       if (added.length) save() // before they are here: killed after that, the next start joins them
-      done.push(...await this.import(batch))
+      done.push(...await this.import(batch, withRegions))
       if (added.length) await this.join()
       batch = []
     }
@@ -345,16 +349,17 @@ class Photos {
     this.joining = left // only now: Tropy may close, and save this, meanwhile
   }
 
-  async import(items) {
+  async import(items, withRegions = (names, work) => work()) {
     let batch = []
     for (let item of items) {
       try { await this.addTemplate(item.record); batch.push(item) } catch (err) { if (err.left) throw err; this.refuse(item.key); this.warn(item.key, `could not add ${nameOf(item.by)}’s template: ${err.message}`) }
     }
     if (!batch.length) return []
     try {
-      await this.adapter.importItems(batch.map(toJsonLd), batch.flatMap(b => b.record.photos.map(photoName)))
+      let names = batch.map(b => b.record.photos.map(photoName))
+      let drawn = await withRegions(names, regions => this.adapter.importItems(batch.map(b => toJsonLd(b, regions)), names.flat())) || []
       return batch.flatMap(item => [item, ...(item.more || [])])
-        .map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by }))
+        .map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by })).concat(drawn)
     } catch (err) {
       if (err.left) throw err
       this.warn(batch[0].key, `could not import ${batch.length} item(s): ${err.message}`)
