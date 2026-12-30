@@ -1,5 +1,21 @@
 # Troparcel Changelog
 
+## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
+
+Members with 7.0.1 and later can share one room.
+
+- Fixed: when you closed Tropy 1.17 while a colleague's regions arrived, the window
+  nearly always stayed open for ever. That is a fault of Tropy when it closes while
+  it makes a region, a transcription and some other things. Troparcel now lets that
+  one thing end first. For a region this takes a part of a second, and longer on
+  very large photos. The next start brings the rest.
+
+### Known limits
+
+- Opening another project while a region is made still shows Tropy's "Unhandled
+  Error" once. The other project opens, and nothing is lost.
+- The limits of 7.4.0 below stay, except that Tropy does not close.
+
 ## v7.4.0 (2026-12-29) — Your work goes out while regions arrive
 
 Members with 7.0.1 and later can share one room.

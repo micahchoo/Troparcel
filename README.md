@@ -137,7 +137,7 @@ Not yet checked:
 - a real sync app or a real network drive. The tests use a plain folder and imitate late, half and conflicted files;
 - a published IIIF folder in an actual viewer.
 
-The current release is [7.4.0](https://github.com/micahchoo/Troparcel/releases/tag/v7.4.0). It cannot read rooms that 6.1 or older wrote: a group upgrades together and starts a new room. The [changelog](docs/CHANGELOG.md) lists its known limits.
+The current release is [7.4.1](https://github.com/micahchoo/Troparcel/releases/tag/v7.4.1). It cannot read rooms that 6.1 or older wrote: a group upgrades together and starts a new room. The [changelog](docs/CHANGELOG.md) lists its known limits.
 
 ## For developers
 

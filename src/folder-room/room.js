@@ -144,6 +144,8 @@ class FolderRoom {
     this.state = 'idle'
   }
 
+  commandInHand() { return this.adapter.commandInHand() }
+
   /** Ends when only the folder can still hold up a round, and has for long enough. */
   async isLate() {
     do await new Promise(resolve => timers.setTimeout(resolve, LAST_WAIT).unref())

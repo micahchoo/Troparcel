@@ -98,7 +98,7 @@ Each was checked against Tropy's source.
 - **A deleted selection stays in `state.selections`.** Tropy's selections reducer has no delete case; only the photo's `selections` list loses it. Read a photo's children through its lists.
 - **`item.import` with `payload.data` takes Tropy's JSON-LD export** and trusts it: each photo's checksum, mimetype and size come from the JSON, not the file, and no duplicate check runs. `item-jsonld.js` writes full IRIs, so no context is needed. As it starts, Tropy 1.17 also leaves item view and clears the search (`nav.update`); `importItems` puts both back in the same store notification, before React draws.
 - **A note on a selection needs its `photo` too.** Without it Tropy 1.17 ignores `selection` and puts the note on what the person is looking at.
-- **`selection.create` reads the whole photo again** and makes small pictures of the region before it ends: about 0.3 s for a photo of 12 megapixels, where `note.create` takes 2 to 4 ms. So `apply` in `sync.js` makes new regions last. After `Sync.TURN` it leaves the rest of them to the next round (`toMake`), which `room.js` starts at once: a round is also what sends this person's own edits. Closing Tropy 1.17.3 while it makes a region hangs it, also without Troparcel: the cancelled command ends without a payload, and Tropy's reducer for metadata reads its `id`.
+- **`selection.create` reads the whole photo again** and makes small pictures of the region before it ends: about 0.3 s for a photo of 12 megapixels, where `note.create` takes 2 to 4 ms. So `apply` in `sync.js` makes new regions last. After `Sync.TURN` it leaves the rest of them to the next round (`toMake`), which `room.js` starts at once: a round is also what sends this person's own edits. Closing Tropy 1.17.3 while it makes a region hangs it, also without Troparcel: the cancelled command ends without a payload, and Tropy's reducer for metadata reads its `id`. The reducers fail in this way for 19 commands (`FAILS_IF_CANCELLED` in `store-adapter.js`), but the others are over in milliseconds. So `_endCommandFirst` in `plugin.js` lets that command end before Tropy's own closing steps, the order that 1.18 has. It puts itself in front in `window.unloaders`, which Tropy does not document. Opening another project while a region is made shows an error once, in 1.18 too; a plugin does not hear of that beforehand.
 - **Change a selection with `selection.save`,** never by making it again: notes and transcriptions sit on it.
 - **Tag colours are preset names** (`red`, `green`, …), not hex values.
 - **The photo checksum is the MD5 of the stored file**, computed after any conversion at import.
@@ -125,7 +125,7 @@ CI (`.github/workflows/test.yml`) runs `npm test` with Tropy 1.17.3, and the dri
 
 `npm run build` bundles `src/plugin.js` and its dependencies into `index.js` (esbuild, CommonJS, Node target). `npm run pack` makes `troparcel.zip` with the three files Tropy needs, `package.json`, `index.js` and `icon.svg`, in a folder `troparcel`. Without that folder, Tropy does not find the plugin.
 
-The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.4.0` to the address for a release. So `main` must always work.
+The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.4.1` to the address for a release. So `main` must always work.
 
 To release:
 
