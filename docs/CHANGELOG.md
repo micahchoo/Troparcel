@@ -1,6 +1,8 @@
 # Troparcel Changelog
 
-## Unreleased
+## v7.5.0 (2026-12-30) — Regions come with their photos
+
+Members with 7.0.1 and later can share one room.
 
 - Fixed: when Tropy crashed just as a colleague's move of a region arrived, that
   region did not follow its author any more: later moves, and its deletion, did not
@@ -31,6 +33,19 @@
   now leaves the database alone for a moment after each second of writing. Work
   takes a little longer to arrive in a `.tpy` project for that; a `.tropy` project is
   as quick as before.
+
+### Known limits
+
+- The gaps come between Tropy's steps, not inside one. On a slow disk, many items
+  that arrive at once, or one item with hundreds of photos, can still hold a `.tpy`
+  project for more than 5 s. Then a change of your own can fail, or Tropy 1.17
+  closes the project.
+- If you delete the newest thing in a project yourself, and Tropy crashes before
+  the next save, it comes back.
+- A project with about 160 MB of transcriptions or more never finishes its first sync.
+- In Tropy 1.17, a region that a colleague draws later on a PDF or TIFF waits until
+  you have looked at that photo.
+- The limits of 7.4.1 below stay.
 
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
