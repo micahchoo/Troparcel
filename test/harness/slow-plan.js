@@ -56,7 +56,12 @@ function arrived(known, local) {
   for (let [key, { coming, ...k }] of known) {
     let kind = kindOf(key)
     let isIts = e => e.kind === kind && (ids.get(`${kind} ${e.id}`) || key) === key
-    if (!coming || local.owned.some(e => isIts(e) && e.id === k.id)) { result.set(key, k); continue } // not begun
+    let still = coming && local.owned.find(e => isIts(e) && e.id === k.id)
+    if (still && kind === 'selection' && digest(kind, still.v) === digest(kind, coming)) { // changed in place
+      result.set(key, { ...k, on: coming.on, seen: digest(kind, still.v), src: digest(kind, coming) })
+      continue
+    }
+    if (!coming || still) { result.set(key, k); continue } // not begun
     let made = local.owned.find(e => isIts(e) && (e.source === key.slice(kind.length + 1) || sameThing(kind, e.v, coming, k.by)))
     if (made) {
       ids.set(`${kind} ${made.id}`, key)

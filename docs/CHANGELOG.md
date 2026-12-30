@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed: when Tropy crashed just as a colleague's move of a region arrived, that
+  region did not follow its author any more: later moves, and its deletion, did not
+  reach you.
+
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
 Members with 7.0.1 and later can share one room.

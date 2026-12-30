@@ -185,6 +185,50 @@ test('what an author changes after a colleague’s Tropy was killed while it arr
   assert.ok(moments > 15, `${moments} moments`)
 })
 
+test('a colleague’s region that was moved here when Tropy was killed still follows its author', async t => {
+  let moments = 0
+  for (let n = 1, more = true; more; n++) for (let then of ['moves it again', 'deletes it']) {
+    let r = room(t)
+    let ada = r.join('ada'), ben = r.join('ben')
+    let region = x => ({ x, y: 1, width: 5, height: 5, angle: 0 })
+    await ada.cmd('selection.create', { photo: ada.photo(), ...region(1) })
+    await r.settle()
+    let { id } = Object.values(ada.tropy.state().selections)[0]
+    await ada.cmd('selection.save', { id, data: region(2) })
+    await ada.note('<p>new</p>') // so that more comes after the move
+    await ada.round()
+
+    more = await killed(ben, n)
+    if (more) moments++
+    if (then === 'deletes it') await ada.cmd('selection.delete', { photo: ada.photo(), selections: [id] })
+    else await ada.cmd('selection.save', { id, data: region(3) })
+    await ada.round(); await r.settle()
+
+    for (let p of [ada, ben]) {
+      let { photos, selections } = p.tropy.state()
+      assert.deepEqual(photos[p.photo()].selections.map(s => selections[s].x), then === 'deletes it' ? [] : [3], `killed at ${n}, ada ${then}: ${p.me}`)
+    }
+  }
+  assert.ok(moments > 8, `${moments} moments`)
+})
+
+test('a colleague’s region that was moved here when Tropy was killed, and that this person moved then, stays where they put it', async t => {
+  let r = room(t)
+  let ada = r.join('ada'), ben = r.join('ben')
+  let region = x => ({ x, y: 1, width: 5, height: 5, angle: 0 })
+  let ofBen = () => Object.values(ben.tropy.state().selections)
+  await ada.cmd('selection.create', { photo: ada.photo(), ...region(1) })
+  await r.settle()
+  await ada.cmd('selection.save', { id: Object.keys(ada.tropy.state().selections)[0], data: region(2) })
+  await ada.note('<p>new</p>')
+  await ada.round()
+  for (let n = 1; ofBen()[0].x === 1; n++) await killed(ben, n)
+  await ben.cmd('selection.save', { id: ofBen()[0].id, data: region(7) })
+  await ada.cmd('selection.save', { id: Object.keys(ada.tropy.state().selections)[0], data: region(3) })
+  await ada.round(); await r.settle()
+  assert.deepEqual(ofBen().map(s => s.x), [7])
+})
+
 test('a note that Tropy failed to make is made in the next round, and its later changes still arrive', async t => {
   let r = room(t)
   let ada = r.join('ada'), ben = r.join('ben')
