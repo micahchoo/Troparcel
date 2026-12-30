@@ -562,6 +562,36 @@ test('another project of the same person in the same room starts clean, and gets
   await ben.stop()
 })
 
+for (let version of [undefined, '1.18']) {
+  test(`another project, and then the first again, is in step as soon as Tropy has loaded it (Tropy ${version || '1.17'})`, async t => {
+    let g = await arriving(t, { version })
+    let b = await g.ben()
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] }) // no pause ends, and no poll comes
+    let ben = b.start({ autoSync: true, sharePhotos: false })
+    await ben.start()
+    let looks = [], { background } = ben
+    ben.background = (...how) => { looks.push(Object.keys(b.tropy.state().items).length); return background.apply(ben, how) }
+    let isInStep = async id => {
+      for (let end = performance.now() + 5000; performance.now() < end; await new Promise(r => setImmediate(r))) {
+        if (ben.sync?.folder.me === `ben~${id}` && ben.seen) return true
+      }
+      return false
+    }
+    let mine = b.tropy.open(otherProject(g, version)); await mine.opened
+    assert.ok(await isInStep('else'))
+    g.later()
+    await b.tropy.open(mine).opened
+    assert.ok(await isInStep('mine'))
+    let whole = g.atLast.filter(item => seen(mine).some(i => i.photos[0].checksum === item.photos[0].checksum))
+    assert.deepEqual(seen(b.tropy.state()).map(i => [i.fields, i.photos[0].notes]), whole.map(i => [i.fields, i.photos[0].notes]))
+    await b.tropy.run('tag.create', { name: 'Mine', items: [1] })
+    assert.deepEqual(looks, [ITEMS + 3, ITEMS], 'one look for each, once all of it is there; and an edit waits for its pause')
+    t.mock.timers.reset()
+    await ben.stop()
+    assert.deepEqual([ben.journal.problems(), ben.warnings], [[], []])
+  })
+}
+
 test('while Tropy opens another project, no round runs: it has no name yet, and nothing in it', async t => {
   let g = await arriving(t)
   let b = await g.ben()

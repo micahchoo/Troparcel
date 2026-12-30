@@ -7,6 +7,9 @@
   part of a second. Notes and tags used to wait for all of them.
 - Fixed: when Tropy was killed while a colleague's regions arrived, a transcription
   on a region could be there twice after the next start, the second one as your own.
+- When you open another project in the same window, what your colleagues shared
+  in it is there as soon as Tropy has loaded it. Before, it came about 2 seconds
+  later.
 
 ## v7.2.0 (2026-12-29) — Shorter stops in large projects
 
