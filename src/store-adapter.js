@@ -1,5 +1,6 @@
 'use strict'
 
+const { createHash } = require('crypto')
 const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
@@ -172,7 +173,7 @@ class StoreAdapter {
       let deps = this._itemInputs(state, id)
       let hit = cache.get(id)
       if (!hit || !sameRefs(hit.deps, deps)) {
-        hit = { deps, value: this._buildItemFull(state, id), latest: latestIn(state, state.items[key]) }
+        hit = { deps, value: this._buildItemFull(state, id), latest: latestOf(listedIn(state, state.items[key])) }
         cache.set(id, hit)
       }
       if (hit.value) items.push(hit.value)
@@ -644,6 +645,17 @@ class StoreAdapter {
   latestChange(state) { return this._look(state).latest }
 
   /**
+   * The project as it is once the things in `gone` (`note 5`) are taken away:
+   * when it last changed, and a sum over what is in it.
+   */
+  without(gone, state) {
+    let away = new Set(gone)
+    let listed = Object.values(state.items).flatMap(item => listedIn(state, item, away))
+    let sum = createHash('md5').update(listed.map(([name]) => name).sort().join()).digest('hex')
+    return { gone, latest: latestOf(listed), sum }
+  }
+
+  /**
    * Save fields of items, photos or selections, all or none of them.
    * `changes`: { [id]: { [propertyUri]: { text, type } } }. Resolves when they
    * are in the database; rejects if any is not there when the command ends.
@@ -874,23 +886,30 @@ function renderMark(html, { type, attrs }) {
   }
 }
 
-/** When an item, or something on it, last changed, in ms. */
-function latestIn(s, item) {
-  let latest = 0
-  let see = (...things) => {
-    for (let { created, modified } of things.filter(Boolean)) {
-      latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
+/**
+ * An item and what is on it: [name, thing]. Only what is listed: Tropy keeps a
+ * deleted note in its state until it closes. Nor what is in `gone`, by name.
+ */
+function listedIn(s, item, gone = new Set()) {
+  let found = []
+  let see = (kind, ids, then = () => {}) => {
+    for (let id of ids || []) {
+      let thing = s[`${kind}s`][id], name = `${kind} ${id}`
+      if (!thing || gone.has(name)) continue
+      found.push([name, thing])
+      then(thing)
     }
   }
-  // Only what is listed: Tropy keeps a deleted note in its state until it closes.
-  let written = thing => {
-    see(thing, ...(thing.notes || []).map(id => s.notes[id]), ...(thing.transcriptions || []).map(id => s.transcriptions[id]))
-  }
-  if (item.deleted) return 0
-  see(item)
-  for (let photo of (item.photos || []).map(id => s.photos[id]).filter(Boolean)) {
-    written(photo)
-    for (let id of photo.selections || []) if (s.selections[id]) written(s.selections[id])
+  let written = thing => { see('note', thing.notes); see('transcription', thing.transcriptions) }
+  if (!item.deleted) see('item', [item.id], () => see('photo', item.photos, photo => { written(photo); see('selection', photo.selections, written) }))
+  return found
+}
+
+/** When the last of `listed` changed, in ms. */
+function latestOf(listed) {
+  let latest = 0
+  for (let [, { created, modified }] of listed) {
+    latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
   }
   return latest
 }

@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed: when Tropy crashed just as a colleague's deletion of the newest note or
+  region arrived, Troparcel took your project for one put back from a backup. What you
+  deleted yourself before the next round then came back.
+
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
 Members with 7.0.1 and later can share one room.
