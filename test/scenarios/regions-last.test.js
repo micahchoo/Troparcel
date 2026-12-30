@@ -3,7 +3,9 @@
 /** Tropy reads the whole photo again for each region it makes. What else a colleague shared does not wait for that. */
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const path = require('node:path')
 const { room } = require('../harness/room')
+const { Record } = require('../../src/folder-room/record')
 
 const BUSY = 'SQLITE_BUSY: database is locked'
 const regions = (p, i = 0) => p.tropy.state().photos[p.photo(i)].selections
@@ -87,4 +89,24 @@ test('Tropy killed at any moment while they arrive: the next start brings the re
         [of, ['Dear 0', 'Dear 1', 'Seal 0', 'Seal 1'], 1, 1, ['Read'], ['Read']], `${p.me}, killed at command ${n}`)
     }
   }
+})
+
+test('a record that gives two regions one id, while something is still to be made, does not stop Tropy', async t => {
+  let { r, ada, ben } = await letters(t)
+  await r.settle(2)
+  await ada.note('<p>Late</p>'); await ada.round()
+  ben.tropy.fails = a => a.type === 'note.create' ? BUSY : null
+  await ben.round() // the record says that this note is being made
+  ben.tropy.fails = () => null
+  // Nothing is known to write such a record: this writes the file itself
+  let record = new Record(path.join(r.dir, 'ben.state')), { known, ...rest } = record.load()
+  let [[one, k], [, { id }]] = [...known].filter(([key]) => key.startsWith('selection '))
+  assert.ok([...known.values()].some(k => k.coming) && k.id !== id)
+  record.save(known.set(one, { ...k, id }), rest)
+  ben.restart()
+  let { store } = ben.tropy, { getState } = store, asked = 0
+  store.getState = () => { if (++asked > 1e4) throw new Error('it goes on for ever'); return getState() }
+  await ben.round()
+  store.getState = getState
+  assert.ok(ben.notes().includes('Late— ada'))
 })

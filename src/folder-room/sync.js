@@ -265,7 +265,6 @@ class Sync {
     // kept: a setting turned off must not look like everything deleted.
     let shared = entries => [...entries].filter(([key]) => this.shares(key))
     let apart = [...known].filter(([key]) => !this.shares(key))
-    let resumed = [...known.values()].some(k => k.coming)
     yield
     let shown = { ...local, shared: new Map(shared(local.shared)), owned: local.owned.filter(e => this.shares(`${e.kind} ${e.uuid}`)) }
     let theirs = []
@@ -285,10 +284,14 @@ class Sync {
       shareDeletions: this.shareDeletions
     })
     for (let [key, k] of apart) result.known.set(key, k)
-    let found = !resumed ? [] : [...result.known].filter(([key, k]) => kindOf(key) === 'selection' && !local.ids.has(`s:${key.slice(10)}`) &&
-      local.owned.some(e => e.kind === 'selection' && e.id === k.id))
     // Made just before the last round was cut short, and known only now: read again what sits on it. Of
     // that, nothing in `result` is right: a transcription there looks like this person's own.
+    let found = []
+    for (let [key, { coming }] of known) {
+      let k = coming && kindOf(key) === 'selection' && result.known.get(key)
+      if (k && !k.coming && !local.ids.has(`s:${key.slice(10)}`) && local.owned.some(e => e.kind === 'selection' && e.id === k.id)) found.push([key, k])
+    }
+    // This ends: each time, fewer in `known` are `coming`
     if (found.length) return yield* this.decideSteps(part, files, { restore, old, items }, new Map([...known, ...found]))
 
     let touched = new Set([...before.keys()].filter(key => !result.known.has(key)))
