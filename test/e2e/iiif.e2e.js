@@ -23,7 +23,7 @@ test('File > Export publishes IIIF', { timeout: 300000 }, async (t) => {
     userId: 'alice', dataDir: run.dir
   }, [{
     plugin: 'troparcel', name: 'Publish',
-    options: { autoSync: false, iiifFolder: site, iiifBaseUrl: 'https://example.edu/letters' }
+    options: { autoSync: false, dataDir: path.join(run.dir, 'home-publish'), iiifFolder: site, iiifBaseUrl: 'https://example.edu/letters' }
   }])
   await alice.start()
   await alice.importPhotos([run.photo(1)])
