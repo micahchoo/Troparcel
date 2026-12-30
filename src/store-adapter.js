@@ -336,6 +336,26 @@ class StoreAdapter {
     return isLoaded(this.store.getState())
   }
 
+  /**
+   * Call `callback` when Tropy has loaded another project than the one that is
+   * open now, or this one again; each time. Returns an unsubscribe function.
+   *
+   * isLoaded() alone would say so too early in 1.17: for a moment, it has the
+   * new project's id, nothing in it, and still the search result of the one
+   * before. 1.18 says when a project is ready, and may keep that result.
+   */
+  onOpened(callback) {
+    let before = null // while a project opens: that search result
+    return this.store.subscribe(() => {
+      let { project, qr } = this.store.getState()
+      if (!project || project.id == null) before = qr
+      else if (before && (qr !== before || 'matches' in qr) && this.isLoaded()) {
+        before = null
+        callback()
+      }
+    })
+  }
+
   whenLoaded({ fallback = 15000 } = {}) {
     return this._when(() => this.isLoaded(), fallback, () =>
       this.logger.warn(`[troparcel] Tropy did not finish loading the project in ${fallback / 1000} s; starting anyway`))

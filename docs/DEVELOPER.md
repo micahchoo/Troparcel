@@ -18,7 +18,7 @@ Tropy project window                    the shared folder
                         plan() what to do, do it
 ```
 
-`room.js` runs a round when Tropy changes (after a pause of 2 s, or every 30 s for someone who types without one; one act after a pause, such as a tag, goes out sooner, unless rounds or writes are slow: `sendLater`) and looks at the folder every 5 s, one look at a time and without waiting for the drive, because a network drive may be slow or gone. When the folder tells of a change (`fs.watch`), it looks at once, but only once between two of those: that is a hint, many drives never give it, and on Windows it is not asked for (see `watch()` in `folder.js`). Its timers are Node’s: Chromium runs those of a hidden window once a minute. It skips the round when nothing a round reads changed: its own file as it wrote it is no change, nor is Tropy saving a note. A round plans only what changed since the last one, and what hangs together with it (`changed.js`): in a large project, planning all of it stops Tropy for a moment. All of it is planned at every start, for “Share now” and “Receive now”, after a round that failed, after a restore, when a large part changed, and when a member split or merged items. After rounds that planned a part, Troparcel checks them once nothing at all has happened in Tropy for some seconds: it reads and plans everything, a few ms at a time, and stops when someone clicks or types, or when a look or a round is asked for (`Sync.check`). If it finds a change that they overlooked, it logs that once, makes the change, and plans everything in each round until Tropy is closed. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`: a whole record, and beside it a log of the changes since (`record.js`).
+`room.js` runs a round when Tropy changes (after a pause of 2 s, or every 30 s for someone who types without one; one act after a pause, such as a tag, goes out sooner, unless rounds or writes are slow: `sendLater`), as soon as Tropy has loaded another project (`onOpened`), and looks at the folder every 5 s, one look at a time and without waiting for the drive, because a network drive may be slow or gone. When the folder tells of a change (`fs.watch`), it looks at once, but only once between two of those: that is a hint, many drives never give it, and on Windows it is not asked for (see `watch()` in `folder.js`). Its timers are Node’s: Chromium runs those of a hidden window once a minute. It skips the round when nothing a round reads changed: its own file as it wrote it is no change, nor is Tropy saving a note. A round plans only what changed since the last one, and what hangs together with it (`changed.js`): in a large project, planning all of it stops Tropy for a moment. All of it is planned at every start, for “Share now” and “Receive now”, after a round that failed, after a restore, when a large part changed, and when a member split or merged items. After rounds that planned a part, Troparcel checks them once nothing at all has happened in Tropy for some seconds: it reads and plans everything, a few ms at a time, and stops when someone clicks or types, or when a look or a round is asked for (`Sync.check`). If it finds a change that they overlooked, it logs that once, makes the change, and plans everything in each round until Tropy is closed. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`: a whole record, and beside it a log of the changes since (`record.js`).
 
 | Module | Job |
 |---|---|
@@ -77,7 +77,8 @@ seal(x) = "TPS1" | key id (8) | iv (12) | GCM tag (16) | AES-256-GCM(x)
 - **One wrong entry refuses the whole file.** Skipping it would read as "its author deleted it". So `write` holds back what the others would refuse, and the page says so. `member-file.js` checks every value: what passes may not make a round throw.
 - For a member, a file that does not fit the room is one more file to ignore. Only someone joining stops at it: otherwise one junk file could stop the group.
 - `rev` orders versions. The highest seen is saved before the file is written; a file newer than the record means another computer, or a restored backup.
-- A sealed photo's iv comes from its content, so two members who share one photo write the same bytes.
+- A sealed photo's iv comes from its content, so two members who share one photo write the same bytes. It is read whole, once: if it changed between a pass for the iv and a second one to seal, two different photos would be sealed with one iv, and AES-GCM is broken then.
+- Work on a photo's bytes goes a piece at a time (`slices.js`), in Tropy's window: its Electron starts no `worker_threads`, and WebCrypto has no MD5 and takes a photo only whole.
 - A whole file is written for every change, gzip makes it small (about 0.3 MB for 1,000 described items), and a large one waits: its size at 25 KB/s.
 
 `test/scenarios/member-file.test.js` holds what a sync app, a stranger or bad luck can do to these files.
@@ -97,6 +98,7 @@ Each was checked against Tropy's source.
 - **A deleted selection stays in `state.selections`.** Tropy's selections reducer has no delete case; only the photo's `selections` list loses it. Read a photo's children through its lists.
 - **`item.import` with `payload.data` takes Tropy's JSON-LD export** and trusts it: each photo's checksum, mimetype and size come from the JSON, not the file, and no duplicate check runs. `item-jsonld.js` writes full IRIs, so no context is needed. As it starts, Tropy 1.17 also leaves item view and clears the search (`nav.update`); `importItems` puts both back in the same store notification, before React draws.
 - **A note on a selection needs its `photo` too.** Without it Tropy 1.17 ignores `selection` and puts the note on what the person is looking at.
+- **`selection.create` reads the whole photo again** and makes small pictures of the region before it ends: about 0.3 s for a photo of 12 megapixels, where `note.create` takes 2 to 4 ms. So `apply` in `sync.js` makes new regions last.
 - **Change a selection with `selection.save`,** never by making it again: notes and transcriptions sit on it.
 - **Tag colours are preset names** (`red`, `green`, …), not hex values.
 - **The photo checksum is the MD5 of the stored file**, computed after any conversion at import.
@@ -123,7 +125,7 @@ CI (`.github/workflows/test.yml`) runs `npm test` with Tropy 1.17.3, and the dri
 
 `npm run build` bundles `src/plugin.js` and its dependencies into `index.js` (esbuild, CommonJS, Node target). `npm run pack` makes `troparcel.zip` with the three files Tropy needs, `package.json`, `index.js` and `icon.svg`, in a folder `troparcel`. Without that folder, Tropy does not find the plugin.
 
-The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.2.0` to the address for a release. So `main` must always work.
+The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.3.0` to the address for a release. So `main` must always work.
 
 To release:
 
