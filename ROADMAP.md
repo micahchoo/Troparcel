@@ -2,7 +2,7 @@
 
 Troparcel is an **annotation overlay**: each person keeps their own photos, and only what they write about them travels. That makes it usable with archives whose photos cannot be shared, so it stays the default. Project rooms, private rooms and publishing build on it.
 
-Status as of 2026-12-29, after [7.1.1](https://github.com/micahchoo/Troparcel/releases/tag/v7.1.1). How the project got here is in the [changelog](docs/CHANGELOG.md).
+Status as of 2026-12-29, after [7.2.0](https://github.com/micahchoo/Troparcel/releases/tag/v7.2.0). How the project got here is in the [changelog](docs/CHANGELOG.md).
 
 ## What is proven
 
@@ -18,9 +18,7 @@ Each row is a test you can run, in real Tropy.
 
 ## Next
 
-1. **Shorter stops in large projects.** At about 10,000 items, Tropy can stop for a second or more while Troparcel works.
-2. **A drive that dies while Troparcel writes.** Today Tropy cannot close until it answers.
-3. **Tropy 1.18:** run every test again when it is released.
+1. **Tropy 1.18:** run every test again when it is released.
 
 ## Not proven
 
