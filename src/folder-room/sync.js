@@ -171,10 +171,11 @@ class Sync {
       let done = []
       let here = this.tropy.regionsOn(coming)
       for (let [name, regions] of coming) {
-        let ids = here.get(name) || [] // in the order of the import
+        let ids = here.get(name) || []
         if (ids.length < regions.length) continue // the next round looks what became of them
+        let made = pairUp(regions.map(({ v }) => digest('selection', v)), ids.map(id => ({ id, seen: this.tropy.digestThen('selection', id) || '' })))
         for (let [i, { key, by, at, v }] of regions.entries()) {
-          this.known.set(key, { by, at, id: ids[i], on: v.on, seen: this.tropy.digestThen('selection', ids[i]) || '', src: digest('selection', v) })
+          this.known.set(key, { by, at, ...made[i], on: v.on, src: digest('selection', v) })
           done.push({ do: 'create', key, by })
         }
       }
@@ -791,6 +792,18 @@ function isOlder(adapter, { latest, going }) {
   if (!going) return true
   let now = adapter.without(going.gone, lastOpen)
   return now.sum !== going.sum || going.latest > now.latest + SLACK
+}
+
+/**
+ * Which of the regions that Tropy `made` is which of the `wanted`: the one with
+ * the same place and size, whatever order Tropy made them in, or notes would go
+ * to other regions. Of those that Tropy changed a little, the order tells.
+ */
+function pairUp(wanted, made) {
+  let alike = Map.groupBy(made, ({ seen }) => seen)
+  let pairs = wanted.map(src => (alike.get(src) || []).shift())
+  let taken = new Set(pairs), left = made.filter(m => !taken.has(m))
+  return pairs.map(m => m || left.shift())
 }
 
 /** Does `op` take something out of Tropy? A note is replaced by a new one; a region is changed where it is. */

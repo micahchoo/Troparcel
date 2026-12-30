@@ -1,5 +1,10 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- When Tropy refuses to import an item with the regions on it, the item now comes
+  without them, and the regions come later, one by one.
+
 ## v7.5.0 (2026-12-30) — Regions come with their photos
 
 Members with 7.0.1 and later can share one room.
