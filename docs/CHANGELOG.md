@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed: while you looked at the items with a tag, or at a list, an item that a
+  colleague's change brought there, or took away, was not shown so until you chose
+  the tag or the list again.
+
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
 Members with 7.0.1 and later can share one room.

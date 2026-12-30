@@ -11,6 +11,9 @@ const { pauses } = require('./folder-room/slices')
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
+/** For a command that brings or takes items: Tropy looks again what to list. 1.18 does it only when asked. */
+const LISTED = { search: true }
+
 /**
  * StoreAdapter — the one module that changes something in Tropy.
  *
@@ -544,8 +547,8 @@ class StoreAdapter {
     }
   }
 
-  _cmd(type, payload, cmd = 'project') {
-    return { type, payload, meta: { cmd } }
+  _cmd(type, payload, more) {
+    return { type, payload, meta: { cmd: 'project', ...more } }
   }
 
   /** Create a note, without moving the owner's view to it. */
@@ -741,13 +744,13 @@ class StoreAdapter {
   /** Give one item, or many, these tags: one command however many. */
   addTags(itemIds, tagIds) {
     let ids = [].concat(itemIds)
-    return this._command(this._cmd(ITEM.TAG.CREATE, { id: ids, tags: tagIds }), s =>
+    return this._command(this._cmd(ITEM.TAG.CREATE, { id: ids, tags: tagIds }, LISTED), s =>
       ids.every(i => tagIds.every(t => (s.items[i]?.tags || []).includes(t))))
   }
 
   removeTags(itemIds, tagIds) {
     let ids = [].concat(itemIds)
-    return this._command(this._cmd(ITEM.TAG.DELETE, { id: ids, tags: tagIds }), s =>
+    return this._command(this._cmd(ITEM.TAG.DELETE, { id: ids, tags: tagIds }, LISTED), s =>
       ids.every(i => tagIds.every(t => !(s.items[i]?.tags || []).includes(t))))
   }
 
@@ -796,18 +799,18 @@ class StoreAdapter {
   }
 
   addItemsToList(listId, itemIds) {
-    return this._command(this._cmd(LIST.ITEM.ADD, { id: listId, items: itemIds }), s =>
+    return this._command(this._cmd(LIST.ITEM.ADD, { id: listId, items: itemIds }, LISTED), s =>
       itemIds.every(i => (s.items[i]?.lists || []).includes(listId)))
   }
 
   removeItemsFromList(listId, itemIds) {
-    return this._command(this._cmd(LIST.ITEM.REMOVE, { id: listId, items: itemIds }), s =>
+    return this._command(this._cmd(LIST.ITEM.REMOVE, { id: listId, items: itemIds }, LISTED), s =>
       itemIds.every(i => !(s.items[i]?.lists || []).includes(listId)))
   }
 
   /** Create a template in the owner's ontology (shared by all projects). */
   createTemplate(uri, def) {
-    return this._command(this._cmd(ONTOLOGY.TEMPLATE.CREATE, { [uri]: def }, 'ontology'),
+    return this._command(this._cmd(ONTOLOGY.TEMPLATE.CREATE, { [uri]: def }, { cmd: 'ontology' }),
       s => !!(s.ontology.template && s.ontology.template[uri]))
   }
 

@@ -146,3 +146,9 @@ test('Tropy still says that the window closes before it unloads the plugins (plu
   let [, reload] = window.split("'plugins-reload'")
   assert.doesNotMatch(reload.slice(0, 200), /isUnloading/)
 })
+
+test('Tropy still lists again what has a tag, or is in a list, when the command says `search` (LISTED)', () => {
+  for (let [file, types] of [['item.js', ['ITEM.TAG.CREATE', 'ITEM.TAG.DELETE']], ['list.js', ['LIST.ITEM.ADD', 'LIST.ITEM.REMOVE']]]) {
+    for (let type of types) assert.match(read('actions', file), new RegExp(`type: ${type.replaceAll('.', '\\.')}\\b(?:(?!type:)[^])*?search: true`), type)
+  }
+})
