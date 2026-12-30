@@ -756,13 +756,13 @@ class StoreAdapter {
   /** Give one item, or many, these tags: one command however many. */
   addTags(itemIds, tagIds) {
     let ids = [].concat(itemIds)
-    return this._command(this._cmd(ITEM.TAG.CREATE, { id: ids, tags: tagIds }), s =>
+    return this._command(this._cmd(ITEM.TAG.CREATE, { id: ids, tags: tagIds }, LISTED), s =>
       ids.every(i => tagIds.every(t => (s.items[i]?.tags || []).includes(t))))
   }
 
   removeTags(itemIds, tagIds) {
     let ids = [].concat(itemIds)
-    return this._command(this._cmd(ITEM.TAG.DELETE, { id: ids, tags: tagIds }), s =>
+    return this._command(this._cmd(ITEM.TAG.DELETE, { id: ids, tags: tagIds }, LISTED), s =>
       ids.every(i => tagIds.every(t => !(s.items[i]?.tags || []).includes(t))))
   }
 
@@ -811,12 +811,12 @@ class StoreAdapter {
   }
 
   addItemsToList(listId, itemIds) {
-    return this._command(this._cmd(LIST.ITEM.ADD, { id: listId, items: itemIds }), s =>
+    return this._command(this._cmd(LIST.ITEM.ADD, { id: listId, items: itemIds }, LISTED), s =>
       itemIds.every(i => (s.items[i]?.lists || []).includes(listId)))
   }
 
   removeItemsFromList(listId, itemIds) {
-    return this._command(this._cmd(LIST.ITEM.REMOVE, { id: listId, items: itemIds }), s =>
+    return this._command(this._cmd(LIST.ITEM.REMOVE, { id: listId, items: itemIds }, LISTED), s =>
       itemIds.every(i => !(s.items[i]?.lists || []).includes(listId)))
   }
 
