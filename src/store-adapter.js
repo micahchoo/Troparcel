@@ -14,7 +14,7 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
 // How a round lets others write. See StoreAdapter#_letIn.
 const HELD = 1000 // ms of writing, then a gap
 const GAP = 150 // ms: longer than SQLite's longest sleep, 100
-const QUICK = 40 // ms: after a command that is quicker, the lock is found free soon enough
+const QUICK = 20 // ms: after a command that is quicker, the lock is found free soon enough. Some of these ms are not the lock's
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
 /** For a command that brings or takes items: Tropy looks again what to list. 1.18 does it only when asked. */

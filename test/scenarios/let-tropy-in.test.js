@@ -75,6 +75,22 @@ for (let ms of [60, 130, HARD_DISK, 400]) {
   })
 }
 
+test('30 to 39 ms for each of 1,500 notes, and the person changes something all the time: no change waits long', async t => {
+  let seed = 1
+  let random = n => (seed = seed * 48271 % 2147483647) % n
+  let { disk, arrive } = await arriving(t, 1500, () => 30 + random(10))
+  let isOver = false
+  let own = (async () => {
+    for (; !isOver; await disk.sleep(random(100))) await disk.write('own', 30 + random(10))
+  })()
+  await arrive()
+  isOver = true
+  await disk.until(own)
+  let { count, longest } = disk.of('own')
+  assert.ok(count > 100, `${count} changes`)
+  assert.ok(longest < 1500, `the longest wait was ${longest} ms`)
+})
+
 test('one thing that takes more than a second: the next one lets others in first', async t => {
   let { ben, disk, arrive } = await arriving(t, 10, () => 1500)
   let stop = keepsEditing(ben, disk)
