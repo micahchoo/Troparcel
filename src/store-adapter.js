@@ -106,6 +106,17 @@ class StoreAdapter {
   /** Troparcel stops: send Tropy nothing new. What it is doing is waited for. */
   finish() { this.finishing = true }
 
+  /** If Tropy runs a command that it cannot cancel, for us or for the person: resolves when that has ended. Else null. */
+  commandInHand() {
+    let isBusy = () => isRunning(this.store.getState(), FAILS_IF_CANCELLED)
+    if (!isBusy()) return null
+    return new Promise(resolve => {
+      let end = () => { clearTimeout(timer); unsub(); resolve() }
+      let timer = setTimeout(end, StoreAdapter.TIMEOUT)
+      let unsub = this.store.subscribe(() => { if (!isBusy()) end() })
+    })
+  }
+
   mustStay() {
     if (this.left) throw Object.assign(new Error(LEFT), { left: true })
   }
@@ -945,6 +956,12 @@ function runningCommands(state) {
   let activities = (state && state.activities) || {}
   return activities.busy || activities
 }
+
+/**
+ * Cancelled, a command ends without a result, and on these the reducers of
+ * Tropy 1.17.3 throw. `item.import` has its result from the start: no harm.
+ */
+const FAILS_IF_CANCELLED = /^(item\.(merge|split|implode|open)|list\.item\.(add|remove|restore)|metadata\.(save|restore)|note\.(save|update|open)|photo\.save|selection\.(create|save)|tag\.create|transcriptions\/(create|remove|restore))$/
 
 function isRunning(state, types) {
   return Object.values(runningCommands(state)).some(a => types.test(String((a && a.type) || a)))

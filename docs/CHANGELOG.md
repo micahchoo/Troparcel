@@ -1,5 +1,13 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- Fixed: when you closed Tropy 1.17 while a colleague's regions arrived, the window
+  nearly always stayed open for ever. That is a fault of Tropy when it closes while
+  it makes a region, a transcription and some other things. Troparcel now lets that
+  one thing end first. For a region this takes a part of a second, and longer on
+  very large photos. The next start brings the rest.
+
 ## v7.4.0 (2026-12-29) — Your work goes out while regions arrive
 
 Members with 7.0.1 and later can share one room.

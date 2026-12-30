@@ -191,6 +191,7 @@ class TroparcelPlugin {
     if (this.engine || this._unloading) return
     try {
       this.engine = this._newEngine()
+      this._endCommandFirst()
       await this.engine.start()
       if (this._unloading) return // Tropy closed during the first round
       this.context.logger.info(`Troparcel: room “${this.engine.name}”, mode ${this.options.syncMode}`)
@@ -274,11 +275,34 @@ class TroparcelPlugin {
   }
 
   /**
+   * Tropy 1.17 never closes if it is making a region, a transcription or some
+   * other things: it tells its plugins and, at the same moment, cancels the
+   * command, and then fails on the empty result. While a colleague's regions
+   * arrive, it nearly always makes one. So we begin no other, and Tropy's own
+   * steps come when that one has ended.
+   * Tropy 1.18 has this order by itself.
+   */
+  _endCommandFirst() {
+    let tropy = this.context.window
+    if (!tropy || !Array.isArray(tropy.unloaders) || !('hasFinishedUnloading' in tropy)) return // not 1.17
+    let steps = tropy.unloaders
+    let ours = [() => {
+      let command = this.engine && this.engine.commandInHand()
+      let own = command && this.unload() // now: no other begins
+      let all = () => Promise.all([own, ...steps.map(step => step())])
+      return command ? command.then(all) : all()
+    }]
+    tropy.unloaders = ours
+    this._giveBack = () => { if (tropy.unloaders === ours) tropy.unloaders = steps }
+  }
+
+  /**
    * Tropy calls this before re-creating plugins with changed settings, so
    * it must always finish: an engine left running keeps the old room open.
    */
   async unload() {
     this._unloading = true
+    if (this._giveBack) this._giveBack()
     clearTimeout(this._welcomeTimer)
     if (this._stopWaiting) this._stopWaiting()
     if (this.dashboard) this.dashboard.stop()
