@@ -11,6 +11,7 @@ const { room } = require('../harness/room')
 const { written } = require('../harness/fake-tropy')
 const { pack, unpack, tagOf } = require('../../src/folder-room/member-file')
 const { Signer, RoomKey } = require('../../src/folder-room/keys')
+const { finish } = require('../../src/folder-room/slices')
 
 const KEY = RoomKey.generate()
 const MINUTE = 60 * 1000
@@ -100,10 +101,28 @@ test('a private room’s folder says nothing about names, titles, notes, tags or
 
 test('two members seal one photo to the same bytes, and a photo does not open as a member’s file', async t => {
   let [a, b] = [new RoomKey(KEY), new RoomKey(KEY)]
-  assert.deepEqual(a.sealPhoto(Buffer.from('scan')), b.sealPhoto(Buffer.from('scan')))
-  assert.notDeepEqual(a.sealPhoto(Buffer.from('scan')), a.sealPhoto(Buffer.from('scam')))
-  assert.deepEqual(b.openPhoto(a.sealPhoto(Buffer.from('scan'))), Buffer.from('scan'))
-  assert.throws(() => b.openFile(a.sealPhoto(Buffer.from('scan'))))
+  let seal = (key, text) => finish(key.sealPhoto(Buffer.from(text)))
+  assert.deepEqual(seal(a, 'scan'), seal(b, 'scan'))
+  assert.notDeepEqual(seal(a, 'scan'), seal(a, 'scam'))
+  assert.deepEqual(finish(b.openPhoto(seal(a, 'scan'))), Buffer.from('scan'))
+  assert.throws(() => b.openFile(seal(a, 'scan')))
+})
+
+test('a photo of any size seals to the bytes that 7.2.0 wrote, and one changed byte in it is noticed', () => {
+  let key = new RoomKey(Buffer.alloc(32, 7).toString('base64url'))
+  for (let [size, sum] of [ // SHA-256 of what 7.2.0 made
+    [0, '8bcab11ef8cea00bc7a608f5c7c240e0ce1cfd1f7f14f04810e59bfc453a08fc'],
+    [4, 'e3cd19085edae858533a4e9a2e780f0e5aa4b2e59efef45d71efd1d68d9df4e0'],
+    [1048576, 'd46f93665452451c250690d7b694703414d721919c55d73549172d33b1479ba9'],
+    [3145733, '30b2553b932cd018bb94d53edccc4e61e6dc33dd5c5498afb9e7cbb6caa985e5']
+  ]) {
+    let photo = Buffer.alloc(size, 'scan')
+    let sealed = finish(key.sealPhoto(photo))
+    assert.equal(crypto.createHash('sha256').update(sealed).digest('hex'), sum, `${size} bytes`)
+    assert.deepEqual(finish(key.openPhoto(sealed)), photo)
+    sealed[sealed.length - 1] ^= 1
+    assert.throws(() => finish(key.openPhoto(sealed)), `${size} bytes`)
+  }
 })
 
 test('private photos reach an empty project; two swapped files are imported as neither', async t => {

@@ -4,6 +4,7 @@ const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
 const { nameOf } = require('./plan')
+const { finish, pieces } = require('./slices')
 
 const NAME_LIMIT = 60
 
@@ -104,28 +105,45 @@ class RoomKey {
   photoName(checksum) { return this.hidden(`photo\n${checksum}`) }
   hidden(text) { return crypto.createHmac('sha256', this.keys.name).update(text).digest('hex').slice(0, 32) }
 
-  sealFile(bytes) { return this.seal(this.keys.file, crypto.randomBytes(12), bytes) }
-  openFile(sealed) { return this.open(this.keys.file, sealed) }
+  sealFile(bytes) { return finish(this.seal(this.keys.file, crypto.randomBytes(12), bytes)) }
+  openFile(sealed) { return finish(this.open(this.keys.file, sealed)) }
 
-  /** The same photo seals to the same bytes, so two members who share it make no conflicted copy. */
-  sealPhoto(bytes) { return this.seal(this.keys.photo, crypto.createHmac('sha256', this.keys.photoIv).update(bytes).digest().subarray(0, 12), bytes) }
+  /**
+   * The same photo seals to the same bytes, so two members who share it make
+   * no conflicted copy. This and openPhoto() may pause (slices.js).
+   */
+  *sealPhoto(bytes) {
+    let mac = crypto.createHmac('sha256', this.keys.photoIv)
+    for (let piece of pieces(bytes)) { mac.update(piece); yield }
+    return yield* this.seal(this.keys.photo, mac.digest().subarray(0, 12), bytes)
+  }
+
   sealedSize(size) { return size + 40 } // head, iv and tag: see seal()
   openPhoto(sealed) { return this.open(this.keys.photo, sealed) }
 
-  seal(key, iv, bytes) {
+  *seal(key, iv, bytes) {
     let cipher = crypto.createCipheriv('aes-256-gcm', key, iv)
     cipher.setAAD(this.head)
-    let body = Buffer.concat([cipher.update(bytes), cipher.final()])
-    return Buffer.concat([this.head, iv, cipher.getAuthTag(), body])
+    let sealed = Buffer.allocUnsafeSlow(this.sealedSize(bytes.length))
+    let at = sealed.length - bytes.length
+    for (let piece of pieces(bytes)) { at += cipher.update(piece).copy(sealed, at); yield }
+    cipher.final() // GCM: no more bytes, but the tag
+    Buffer.concat([this.head, iv, cipher.getAuthTag()]).copy(sealed)
+    return sealed
   }
 
   /** Throws when the bytes are cut, changed, or sealed with another key. */
-  open(key, sealed) {
+  *open(key, sealed) {
     if (sealed.length < 40 || !sealed.subarray(0, 12).equals(this.head)) throw new Error('not sealed with this key')
     let decipher = crypto.createDecipheriv('aes-256-gcm', key, sealed.subarray(12, 24))
     decipher.setAAD(this.head)
     decipher.setAuthTag(sealed.subarray(24, 40))
-    return Buffer.concat([decipher.update(sealed.subarray(40)), decipher.final()])
+    let body = sealed.subarray(40)
+    let bytes = Buffer.allocUnsafeSlow(body.length)
+    let at = 0
+    for (let piece of pieces(body)) { at += decipher.update(piece).copy(bytes, at); yield }
+    decipher.final() // throws, if so
+    return bytes
   }
 }
 

@@ -24,6 +24,13 @@ function finish(steps) {
   }
 }
 
+const PIECE = 1024 * 1024 // bytes: 1 to 4 ms for a checksum or a cipher
+
+/** Where to cut `bytes`, for work on all of them that yields after each piece: a scan may have 300 MB. */
+function* pieces(bytes) {
+  for (let at = 0; at < bytes.length; at += PIECE) yield bytes.subarray(at, at + PIECE)
+}
+
 const wait = (ms = REST) => new Promise(resolve => timers.setTimeout(resolve, ms))
 
 /** The same, without holding up the window. null once `goOn`, asked before each slice, says no. */
@@ -39,4 +46,4 @@ async function inSlices(steps, goOn, { work = WORK, rest = REST } = {}) {
   return null
 }
 
-module.exports = { pace, pauses, finish, inSlices, wait }
+module.exports = { pace, pauses, finish, inSlices, pieces, wait }

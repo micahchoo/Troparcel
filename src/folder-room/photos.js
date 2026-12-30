@@ -6,6 +6,7 @@ const crypto = require('crypto')
 const { nameOf } = require('./plan')
 const { isDue } = require('./due')
 const { AtOnce } = require('./at-once')
+const { inSlices, pieces } = require('./slices')
 const { toJsonLd, pickPhotoFields, extension } = require('./item-jsonld')
 const photoName = require('../photo-name')
 
@@ -200,7 +201,7 @@ class Photos {
   }
 
   async isOriginal({ path: file, checksum }) {
-    return crypto.createHash('md5').update(await fs.promises.readFile(file)).digest('hex') === checksum
+    return await unhurried(sumOf(await fs.promises.readFile(file))) === checksum
   }
 
   async put(from, to) {
@@ -209,7 +210,7 @@ class Photos {
       this.hasFolder = true
     }
     try {
-      if (this.roomKey) await fs.promises.writeFile(`${to}.part`, this.roomKey.sealPhoto(await fs.promises.readFile(from)))
+      if (this.roomKey) await fs.promises.writeFile(`${to}.part`, await unhurried(this.roomKey.sealPhoto(await fs.promises.readFile(from))))
       else await fs.promises.copyFile(from, `${to}.part`)
       await fs.promises.rename(`${to}.part`, to)
     } catch (err) {
@@ -476,8 +477,8 @@ class Photos {
       return null
     }
     try {
-      if (this.roomKey) bytes = this.roomKey.openPhoto(bytes)
-      if (crypto.createHash('md5').update(bytes).digest('hex') === checksum) return bytes
+      if (this.roomKey) bytes = await unhurried(this.roomKey.openPhoto(bytes))
+      if (await unhurried(sumOf(bytes)) === checksum) return bytes
     } catch { /* cut, or not sealed with this key */ }
     this.incomplete.set(name, { stamp, until: Date.now() + RECHECK })
     return null
@@ -510,6 +511,16 @@ function laterPhotos(missing) {
   }
   return later
 }
+
+/** The MD5 of a photo. May pause (slices.js). */
+function* sumOf(bytes) {
+  let hash = crypto.createHash('md5')
+  for (let piece of pieces(bytes)) { hash.update(piece); yield }
+  return hash.digest('hex')
+}
+
+/** Work on the bytes of a photo without holding up Tropy's window: a scan of 300 MB takes half a second, or more. Little rest, for there may be hundreds. */
+const unhurried = steps => inSlices(steps, () => true, { rest: 4 })
 
 /** Its checksum names a file. */
 const isNamed = p => /^[0-9a-f]{32}$/.test(p.checksum)
