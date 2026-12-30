@@ -79,7 +79,7 @@ seal(x) = "TPS1" | key id (8) | iv (12) | GCM tag (16) | AES-256-GCM(x)
 - `rev` orders versions. The highest seen is saved before the file is written; a file newer than the record means another computer, or a restored backup.
 - A sealed photo's iv comes from its content, so two members who share one photo write the same bytes. It is read whole, once: if it changed between a pass for the iv and a second one to seal, two different photos would be sealed with one iv, and AES-GCM is broken then.
 - Work on a photo's bytes goes a piece at a time (`slices.js`), in Tropy's window: its Electron starts no `worker_threads`, and WebCrypto has no MD5 and takes a photo only whole.
-- A whole file is written for every change, gzip makes it small (about 0.3 MB for 1,000 described items), and a large one waits: its size at 25 KB/s.
+- A whole file is written for every change, gzip makes it small (about 0.3 MB for 1,000 described items), and a large one waits: its size at 25 KB/s. It can hold a hundred megabytes of transcriptions, so `pack` makes it a few ms at a time, and signs and zips it in other threads; whether it changed is seen from the entries, which are the same objects as before (`mine.js`).
 
 `test/scenarios/member-file.test.js` holds what a sync app, a stranger or bad luck can do to these files.
 

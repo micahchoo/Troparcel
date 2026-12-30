@@ -14,6 +14,10 @@
   small pictures of its regions are grey boxes for some seconds, while Tropy makes them.
 - Fixed for the beta of Tropy 1.18: items that arrived in a room that shares photos
   were in the project, but not in the list, until you chose another view.
+- If you share much text, such as machine-read transcriptions or long notes, each of
+  your edits stopped Tropy for a moment, however small the edit: 0.2 s with 100 pages
+  of 200 kB, about 1 s with 1,000 pages. Troparcel now writes your file a piece at a
+  time, and goes through the rest of it only when the file is due.
 
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 

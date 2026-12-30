@@ -624,6 +624,32 @@ test('a clock set back a year does not hold changes back', async t => {
   assert.ok(ben.notes().includes('B— ada'))
 })
 
+test('one edit beside much text: none of that is gone through again until the file is due, and then never all in one go', async t => {
+  let clock = Date.now()
+  let r = room(t, { now: () => clock })
+  let ada = r.join('ada'), ben = r.join('ben')
+  for (let i = 0; i < 8; i++) await ada.note(`<p>${crypto.randomBytes(200000).toString('base64')}</p>`)
+  await ada.round()
+  let made = []
+  let { stringify } = JSON
+  t.mock.method(JSON, 'stringify', (...args) => {
+    let text = stringify(...args)
+    made.push((text || '').length)
+    return text
+  })
+  await ada.field('Letters'); await ada.round()
+  assert.ok(ada.sync.folder.waiting, 'a large file rests after a write')
+  assert.ok(made.reduce((a, b) => a + b) < 100000)
+  clock += 10 * MINUTE; made = []
+  await ada.round()
+  assert.ok(!ada.sync.folder.waiting)
+  assert.ok(Math.max(...made) < 500000)
+  t.mock.restoreAll()
+  await r.settle()
+  assert.equal(ben.title(), 'Letters')
+  assert.equal(ben.notes().length, 8)
+})
+
 test('a key that was half written when Tropy stopped does not shut its owner out', t => {
   let r = room(t)
   let keys = path.join(r.dir, 'new-keys')

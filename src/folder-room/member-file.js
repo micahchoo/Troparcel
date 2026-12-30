@@ -1,11 +1,10 @@
 'use strict'
 
 const zlib = require('zlib')
-const { promisify } = require('util')
+const { buffer } = require('stream/consumers')
 const { kindOf, nameOf, MAX_AT } = require('./plan')
 const { verify, hash16, personOf } = require('./keys')
-
-const gzip = promisify(zlib.gzip)
+const { inSlices } = require('./slices')
 
 /**
  * The bytes of one member's file, format 1: gzip of
@@ -21,6 +20,7 @@ const FORMAT = 1
 const LIMIT = 256 * 1024 * 1024 // unpacked: a small file must not fill the memory
 const LONGEST = 1024 * 1024 // characters in one note, transcription or field
 const DEEPEST = 64 // levels in one value
+const PIECE = 256 * 1024 // characters: under 1 ms to turn into bytes
 const NEWLINE = 10
 
 /** The file is whole, and will never be accepted; waiting does not help. */
@@ -32,15 +32,43 @@ class Refused extends Error {
 /** What an author's own entries start with, so nobody else can claim them. */
 const tagOf = member => hash16(member)
 
-/** What is signed. A file from a private room proves nothing in another one. */
-const signed = (body, roomKey) => Buffer.concat([Buffer.from(`troparcel member file ${FORMAT}\n${roomKey ? roomKey.id.toString('hex') : 'open'}\n`), body])
+/** What is signed is this and the second line. A file from a private room proves nothing in another one. */
+const signedHead = roomKey => Buffer.from(`troparcel member file ${FORMAT}\n${roomKey ? roomKey.id.toString('hex') : 'open'}\n`)
 
+/**
+ * A member with a thousand machine-read pages has a hundred megabytes here, and
+ * each edit writes them all: so nothing that takes in the whole of it runs in
+ * Tropy's window in one go. `data` must not change meanwhile.
+ */
 async function pack(data, signer, roomKey) {
-  let body = Buffer.from(JSON.stringify(data))
-  let sig = signer.sign(signed(body, roomKey))
-  let header = Buffer.from(JSON.stringify({ format: FORMAT, key: signer.key, sig }) + '\n')
-  let bytes = await gzip(Buffer.concat([header, body]))
+  let head = signedHead(roomKey)
+  let message = await inSlices(bytesOf(head, data), () => true)
+  let sig = await signer.sign(message)
+  let zip = zlib.createGzip()
+  zip.write(JSON.stringify({ format: FORMAT, key: signer.key, sig }) + '\n')
+  zip.end(message.subarray(head.length))
+  let bytes = await buffer(zip)
   return { bytes: roomKey ? roomKey.sealFile(bytes) : bytes, sig }
+}
+
+/** `head`, and then what JSON.stringify(data) gives, entry by entry. */
+function* bytesOf(head, { entries, ...rest }) {
+  let parts = [head], text = `${JSON.stringify(rest).slice(0, -1)},"entries":{`, comma = ''
+  for (let key in entries) {
+    text += `${comma}${JSON.stringify(key)}:${JSON.stringify(entries[key])}`
+    comma = ','
+    if (text.length < PIECE) continue
+    parts.push(Buffer.from(text))
+    text = ''
+    yield
+  }
+  parts.push(Buffer.from(`${text}}}`))
+  let bytes = Buffer.allocUnsafeSlow(parts.reduce((sum, part) => sum + part.length, 0)), at = 0
+  for (let part of parts) {
+    at += part.copy(bytes, at)
+    yield
+  }
+  return bytes
 }
 
 /** { data, rev, key, sig }; throws Refused, or another error for a file cut or damaged. */
@@ -57,7 +85,7 @@ function unpack(bytes, roomKey) {
   let { format, key, sig } = JSON.parse(plain.subarray(0, end))
   if (format > FORMAT) throw new Refused('was written by a newer Troparcel. Update Troparcel to read it')
   let body = plain.subarray(end + 1)
-  if (format !== FORMAT || !verify(key, signed(body, roomKey), sig)) throw new Refused('was changed by someone other than its author')
+  if (format !== FORMAT || !verify(key, Buffer.concat([signedHead(roomKey), body]), sig)) throw new Refused('was changed by someone other than its author')
   let data = JSON.parse(body)
   let wrong = check(data)
   if (wrong) throw new Refused(`holds something Troparcel does not know (${wrong})`)
