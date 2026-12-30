@@ -1,6 +1,8 @@
 # Troparcel Changelog
 
-## Unreleased
+## v7.2.0 (2026-12-29) — Shorter stops in large projects
+
+Members with 7.0.1 and later can share one room.
 
 - In a large project, an edit, or a colleague's change that arrives, stops Tropy
   for less long: Troparcel looks only at what changed, not at the whole project.
@@ -9,6 +11,15 @@
 - Closing Tropy no longer waits for ever for a drive that stopped answering while
   Troparcel read or wrote there. After 10 s it closes, and the next start shares
   the rest.
+
+### Known limits
+
+- A change of Troparcel's settings while the shared drive is dead still waits for
+  the drive.
+- "Share now" just after an edit takes about 0.02 seconds longer than before in a
+  project of 10,000 items.
+- The other limits of 7.1.1 and 7.1.0 below stay, except closing with a dead drive
+  and the stops of a large project.
 
 ## v7.1.1 (2026-12-29) — Regrouped twice in a row
 
