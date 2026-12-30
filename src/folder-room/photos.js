@@ -357,7 +357,8 @@ class Photos {
     if (!batch.length) return []
     try {
       let names = batch.map(b => b.record.photos.map(photoName))
-      let drawn = await withRegions(names, regions => this.adapter.importItems(batch.map(b => toJsonLd(b, regions)), names.flat())) || []
+      // An item that Tropy refused comes without its regions: they may be why. Later rounds make them.
+      let drawn = await withRegions(names.map((of, i) => this.failed.has(batch[i].key) ? [] : of), regions => this.adapter.importItems(batch.map(b => toJsonLd(b, regions)), names.flat())) || []
       return batch.flatMap(item => [item, ...(item.more || [])])
         .map(({ key, by, record }) => ({ do: 'create', key: record.with ? key.replace('item', 'photo') : key, by })).concat(drawn)
     } catch (err) {

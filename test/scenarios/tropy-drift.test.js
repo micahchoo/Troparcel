@@ -157,3 +157,18 @@ test('Tropy still lists again what has a tag, or is in a list, when the command 
     for (let type of types) assert.match(read('actions', file), new RegExp(`type: ${type.replaceAll('.', '\\.')}\\b(?:(?!type:)[^])*?search: true`), type)
   }
 })
+
+test('Tropy’s import still makes an item and its regions in one transaction, in their order, from what we send (item-jsonld.js)', () => {
+  let [, item] = read('commands', 'item', 'import.js').split('*importJSONItem')
+  let [, transaction] = item.split('db.transaction, async tx => {')
+  let regions = transaction.indexOf('of obj.photos[i].selections) {')
+  assert.ok(regions > 0 && regions < transaction.indexOf('this.result.push(item.id)'), 'killed in between, Tropy has all of it or nothing')
+  assert.match(transaction.slice(regions), /^[^]{0,120}mod\.selection\.create\(tx, \{\s+\.\.\.s,[^]*?photo\.selections\.push\(selection\.id\)/)
+  let parse = read('common', 'import.js'), names = read('common', 'export.js')
+  assert.match(parse, /selections: flatten\(data\[tropy\.selection\]\)\.map\(getSelection\)/)
+  assert.match(parse, /const getSelection = [^]*?\.\.\.getProps\(data, 'selection'\)/)
+  for (let [of, props] of [['selection', ['x', 'y']], ['image', ['width', 'height', 'angle']]]) {
+    let [, list] = names.match(new RegExp(`^  ${of}: \\[([^\\]]*)\\]`, 'm'))
+    for (let prop of props) assert.ok(list.includes(`'${prop}'`), `${of} ${prop}`)
+  }
+})

@@ -227,6 +227,73 @@ test('an import that Tropy refuses once: the item and its region come with the n
   assert.deepEqual([ben.on('a'), ben.own(), ben.sync.unfinished], [[5], [], false])
 })
 
+// What Troparcel expects of Tropy's import, each time broken
+const TROPY = 'https://tropy.org/v1/tropy#'
+const drawnIn = nodes => nodes.flatMap(node => node[`${TROPY}photo`][0]['@list']).filter(p => p[`${TROPY}selection`])
+const eachList = change => nodes => { for (let p of drawnIn(nodes)) change(p[`${TROPY}selection`][0]['@list']) }
+let imports = {
+  'makes the regions in another order': eachList(list => list.reverse()),
+  'leaves one out': eachList(list => list.shift()),
+  'leaves one out, and makes the rest in another order': eachList(list => list.reverse().pop()),
+  'knows no regions': nodes => { for (let p of drawnIn(nodes)) delete p[`${TROPY}selection`] },
+  'refuses an item with regions': nodes => { for (let node of nodes) if (drawnIn([node]).length) node[`${TROPY}photo`] = [] }
+}
+for (let [what, change] of Object.entries(imports)) {
+  test(`a Tropy whose import ${what}: every region is here once, with its own note`, async t => {
+    let g = group(t)
+    let ada = g.join('ada', [['a'], ['b']])
+    for (let [name, x] of [['a', 5.5], ['a', 6], ['a', 7], ['b', 8]]) {
+      await ada.cmd('note.create', { selection: await ada.draw(name, x), photo: ada.photo(name), text: `on ${x}` })
+    }
+    await ada.round()
+    let ben = g.join('ben'), { dispatch } = ben.tropy.store
+    ben.tropy.store.dispatch = action => {
+      if (action.type === 'item.import') change((action = structuredClone(action)).payload.data)
+      return dispatch(action)
+    }
+    for (let i = 0; i < 6; i++) await ben.round()
+    assert.deepEqual([ben.notes(), ben.regions().length, ben.own()], [['5.5: on 5.5', '6: on 6', '7: on 7', '8: on 8'], 4, []])
+    await ada.round()
+    assert.deepEqual([ada.notes(), ada.regions().length], [ben.notes(), 4])
+  })
+}
+
+test('a region that Tropy’s import changes a little is still that region', async t => {
+  let g = group(t)
+  let ada = g.join('ada', [['a']])
+  for (let x of [5.5, 6, 7.5]) await ada.cmd('note.create', { selection: await ada.draw('a', x), photo: ada.photo('a'), text: `on ${x}` })
+  await ada.round()
+  let ben = g.join('ben'), { dispatch } = ben.tropy.store
+  ben.tropy.store.dispatch = action => {
+    if (action.type === 'item.import') eachList(list => { for (let r of list) r[`${TROPY}x`][0]['@value'] = Math.floor(r[`${TROPY}x`][0]['@value']) })((action = structuredClone(action)).payload.data)
+    return dispatch(action)
+  }
+  for (let i = 0; i < 4; i++) await ben.round()
+  assert.deepEqual([ben.notes(), ben.regions().length, ben.own()], [['5: on 5.5', '6: on 6', '7: on 7.5'], 3, []])
+})
+
+test('this person imports the same photo while it comes: the note is here once, and no region is taken for theirs', async t => {
+  let g = group(t)
+  let ada = g.join('ada', [['a']])
+  await ada.cmd('note.create', { selection: await ada.draw('a', 5), photo: ada.photo('a'), text: 'on 5' })
+  await ada.round()
+  let ben = g.join('ben'), { dispatch } = ben.tropy.store, first = true
+  ben.tropy.store.dispatch = action => {
+    if (action.type === 'item.import' && first) {
+      first = false
+      let own = structuredClone(action)
+      imports['knows no regions'](own.payload.data)
+      dispatch({ ...own, meta: { cmd: 'project' } })
+    }
+    return dispatch(action)
+  }
+  for (let i = 0; i < 4; i++) await ben.round()
+  ben.restart(); await ben.round()
+  assert.deepEqual([ben.notes(), ben.own(), Object.keys(ben.tropy.state().items).length], [['5: on 5'], [], 2])
+  await ada.round()
+  assert.deepEqual([ada.regions().length, ada.notes()], [1, ['5: on 5']])
+})
+
 /** Rounds in which Tropy is killed at the `n`th command or write to disk, which is half done. Returns whether it came to that. */
 async function killed(m, n) {
   let dead = false, count = 0, undo = []
