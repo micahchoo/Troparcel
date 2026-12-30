@@ -159,6 +159,73 @@ test('planning only what changed decides what planning everything does', async t
   assert.ok(count.parts > count.rounds / 2 && count.partsWithWork > seeds && count.partsApart > seeds && count.again > seeds / 2, JSON.stringify(count))
 })
 
+// Each of these needs one piece of changed.js, and random groups meet it seldom: links.test.js runs it without the piece.
+// both-ways.js compares in each round
+
+/** A round of this member's that plans only what changed. */
+async function part(m) {
+  let { parts } = m.sync
+  await m.round()
+  assert.equal(m.sync.parts, parts + 1, 'only what changed was planned')
+}
+
+test('a note that was new in the last round is written again', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
+  await r.settle()
+  await ada.note('<p>Letter</p>'); await part(ada)
+  await ada.rewrite('Postcard'); await part(ada)
+  await ben.round()
+  assert.deepEqual(ben.notes(), ['Postcard— ada'])
+})
+
+test('a colleague deletes a note, and changes nothing else', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
+  await ben.note('<p>Letter</p>'); await r.settle()
+  assert.deepEqual(ada.notes(), ['Letter— ben'])
+  await ben.cmd('note.delete', [ben.tropy.notes()[0].id]); await ben.round()
+  await part(ada)
+  assert.deepEqual(ada.notes(), [])
+})
+
+test('an item is deleted, and nothing else changes', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2'])
+  await ada.field('Letter', 1); await r.settle()
+  let { 2: gone, ...items } = ada.tropy.state().items
+  ada.tropy.replace({ ...ada.tropy.state(), items })
+  await part(ada)
+  assert.deepEqual([...ada.sync.local.items.keys()], ['c0', 'c2'])
+})
+
+test('a new note gets the id of a received one that was deleted, on another photo', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
+  await ben.note('<p>Letter</p>', 0); await r.settle()
+  let [{ id }] = ada.tropy.notes()
+  await ada.cmd('note.delete', [id]); await part(ada); await part(ada) // that it is gone is no news any more
+  let s = ada.tropy.state(), photo = s.photos[ada.photo(1)]
+  ada.tropy.replace({ ...s, notes: { ...s.notes, [id]: { id, ...written('<p>Hers</p>'), photo: photo.id, selection: null } }, photos: { ...s.photos, [photo.id]: { ...photo, notes: [id] } } })
+  await part(ada)
+  await ben.round()
+  assert.deepEqual(ben.notes(), ['Hers— ada', 'Letter'], 'it is a note of her own')
+})
+
+test('a colleague merges two items that nobody wrote on', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
+  await ben.field('Letter', 2); await r.settle()
+  await ben.cmd('item.merge', [1, 2]); await ben.round()
+  await ada.round()
+  assert.deepEqual(ada.sync.apart.map(d => d.place), ['i:c0', 'i:c1'])
+})
+
+test('a quiet moment right after items were merged: the next round plans everything, and only then is there something to check', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2'])
+  await r.settle()
+  await ada.cmd('item.merge', [1, 2]); await ada.round()
+  assert.equal(await ada.sync.check(() => true), false, 'what is known was decided with the items as they were')
+  await ada.round(); await part(ada)
+  assert.equal(await ada.sync.check(() => true), true)
+  assert.equal(ada.sync.distrust, false)
+})
+
 test('a received note that was copied to another item is found there when the first one is deleted', async t => {
   let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
   await ada.note('<p>Seen</p>', 0); await r.settle()

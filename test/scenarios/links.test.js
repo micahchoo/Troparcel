@@ -2,9 +2,9 @@
 
 /**
  * What says that a part of a project must be planned again (changed.js), taken
- * out piece by piece: each time the random groups of only-changes.test.js must
- * find a round that then decides something else than planning everything, or
- * Sync.check() must find what the rounds overlooked. Not here: the two rules on
+ * out piece by piece: each time only-changes.test.js, its random groups or a
+ * test for just that piece, must find a round that then decides something else
+ * than planning everything, or a check that goes wrong. Not here: the two rules on
  * photos regrouped in Tropy itself. They only make sure: without them, 3,000
  * groups came out the same.
  */
@@ -34,10 +34,18 @@ const PIECES = {
   'my photos regrouped since everything was planned': ['if (!isSame(former, this.former) ||', 'if (']
 }
 
-// Random groups meet these too seldom: a test of only-changes.test.js that needs just this piece
+// These have a test of their own in only-changes.test.js that needs just this piece: of 400 random groups
+// only 0 to 150 notice that it is gone, and which ones is luck. Each other piece is missed by 250 or more
 const OWN_TEST = {
+  'a thing here and the entry that it is': 'gets the id of a received one',
   'a received note, pasted elsewhere, and the one it was': 'copied to another',
-  'a region that the settings keep apart, and its photo': 'settings keep apart'
+  'a region that the settings keep apart, and its photo': 'settings keep apart',
+  'what is no longer in a file': 'a colleague deletes a note',
+  'what was wanted, and is not done yet': 'what Tropy refused',
+  'what was set since': 'new in the last round is written again',
+  'an item that is gone': 'an item is deleted',
+  'photos regrouped by another member': 'a colleague merges two items',
+  'my photos regrouped since everything was planned': 'right after items were merged'
 }
 
 test('each piece is needed', { concurrency: 8 }, async t => {
