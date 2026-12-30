@@ -77,7 +77,8 @@ seal(x) = "TPS1" | key id (8) | iv (12) | GCM tag (16) | AES-256-GCM(x)
 - **One wrong entry refuses the whole file.** Skipping it would read as "its author deleted it". So `write` holds back what the others would refuse, and the page says so. `member-file.js` checks every value: what passes may not make a round throw.
 - For a member, a file that does not fit the room is one more file to ignore. Only someone joining stops at it: otherwise one junk file could stop the group.
 - `rev` orders versions. The highest seen is saved before the file is written; a file newer than the record means another computer, or a restored backup.
-- A sealed photo's iv comes from its content, so two members who share one photo write the same bytes.
+- A sealed photo's iv comes from its content, so two members who share one photo write the same bytes. It is read whole, once: if it changed between a pass for the iv and a second one to seal, two different photos would be sealed with one iv, and AES-GCM is broken then.
+- Work on a photo's bytes goes a piece at a time (`slices.js`), in Tropy's window: its Electron starts no `worker_threads`, and WebCrypto has no MD5 and takes a photo only whole.
 - A whole file is written for every change, gzip makes it small (about 0.3 MB for 1,000 described items), and a large one waits: its size at 25 KB/s.
 
 `test/scenarios/member-file.test.js` holds what a sync app, a stranger or bad luck can do to these files.

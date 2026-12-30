@@ -10,6 +10,10 @@
 - When you open another project in the same window, what your colleagues shared
   in it is there as soon as Tropy has loaded it. Before, it came about 2 seconds
   later.
+- Large scans no longer make Tropy stand still while Troparcel encrypts or
+  checks them. In a private room, sending or receiving a photo of 300 MB stopped
+  Tropy for about half a second; now for a few hundredths of a second at most.
+  Tropy itself still stops for a moment when it takes in a photo that large.
 
 ## v7.2.0 (2026-12-29) — Shorter stops in large projects
 

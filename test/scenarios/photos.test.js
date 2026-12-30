@@ -11,6 +11,7 @@ const { fakeTropy, seedItem } = require('../harness/fake-tropy')
 const { FolderRoom } = require('../../src/folder-room/room')
 const { RoomKey, Signer } = require('../../src/folder-room/keys')
 const { unpack } = require('../../src/folder-room/member-file')
+const { finish } = require('../../src/folder-room/slices')
 
 const KEY = RoomKey.generate()
 
@@ -23,8 +24,7 @@ function group(t, { roomKey = null } = {}) {
   let warnings = []
   let logger = { info() {}, debug() {}, warn: m => warnings.push(m), error: m => warnings.push(m) }
   let rk = roomKey && new RoomKey(roomKey)
-  let photo = name => {
-    let bytes = Buffer.from(`the photo called ${name}`)
+  let photo = (name, { bytes = Buffer.from(`the photo called ${name}`) } = {}) => {
     let file = path.join(dir, `${name}.jpg`)
     fs.writeFileSync(file, bytes)
     let md5 = crypto.createHash('md5').update(bytes).digest('hex')
@@ -119,6 +119,34 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
     await ben.sync()
     assert.deepEqual([ben.items(), ben.waiting()], [2, 0])
     assert.deepEqual(g.warnings, [])
+  })
+}
+
+for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) {
+  test(`${kind} room: while a large scan is checked, sealed or opened, Tropy’s window gets its turns`, async t => {
+    let g = group(t, { roomKey })
+    let scan = g.photo('scan', { bytes: Buffer.alloc(64 * 1024 * 1024, 'a large scan') })
+    let turns = null // since the scan was read: how often a timer ran
+    let seen = []
+    let { readFile } = fs.promises
+    t.mock.method(fs.promises, 'readFile', async (file, ...rest) => {
+      let bytes = await readFile(file, ...rest)
+      if (bytes.length >= scan.bytes.length) { turns = 0; setTimeout(() => turns++) }
+      return bytes
+    })
+    for (let name of ['mkdir', 'writeFile']) { // what comes after the work on it
+      let real = fs.promises[name]
+      t.mock.method(fs.promises, name, (...args) => {
+        if (turns !== null) seen.push(turns)
+        turns = null
+        return real.apply(fs.promises, args)
+      })
+    }
+    await g.join('ada', [[scan]]).start() // an open room copies it, and reads nothing
+    let ben = g.join('ben')
+    await ben.start()
+    assert.equal(ben.items(), 1)
+    assert.deepEqual(seen, roomKey ? [1, 1] : [1])
   })
 }
 
@@ -531,7 +559,7 @@ for (let [kind, roomKey] of [['an open', null], ['a private', KEY]]) for (let wh
       assert.deepEqual(notes(ada), ['mine— ben', ...texts].sort(), at)
       assert.deepEqual(notes(ben), ['mine', ...texts.map(x => `${x}— ada`)].sort(), at)
       let rk = roomKey && new RoomKey(roomKey)
-      for (let p of photos) assert.deepEqual(rk ? rk.openPhoto(fs.readFileSync(p.shared)) : fs.readFileSync(p.shared), p.bytes, at)
+      for (let p of photos) assert.deepEqual(rk ? finish(rk.openPhoto(fs.readFileSync(p.shared))) : fs.readFileSync(p.shared), p.bytes, at)
       assert.equal(fs.readdirSync(path.join(g.folder, 'photos')).length, 5, at)
     }
     assert.ok(moments > 10, `${moments} moments`)
