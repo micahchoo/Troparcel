@@ -2,7 +2,7 @@
 
 Troparcel is an **annotation overlay**: each person keeps their own photos, and only what they write about them travels. That makes it usable with archives whose photos cannot be shared, so it stays the default. Project rooms, private rooms and publishing build on it.
 
-Status as of 2026-12-29, after [7.3.0](https://github.com/micahchoo/Troparcel/releases/tag/v7.3.0). How the project got here is in the [changelog](docs/CHANGELOG.md).
+Status as of 2026-12-29, after [7.4.0](https://github.com/micahchoo/Troparcel/releases/tag/v7.4.0). How the project got here is in the [changelog](docs/CHANGELOG.md).
 
 ## What is proven
 
