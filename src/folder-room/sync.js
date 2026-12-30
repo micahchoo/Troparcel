@@ -31,6 +31,11 @@ const TITLE = 'http://purl.org/dc/elements/1.1/title'
  *   photosDir        set: photos travel too; received ones are kept there
  */
 class Sync {
+  /**
+   * Regions that come in with one item. Tropy saves an item in one go, and all
+   * else that writes waits for that, 5 s at most. Each region adds about 0.3 ms.
+   */
+  static WITH_ITEM = 1500
   static TURN = 2000 // ms: after so long a round makes no more regions; what this person writes meanwhile waits for its end
 
   constructor({ adapter, logger, dir, me, signer, roomKey = null, now = Date.now, stateFile, hear = work => work, shares = () => true, shareDeletions = true, copiesFile = `${stateFile}.copies`, photosDir = null }) {
@@ -141,17 +146,22 @@ class Sync {
    * For photos that are imported (photos.js): the regions others drew on them
    * come in with them. Made one by one, Tropy reads the whole photo again for
    * each (regionsLast); an import reads none, and Tropy makes the small
-   * pictures when someone looks at the photo. Only what is plain: the next
-   * rounds make the rest, and what is written on the regions.
+   * pictures when someone looks at the photo. Only what is plain, and not too
+   * many: the next rounds make the rest, and what is written on the regions.
+   * `items`: for each, the names of its photos.
    */
   regionsWith(files) {
     let on = null // photo name → [{ key, by, at, v }]
-    return async (names, work) => {
+    return async (items, work) => {
       on = on || this.plainRegions(files)
       let coming = new Map()
-      for (let name of names) {
-        let regions = (on.get(name) || []).filter(({ key }) => !this.known.has(key))
-        if (regions.length) coming.set(name, regions)
+      for (let names of items) {
+        let room = Sync.WITH_ITEM
+        for (let name of new Set(names)) {
+          let regions = coming.has(name) ? [] : (on.get(name) || []).filter(({ key }) => !this.known.has(key)).slice(0, room)
+          if (regions.length) coming.set(name, regions)
+          room -= regions.length
+        }
       }
       let all = [...coming.values()].flat()
       for (let { key, by, at, v } of all) this.known.set(key, { by, at, coming: v })

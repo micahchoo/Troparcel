@@ -81,6 +81,24 @@ test('a new member gets the regions with their photos: no command for each, and 
   assert.deepEqual([ben.regions().length, ben.sent('selection.create'), ben.own(), g.warnings], [4, 0, [], []])
 })
 
+test('an item with very many regions: some come with it, so that Tropy saves it soon, and the rest after it; each once, with its note', async t => {
+  let g = group(t), { WITH_ITEM } = Sync
+  t.after(() => { Sync.WITH_ITEM = WITH_ITEM })
+  Sync.WITH_ITEM = 3
+  let ada = g.join('ada', [['a', 'b'], ['c']])
+  for (let [name, x] of [['a', 1], ['a', 2], ['b', 3], ['b', 4], ['b', 5], ['c', 6]]) {
+    await ada.cmd('note.create', { selection: await ada.draw(name, x), photo: ada.photo(name), text: `on ${x}` })
+  }
+  await ada.round()
+  let ben = g.join('ben')
+  await ben.round()
+  assert.deepEqual([ben.regions().length, ben.sent('selection.create')], [4, 0], 'three with the first item, and that of the other item')
+  for (let i = 0; i < 3; i++) await ben.round()
+  assert.deepEqual([ben.on('a').sort(), ben.on('b').sort(), ben.on('c')], [[1, 2], [3, 4, 5], [6]])
+  assert.deepEqual(ben.notes(), [1, 2, 3, 4, 5, 6].map(x => `${x}: on ${x}`))
+  assert.deepEqual([ben.sent('selection.create'), ben.own(), g.warnings], [2, [], []])
+})
+
 test('two regions of one place and size are two, each with its own note', async t => {
   let g = group(t)
   let ada = g.join('ada', [['a']])
