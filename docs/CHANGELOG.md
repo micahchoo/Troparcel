@@ -18,6 +18,9 @@
   your edits stopped Tropy for a moment, however small the edit: 0.2 s with 100 pages
   of 200 kB, about 1 s with 1,000 pages. Troparcel now writes your file a piece at a
   time, and goes through the rest of it only when the file is due.
+- Fixed: when Tropy crashed just as a colleague's deletion of the newest note or
+  region arrived, Troparcel took your project for one put back from a backup. What you
+  deleted yourself before the next round then came back.
 
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
@@ -454,7 +457,6 @@ cannot read the new layout.
 - CI against Tropy 1.17.3 and `main`.
 
 ## v5.0.0 (2026-02-11) — Schema v4, Logic-Based Conflicts
-
 
 ### CRDT Schema v4
 

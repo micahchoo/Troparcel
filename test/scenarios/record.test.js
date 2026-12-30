@@ -284,3 +284,76 @@ test('a record that is locked just as Tropy opens does not bring back what I del
     assert.deepEqual(ada.notes(), [], `ada.state${end}`)
   }
 })
+
+const MINUTE = 60000
+
+/** Everything `p` has now was last changed so many minutes ago. */
+function age(p, minutes) {
+  let at = new Date(Date.now() - minutes * MINUTE), s = p.tropy.state()
+  let old = things => Object.fromEntries(Object.entries(things).map(([id, x]) => [id, x.created > at || !x.created ? { ...x, created: at, modified: at } : x]))
+  p.tropy.replace({ ...s, ...Object.fromEntries(['items', 'photos', 'notes', 'selections'].map(name => [name, old(s[name])])) })
+}
+const idOf = (p, text) => p.tropy.notes().find(q => q.text.startsWith(text)).id
+const forget = (p, text) => p.cmd('note.delete', [idOf(p, text)])
+const draw = p => p.cmd('selection.create', { photo: p.photo(), x: 1, y: 1, width: 9, height: 9, angle: 0 })
+
+/** Ada takes back what came last, a note or a region with a note, and Ben's Tropy is killed at the `n`th thing of the round that takes it away. */
+async function takenBack(t, n, kind, before = async () => {}) {
+  let r = room(t), ada = r.join('ada'), ben = r.join('ben')
+  await ben.note('<p>mine</p>'); await ben.note('<p>given up</p>'); await r.settle(); age(ben, 9)
+  let backup = ben.tropy.state()
+  await before(ada, ben, r)
+  if (kind === 'region') await draw(ada)
+  let region = Object.keys(ada.tropy.state().selections)[0]
+  await ada.cmd('note.create', { text: '<p>newest</p>', photo: ada.photo(), ...(region ? { selection: Number(region) } : {}) })
+  await r.settle()
+  if (region) await ada.cmd('selection.delete', { photo: ada.photo(), selections: [Number(region)] }); else await forget(ada, 'newest')
+  await ada.round()
+  let more = n && await killed(ben, n)
+  return { r, ada, ben, backup, more }
+}
+
+for (let kind of ['note', 'region']) {
+  test(`killed while a colleague’s deletion of the newest ${kind} came in: that is no backup, and my own deletions stay`, async t => {
+    let bad = []
+    for (let n = 1, more = true; more; n++) {
+      let k = await takenBack(t, n, kind)
+      ;({ more } = k)
+      if (k.ben.sync.old) bad.push(n)
+      await forget(k.ben, 'mine'); await k.r.settle()
+      assert.ok(!k.ben.notes().includes('mine') && !k.ada.notes().some(q => /mine/.test(q)), `killed at ${n}`)
+      assert.ok(!k.ben.notes().some(q => /newest/.test(q)), `killed at ${n}`)
+    }
+    assert.deepEqual(bad, [])
+  })
+
+  // What happened between the backup and the thing that was taken away
+  let since = {
+    'a note came': async (ada, ben, r) => { await ada.note('<p>later</p>'); await r.settle(); age(ben, 5) },
+    'I deleted a note': async (ada, ben, r) => { await forget(ben, 'given up'); await r.settle() },
+    'I edited a note': async (ada, ben, r) => { ben.rewrite('mine, edited', 'mine'); await r.settle(); age(ben, 5) }
+  }
+  for (let [what, before] of Object.entries(since)) {
+    test(`a real backup is seen, put back after a kill at any step while the newest ${kind} was taken away: since it, ${what}`, async t => {
+      for (let n = 1, more = true; more; n++) {
+        let k = await takenBack(t, n, kind, before)
+        ;({ more } = k)
+        if (!more) break // nothing was killed: the round ended, as below
+        k.ben.tropy.replace(k.backup); k.ben.restart()
+        assert.equal(k.ben.sync.restored, true, `killed at ${n}`)
+        await k.r.settle()
+        for (let p of [k.ada, k.ben]) assert.equal(p.notes().some(q => /later/.test(q)), what === 'a note came', `killed at ${n}`)
+      }
+    })
+  }
+
+  test(`a real backup is seen after a clean close, too: the newest ${kind} was taken away before`, async t => {
+    let k = await takenBack(t, 0, kind, since['a note came'])
+    await k.ben.round(); k.ben.sync.close(); k.ben.restart()
+    assert.equal(k.ben.sync.restored, false)
+    k.ben.tropy.replace(k.backup); k.ben.restart()
+    assert.equal(k.ben.sync.restored, true)
+    await k.r.settle()
+    assert.ok(k.ben.notes().includes('later— ada'))
+  })
+}

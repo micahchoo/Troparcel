@@ -41,7 +41,7 @@ class Sync {
     let saved = this.record.load()
     this.fresh = !saved
     // This Tropy project was put back from a backup. Asked before anyone edits it.
-    this.old = this.restored = !!saved && (saved.old || saved.latest > adapter.latestChange(adapter.lastOpen) + SLACK)
+    this.old = this.restored = !!saved && (saved.old || isOlder(adapter, saved))
     this.known = new Known(saved ? saved.known : [])
     this.grouped = saved ? saved.grouped : undefined // how the photos were grouped when `known` was decided; 7.1.0 did not save it
     this.folder = new Folder({ dir, me, signer, roomKey, saved, now })
@@ -117,7 +117,8 @@ class Sync {
     }
     let making = receive ? ops.filter(op => op.by !== this.me && (op.do === 'create' || op.do === 'replace')) : []
     for (let { key, by, at, v } of making) known.set(key, { by, at, ...known.get(key), coming: v })
-    if (making.length || old) this.save()
+    let going = receive ? ops.filter(isTakenAway).map(op => `${kindOf(op.key)} ${op.id}`) : []
+    if (making.length || going.length || old) this.save(going)
     try {
       let done = []
       if (receive) {
@@ -761,13 +762,29 @@ class Sync {
   }
 
   /** Also when the project is closed by now: it asks only what Tropy showed last with it open. */
-  save() {
+  save(going = []) {
     let { adapter } = this.tropy
     this.record.save(this.known, {
-      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), old: this.old, grouped: this.grouped, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
+      ...this.folder.state(), latest: adapter.latestChange(adapter.lastOpen), going: going.length ? adapter.without(going, adapter.lastOpen) : null, old: this.old, grouped: this.grouped, ...(this.photos ? { had: [...this.photos.had], joining: this.photos.joining } : {})
     })
   }
 }
+
+/**
+ * Is the project older than its record, so put back from a backup? It also looks
+ * older if Tropy was killed while it took away what came last. Then all the
+ * rest is there, and nothing else; in a backup, what came or went since differs.
+ */
+function isOlder(adapter, { latest, going }) {
+  let { lastOpen } = adapter
+  if (latest <= adapter.latestChange(lastOpen) + SLACK) return false
+  if (!going) return true
+  let now = adapter.without(going.gone, lastOpen)
+  return now.sum !== going.sum || going.latest > now.latest + SLACK
+}
+
+/** Does `op` take something out of Tropy? A note is replaced by a new one; a region is changed where it is. */
+const isTakenAway = op => op.id != null && (op.do === 'delete' || (op.do === 'replace' && kindOf(op.key) !== 'selection'))
 
 /** What `op` takes away together with others (tropy.js), or null. A region goes alone: few photos have many. */
 function goesAway(op, local) {
