@@ -6,6 +6,7 @@ const { nameOf } = require('./plan')
 const { personOf, safeName, hash16 } = require('./keys')
 const { pack, unpack, entryCheck, tagOf, Refused } = require('./member-file')
 const { isDue } = require('./due')
+const { isSame } = require('./changed')
 
 const OPEN = '.troparcel'
 const SEALED = '.sealed'
@@ -249,7 +250,7 @@ class Folder {
     // Damaged, gone, or put back to an older version by a sync app: write it again.
     let own = found.find(f => f.file === this.own)
     if (!own || own.sig !== (this.revs.get(this.me) || {}).sig) this.last = null
-    else if (this.last === null) this.last = JSON.stringify({ entries: own.data.entries, items: own.data.items })
+    else if (this.last === null) this.last = { entries: own.data.entries, items: own.data.items }
     return { files, newer, hold: false }
   }
 
@@ -343,8 +344,7 @@ class Folder {
    */
   async write(content, { urgent = false, save }) {
     content = { ...content, entries: this.acceptable(content.entries) }
-    let body = JSON.stringify(content)
-    this.waiting = body !== this.last
+    this.waiting = !isSame(content, this.last) // most entries are the same objects, so this reads only what changed
     if (!this.waiting) return
     let now = this.now()
     if (!urgent && this.mustWait(now)) return
@@ -358,7 +358,7 @@ class Folder {
     this.seen = new Map(this.seen).set(this.own, stamp)
     this.parsed.set(this.own, { stamp, file })
     this.best.set(this.me, file)
-    this.last = body
+    this.last = content
     this.waiting = false
     // Small files need no pause: rounds are seconds apart already.
     this.wroteAt = now

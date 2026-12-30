@@ -3,10 +3,12 @@
 const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
+const { promisify } = require('util')
 const { nameOf } = require('./plan')
 const { finish, pieces } = require('./slices')
 
 const NAME_LIMIT = 60
+const sign = promisify(crypto.sign)
 
 /**
  * Who `ada~1a2b3c4d` is. Names compare without case, spaces and characters
@@ -73,7 +75,8 @@ class Signer {
     }
   }
 
-  sign(bytes) { return crypto.sign(null, bytes, this.private).toString('base64url') }
+  /** In a thread of its own: it reads all `bytes` twice. */
+  async sign(bytes) { return (await sign(null, bytes, this.private)).toString('base64url') }
 }
 
 /**

@@ -1,5 +1,12 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- If you share much text, such as machine-read transcriptions or long notes, each of
+  your edits stopped Tropy for a moment, however small the edit: 0.2 s with 100 pages
+  of 200 kB, about 1 s with 1,000 pages. Troparcel now writes your file a piece at a
+  time, and goes through the rest of it only when the file is due.
+
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
 Members with 7.0.1 and later can share one room.
