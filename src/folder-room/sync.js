@@ -157,14 +157,14 @@ class Sync {
       for (let { key, by, at, v } of all) this.known.set(key, { by, at, coming: v })
       if (all.length) this.save() // killed after that, the next start finds them (plan.js, arrived)
       await work(new Map([...coming].map(([name, regions]) => [name, regions.map(({ v }) => v)])))
-      // At once, as in apply(): later, the person may have changed one
+      // As the import ended: since then the person may have changed one
       let done = []
       let here = this.tropy.regionsOn(coming)
       for (let [name, regions] of coming) {
         let ids = here.get(name) || [] // in the order of the import
         if (ids.length < regions.length) continue // the next round looks what became of them
         for (let [i, { key, by, at, v }] of regions.entries()) {
-          this.known.set(key, { by, at, id: ids[i], on: v.on, seen: this.tropy.digestNow('selection', ids[i]) || '', src: digest('selection', v) })
+          this.known.set(key, { by, at, id: ids[i], on: v.on, seen: this.tropy.digestThen('selection', ids[i]) || '', src: digest('selection', v) })
           done.push({ do: 'create', key, by })
         }
       }
@@ -447,7 +447,7 @@ class Sync {
         } else {
           if (op.do === 'replace' && kind === 'selection') { // in place: notes sit on it
             await this.tropy.adapter.saveSelection(op.id, op.v)
-            settled(op, { id: op.id, on: op.v.on, seen: this.tropy.digestNow(kind, op.id) || '' })
+            settled(op, { id: op.id, on: op.v.on, seen: this.tropy.digestThen(kind, op.id) || '' })
             return
           }
           if (op.do === 'replace') await this.tropy.remove(kind, [op.id])
@@ -455,8 +455,8 @@ class Sync {
           let id = await this.tropy.create(kind, uuid, op.v, local.ids.get(op.v.on), op.by === this.me ? null : op.by)
           if (kind === 'selection') local.ids.set(`s:${uuid}`, id)
           // Tropy rewrites a note's HTML: what counts as unedited is what it
-          // stored. Asked at once: later, it could be what the person typed.
-          settled(op, { id, on: op.v.on, seen: this.tropy.digestNow(kind, id) || '' })
+          // stored, and not what the person typed since.
+          settled(op, { id, on: op.v.on, seen: this.tropy.digestThen(kind, id) || '' })
         }
       } catch (err) {
         if (err.left) throw err

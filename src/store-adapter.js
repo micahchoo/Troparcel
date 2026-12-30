@@ -4,12 +4,17 @@ const { createHash } = require('crypto')
 const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
+const timers = require('timers') // Node's: see folder-room/room.js
 const photoName = require('./photo-name')
 const { footerUuid } = require('./note-footer')
 const { escapeHtml } = require('./sanitize')
 const { pauses } = require('./folder-room/slices')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
+// How a round lets others write. See StoreAdapter#_letIn.
+const HELD = 1000 // ms of writing, then a gap
+const GAP = 150 // ms: longer than SQLite's longest sleep, 100
+const QUICK = 40 // ms: after a command that is quicker, the lock is found free soon enough
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
 
 /** For a command that brings or takes items: Tropy looks again what to list. 1.18 does it only when asked. */
@@ -55,6 +60,9 @@ class StoreAdapter {
     this.store = store
     this.logger = logger
     this.commands = 0 // that Tropy runs for us now
+    this.held = 0 // ms that slow commands took since the last gap
+    this._endGap = () => {} // Troparcel stops, or the project closes: do not wait
+    this._landed = null // see landedState()
   }
 
   /**
@@ -104,11 +112,15 @@ class StoreAdapter {
 
   leave() {
     this.left = true
+    this._endGap()
     if (this._unstay) this._unstay()
   }
 
   /** Troparcel stops: send Tropy nothing new. What it is doing is waited for. */
-  finish() { this.finishing = true }
+  finish() {
+    this.finishing = true
+    this._endGap()
+  }
 
   /** If Tropy runs a command that it cannot cancel, for us or for the person: resolves when that has ended. Else null. */
   commandInHand() {
@@ -128,6 +140,12 @@ class StoreAdapter {
   _getState() {
     this.mustStay()
     return this.store.getState()
+  }
+
+  /** The state as our last command ended. A gap may have followed: what is new since then is not ours. */
+  landedState() {
+    this.mustStay()
+    return this._landed || this.store.getState() // no command yet
   }
 
   // ------------------------------------------------------------------ Reads
@@ -319,8 +337,8 @@ class StoreAdapter {
   }
 
   /** A note, while its photo or selection still lists it. */
-  getNote(id) {
-    return liveNote(this._getState(), id)
+  getNote(id, state = this._getState()) {
+    return liveNote(state, id)
   }
 
   /** What a note says, from the document its editor shows. */
@@ -480,7 +498,9 @@ class StoreAdapter {
    * completes what we were doing, so it is sent even when we finish.
    */
   _command(action, effect, { timeout = StoreAdapter.TIMEOUT, more = false } = {}) {
+    let started = performance.now()
     let dispatched
+    this._landed = this.store.getState() // if it does not even start
     try {
       this.mustStay()
       if (this.finishing && !more) throw Object.assign(new Error(LEFT), { left: true })
@@ -526,10 +546,39 @@ class StoreAdapter {
       unsub = this.store.subscribe(check)
       check()
     })
-    let count = () => { this.commands-- }
     this.commands++
-    ended.then(count, count)
-    return ended
+    let end = () => {
+      this.commands-- // now: closing does not wait for the gap
+      this._landed = this.store.getState()
+      return this._letIn(action, performance.now() - started)
+    }
+    return ended.then(async value => { await end(); return value }, async err => { await end(); throw err })
+  }
+
+  /**
+   * Leave the database alone for a moment, if our commands kept it busy.
+   *
+   * What this person changes, and what Tropy writes by itself, goes through
+   * another connection. SQLite has no queue for its lock: who finds it taken
+   * sleeps and looks again, after 1 ms at first, but soon only every 100 ms,
+   * and gives up after 5 s (Tropy's `busy_timeout`). Our commands follow each
+   * other within a few ms. Where each takes long (a hard disk, a .tpy project,
+   * many fields at once), all those looks can miss: the person's change is
+   * lost with an error, or Tropy 1.17 closes the project.
+   *
+   * So a gap must be longer than one sleep, and there must be some within any
+   * 5 s: that is why time counts, and not how many commands there were. Two
+   * can wait (Tropy has three connections), and each gap lets in one at least.
+   */
+  _letIn({ type }, took) {
+    // To make a region, Tropy reads the photo first: the lock is free meanwhile
+    if (took > QUICK && type !== SELECTION.CREATE) this.held += took
+    if (this.held < HELD || this.finishing || this.left) return
+    this.held = 0
+    return new Promise(resolve => {
+      let timer = timers.setTimeout(resolve, GAP)
+      this._endGap = () => { timers.clearTimeout(timer); resolve() }
+    })
   }
 
   /**

@@ -27,6 +27,7 @@
  *   new StoreAdapter(tropy.store, logger)
  *   tropy.undo       // undo entries commands added
  *   tropy.fails = action => 'SQLITE_BUSY'   // asked as each one commits
+ *   tropy.perform = (action, end) => …          // how long each one takes (slow-disk.js)
  *   tropy.open(project), tropy.close()      // File > Open, and quitting
  *
  * fakeTropy(initial, { version: '1.18' }) keeps the view, the search result
@@ -77,7 +78,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
   let listeners = []
   let seq = 0
   let nextId = 1000
-  let tropy = { undo: [], fails: () => null }
+  let tropy = { undo: [], fails: () => null, perform: (action, end) => setImmediate(end) }
 
   let flying = new Map() // the commands that run: seq → end it
   let quiet = false
@@ -490,7 +491,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
         }
       }
       flying.set(meta.seq, land)
-      setImmediate(imports ? importNext : land)
+      tropy.perform(action, imports ? importNext : land)
       return action
     }
   }

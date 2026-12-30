@@ -24,6 +24,11 @@
 - Fixed: while you looked at the items with a tag, or at a list, an item that a
   colleague's change brought there, or took away, was not shown so until you chose
   the tag or the list again.
+- Fixed: while a colleague's notes arrived in a `.tpy` project on a slow disk, a change
+  of your own could be lost with the error "database is locked", or Tropy 1.17 closed
+  the project. Both had to wait for Troparcel, and Tropy gives up after 5 s. Troparcel
+  now leaves the database alone for a moment after each second of writing. Slow
+  projects take a little longer for that; the others are as quick as before.
 
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
