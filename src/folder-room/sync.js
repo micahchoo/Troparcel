@@ -285,10 +285,11 @@ class Sync {
       shareDeletions: this.shareDeletions
     })
     for (let [key, k] of apart) result.known.set(key, k)
-    let found = resumed && [...result.known].some(([key, k]) => kindOf(key) === 'selection' && !local.ids.has(`s:${key.slice(10)}`) &&
+    let found = !resumed ? [] : [...result.known].filter(([key, k]) => kindOf(key) === 'selection' && !local.ids.has(`s:${key.slice(10)}`) &&
       local.owned.some(e => e.kind === 'selection' && e.id === k.id))
-    // Made just before the last round was cut short, and known only now: read again what sits on it
-    if (found) return yield* this.decideSteps(part, files, { restore, old, items }, result.known)
+    // Made just before the last round was cut short, and known only now: read again what sits on it. Of
+    // that, nothing in `result` is right: a transcription there looks like this person's own.
+    if (found.length) return yield* this.decideSteps(part, files, { restore, old, items }, new Map([...known, ...found]))
 
     let touched = new Set([...before.keys()].filter(key => !result.known.has(key)))
     let isPause = pauses()

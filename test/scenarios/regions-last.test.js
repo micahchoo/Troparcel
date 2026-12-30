@@ -64,3 +64,27 @@ test('Tropy refuses the regions: all else is there, and the regions come later, 
   assert.deepEqual(ben.notes(), ALL)
   assert.deepEqual([regions(ben, 0).length, regions(ben, 1).length], [1, 1])
 })
+
+test('Tropy killed at any moment while they arrive: the next start brings the rest, and nothing twice', async t => {
+  for (let n = 0, killed = true; killed; n++) {
+    let { r, ada, ben } = await letters(t)
+    let { dispatch } = ben.tropy.store, { save } = ben.sync, left = n
+    killed = false
+    ben.tropy.store.dispatch = a => {
+      if (a.meta && a.meta.cmd && left-- <= 0) killed = true
+      if (killed) throw new Error('killed')
+      return dispatch(a)
+    }
+    ben.sync.save = () => killed || save.call(ben.sync) // a dead Tropy writes nothing
+    await ben.round()
+    ben.tropy.store.dispatch = dispatch
+    ben.restart()
+    await r.settle(3)
+    for (let p of [ada, ben]) {
+      let texts = Object.values(p.tropy.state().transcriptions).map(x => x.text).sort()
+      let of = p === ben ? ALL : ALL.map(text => text.replace('— ada', ''))
+      assert.deepEqual([p.notes(), texts, regions(p, 0).length, regions(p, 1).length, p.tags(0), p.tags(1)],
+        [of, ['Dear 0', 'Dear 1', 'Seal 0', 'Seal 1'], 1, 1, ['Read'], ['Read']], `${p.me}, killed at command ${n}`)
+    }
+  }
+})

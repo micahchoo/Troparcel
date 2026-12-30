@@ -5,6 +5,8 @@
 - When a colleague's work arrives, everything else now comes before new regions
   (selections). For each region Tropy reads the whole photo again, which takes a
   part of a second. Notes and tags used to wait for all of them.
+- Fixed: when Tropy was killed while a colleague's regions arrived, a transcription
+  on a region could be there twice after the next start, the second one as your own.
 
 ## v7.2.0 (2026-12-29) — Shorter stops in large projects
 
