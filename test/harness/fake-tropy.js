@@ -521,14 +521,16 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
     set({ ...state, project: { name: '', path }, items: {}, photos: {}, selections: {}, notes: {}, tags: {}, lists: {} })
     let opened = (async () => {
       await tick()
-      let load = modern ? {} : { load: 'item.load' }
-      set({ ...state, project: { id, name, path }, metadata: {}, activities: modern ? { ...state.activities, busy: load } : load })
+      // Nothing loads yet: 1.17 looks loaded, and empty
+      set({ ...state, project: { id, name, path }, metadata: {}, activities: modern ? { ...state.activities, busy: {} } : {} })
+      if (!modern) set({ ...state, activities: { load: 'item.load' } })
       await tick()
       let { items, photos, selections, notes, transcriptions, metadata, tags, lists } = next
       // Every project counts its own ids.
       nextId = Math.max(999, ...[items, photos, selections, notes, transcriptions, tags, lists].flatMap(Object.keys).map(Number)) + 1
       set({ ...state, items, photos, selections, notes, transcriptions, metadata, tags, lists })
-      set({ ...state, qr: { ...state.qr, items: Object.freeze([]) }, activities: modern ? { ...state.activities, busy: {} } : {}, project: { ...state.project, ...(modern ? { isReady: true } : {}) } })
+      // 1.18 may keep the search result it had
+      set({ ...state, ...(modern ? { project: { ...state.project, isReady: true } } : { qr: { ...state.qr, items: Object.freeze([]) }, activities: {} }) })
     })()
     return { ...whole, opened }
   }

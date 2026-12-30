@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- When you open another project in the same window, what your colleagues shared
+  in it is there as soon as Tropy has loaded it. Before, it came about 2 seconds
+  later.
+
 ## v7.2.0 (2026-12-29) — Shorter stops in large projects
 
 Members with 7.0.1 and later can share one room.

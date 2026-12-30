@@ -63,7 +63,11 @@ class FolderRoom {
     if (skipInitialSync || this.stopping) return
     await this.background()
     if (!this.options.autoSync || this.stopping) return
-    this.unsubscribe = this.adapter.subscribe(change => this.sendLater(change))
+    let unsubscribes = [
+      this.adapter.subscribe(change => this.sendLater(change)),
+      this.adapter.onOpened(() => this.sendNow()) // that it was loaded is no edit to wait for the end of
+    ]
+    this.unsubscribe = () => unsubscribes.forEach(f => f())
     this.poll = timers.setInterval(() => {
       if (this.checking) return // it would never end in a project where it takes longer than this
       this.mayHurry = true
@@ -83,10 +87,7 @@ class FolderRoom {
     let isFirst = !this.busy
     timers.clearTimeout(this.busy)
     this.busy = timers.setTimeout(() => { this.busy = null }, localDebounce)
-    let pause = () => {
-      this.forgetTimers()
-      this.background()
-    }
+    let pause = () => this.sendNow()
     this.limit = this.limit || timers.setTimeout(pause, LONGEST_WAIT)
     if (this.soon && !more) return // goes out with the act before it
     let wait = this.sync ? Math.max(SOON, SHARE * this.sync.took) : localDebounce // no room is open just after a project closed
@@ -95,6 +96,11 @@ class FolderRoom {
     this.soon = isFirst && !more && !this.running && wait < localDebounce && this.sync.folder.rest <= 2 * localDebounce
     timers.clearTimeout(this.debounce)
     this.debounce = timers.setTimeout(pause, this.soon ? wait : localDebounce)
+  }
+
+  sendNow() {
+    this.forgetTimers()
+    this.background()
   }
 
   /** What had to wait for its turn (Folder.write) is sent when that comes, not at the next poll after it. */
