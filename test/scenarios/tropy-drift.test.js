@@ -93,6 +93,17 @@ test('Tropy still runs a command only without meta.done, and lists it while it r
   if (MODERN) assert.match(read('slices', 'activities.js'), /busy\[meta\.rel\] = \{/)
 })
 
+test('Tropy still makes a new object of what changes in its state (store-adapter.js#_look, changed.js)', () => {
+  for (let name of ['items', 'photos', 'selections', 'notes', 'metadata', 'tags', 'lists', 'util']) {
+    let source = read('reducers', `${name}.js`)
+    assert.doesNotMatch(source, /\b(state|original|parent|current)(\[[^\]]+\]|\.\w+)+\s*([+-]|\?\?|\|\|)?=[^=>]|delete state|Object\.assign\(state|state(\[[^\]]+\]|\.\w+)*\.(push|pop|shift|unshift|splice|sort|reverse|set|add|delete)\(/, name)
+  }
+  assert.equal(read('reducers', 'util.js').match(/\.\.\.state\b/g).length >= 9, true, 'the helpers copy the state')
+  // Written as if they changed it, but Redux Toolkit gives them a draft
+  assert.match(read('slices', 'transcriptions.js'), /const transcriptions = createSlice\(\{/)
+  assert.match(read('slices', 'transcriptions.js'), /createNextState\(state, draft =>/)
+})
+
 test('Tropy still puts a selection back as selectAction asks', () => {
   if (!MODERN) return // nav.update, checked above
   assert.ok(read('slices', 'nav', 'actions.js').includes(`createAction('${MIRROR.NAV.SELECT_ITEM}'`))

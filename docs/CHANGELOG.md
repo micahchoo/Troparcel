@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- In a large project, an edit, or a colleague's change that arrives, stops Tropy
+  for less long: Troparcel looks only at what changed, not at the whole project.
+  It looks at the whole project at every start, when you click "Share now" or
+  "Receive now", and, in small steps, at moments when nothing happens in Tropy.
 - Closing Tropy no longer waits for ever for a drive that stopped answering while
   Troparcel read or wrote there. After 10 s it closes, and the next start shares
   the rest.

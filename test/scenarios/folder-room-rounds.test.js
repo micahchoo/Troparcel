@@ -9,10 +9,12 @@ const os = require('node:os')
 const path = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const { fakeTropy, seedItem } = require('../harness/fake-tropy')
+const { room } = require('../harness/room')
 const Plugin = require('../../src/plugin')
 const { FolderRoom } = require('../../src/folder-room/room')
 const { unpack } = require('../../src/folder-room/member-file')
-const { fileOf } = require('../../src/folder-room/plan')
+const { Changed, Known } = require('../../src/folder-room/changed')
+const { Mine } = require('../../src/folder-room/mine')
 const { sharedIn } = require('../e2e/harness')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
@@ -51,6 +53,7 @@ function group(t) {
       note: text => m.cmd('note.create', { text, photo: 101 }),
       type: (text, id = tropy.notes()[0].id) => m.cmd('note.update', { id, text, state: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } } }),
       title: text => m.cmd('metadata.save', { ids: [1], data: { [TITLE]: { text, type } } }),
+      click: () => tropy.replace({ ...tropy.state(), nav: { ...tropy.state().nav, items: [1] } }),
       titled: () => (tropy.state().metadata[1] || {})[TITLE]?.text,
       notes: () => tropy.notes().map(n => n.text).sort(),
       file: () => path.join(shared, fs.readdirSync(shared).find(f => f.startsWith(`${userId}~`) && f.endsWith('.troparcel')))
@@ -177,6 +180,21 @@ test('a change that failed is tried once more though nothing changes, and not fo
   fs.rmSync(backups)
   await ben.sync()
   assert.equal(ben.titled(), 'Telegram')
+})
+
+test('a check finds what Tropy changed without a new object, and the next round shares it', async t => {
+  let r = room(t), ada = r.join('ada', ['c0', 'c1', 'c2']), ben = r.join('ben', ['c0', 'c1', 'c2'])
+  await r.settle()
+  await ada.field('Letter', 1); await ada.round(); await ada.round()
+  let title = ada.tropy.state().metadata[1][TITLE]
+  title.text = 'In place'
+  assert.equal(await ada.sync.check(() => false, { work: 0 }), false, 'someone clicked: it looks later')
+  assert.equal(ada.sync.distrust, false)
+  assert.equal(await ada.sync.check(() => true), true)
+  assert.equal(ada.sync.distrust, true)
+  await ada.round(); await ben.round()
+  assert.equal(ben.title(), 'In place')
+  assert.equal(r.warnings.length, 1)
 })
 
 /** What can fail in ben's Tropy, how ada causes it, and whether it is done. */
@@ -546,12 +564,10 @@ function stuck(t, folder) {
  */
 function nothingLeft({ room: { sync } }, message) {
   if (sync.trouble || sync.hold || sync.failed.size) return // tried again, now or later
-  let { known, local } = sync
-  let sent = fileOf(sync.me, known)
-  let { ops } = sync.plan(sync.files)
-  let now = fileOf(sync.me, sync.known)
-  Object.assign(sync, { known, local })
-  assert.deepEqual([ops.filter(op => !(op.do === 'delete' && known.get(op.key).gone)), now], [[], sent], message)
+  let everything = Object.assign(Object.create(sync), { known: new Known(sync.known), changed: new Changed(sync.me) })
+  let { ops } = everything.plan(sync.files)
+  let sent = new Mine(sync.me).from(sync.known), now = new Mine(sync.me).from(everything.known)
+  assert.deepEqual([ops.filter(op => !(op.do === 'delete' && sync.known.get(op.key).gone)), now], [[], sent], message)
 }
 
 test('random groups that look every 5 s, and skip what they can, end in step, whatever people edit', async t => {
@@ -1336,6 +1352,87 @@ for (let kind of ['tag', 'list']) {
     }
   })
 }
+
+// A round plans only what changed (changed.js). If that ever overlooks a change…
+const overlooked = [
+  ['“share now”', m => m.room.share()],
+  ['“receive now”', async m => { await m.room.receive(); await m.sync() }],
+  ['a round that fails', async m => {
+    let { folder } = m.room.sync, { write } = folder
+    folder.write = async () => { throw new Error('ENOSPC') }
+    await m.title('The disk is full'); await m.sync()
+    folder.write = write
+    await m.sync()
+  }],
+  ['a new start', async m => { await m.room.stop(); await m.again() }],
+  ['a look, when nothing happens in Tropy', async m => {
+    let look = async () => {
+      m.clock.tick(5000)
+      await m.room.background({ polled: true })
+      await m.room.queue // the check
+      await m.room.looking
+      return m.rounds()
+    }
+    m.rounds()
+    m.click()
+    assert.equal(await look(), 0, 'someone is busy')
+    assert.equal(await look(), 1)
+    assert.equal(await look(), 0)
+  }]
+]
+for (let [what, act] of overlooked) {
+  test(`a change that a round overlooked is found by ${what}`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    let g = group(t)
+    let ada = await g.join('ada', { photos: ['c1', 'c2'] }), ben = await g.join('ben', { photos: ['c1', 'c2'] })
+    await g.settle(ada, ben)
+    ada.clock = t.mock.timers
+    ada.again = () => g.join('ada', { tropy: ada.tropy })
+    let warnings = []
+    ada.room.sync.logger = { ...ada.room.sync.logger, warn: text => warnings.push(text) }
+    await ada.cmd('metadata.save', { ids: [2], data: { [TITLE]: { text: 'Overlooked', type } } })
+    let { sync } = ada.room, { changed, tropy } = sync
+    changed.all = tropy.adapter.getAllItemsFull() // as if a round had planned it
+    changed.items = new Map(changed.all.map(i => [i['@id'], i]))
+    await ada.sync(); await ben.sync()
+    assert.equal(ben.tropy.state().metadata[2]?.[TITLE]?.text, undefined, 'it is overlooked')
+    await act(ada)
+    await ben.sync()
+    assert.equal(ben.tropy.state().metadata[2]?.[TITLE]?.text, 'Overlooked')
+    if (/fails|start/.test(what)) return
+    assert.match(warnings.join('\n'), /^Troparcel: found what earlier rounds overlooked \(1\): field i:c2/)
+    await ada.title('And from now on'); await ada.sync()
+    assert.deepEqual([sync.distrust, sync.parts, warnings.length], [true, 0, 1], 'everything is planned')
+  })
+}
+
+test('a check of earlier rounds gives way to a look at the folder, and waits for one that the drive does not answer', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let g = group(t)
+  let photos = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']
+  let ada = await g.join('ada', { photos }), ben = await g.join('ben', { photos })
+  await g.settle(ada, ben)
+  await ada.title('Letter'); await ada.sync()
+  let { room } = ada, { sync } = room, checks = 0
+  assert.ok(sync.parts, 'something to check')
+  sync.check = async goOn => { checks++; while (goOn()) await tick(); return false } // of a very large project
+  let look = () => { t.mock.timers.tick(5000); return room.background({ polled: true }) }
+  ada.click()
+  await look() // someone is busy
+
+  let { folder } = sync, { changed } = folder, answer
+  folder.changed = async () => { await new Promise(resolve => { answer = resolve }); return changed.call(folder) }
+  let late = look()
+  await tick(); await tick()
+  assert.equal(checks, 0)
+  folder.changed = changed
+  answer(); await late; await tick()
+  assert.deepEqual([checks, room.checking], [1, true])
+
+  await ben.note('<p>From ben</p>'); await ben.sync()
+  await room.background({ polled: true })
+  assert.deepEqual(ada.notes(), ['From ben— ben'])
+})
 
 /** So many characters that make a file about as large. */
 const long = chars => [...crypto.randomBytes(chars)].map(b => String.fromCharCode(97 + b % 26)).join('')

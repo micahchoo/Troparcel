@@ -24,6 +24,8 @@
  * computer and the group last agreed on) and `files` (what each member says).
  */
 
+const { finish, pauses } = require('./slices')
+
 // An entry's number may not pass this, or one bad number would shut out
 // everyone who corrects it. Two entries at the limit are a tie.
 const MAX_AT = 2 ** 48
@@ -306,7 +308,11 @@ function regroup({ me, known, local, former, canon }) {
  *                apart: [{ place, by }], the items that a member groups otherwise
  *                skipped: { key: { at, v } } of my own file, on such an item
  */
-function plan({ me, local, known: before, files, former, restore = false, old = false, shareDeletions = true }) {
+const plan = what => finish(planSteps(what))
+
+/** plan(), which may pause (slices.js): in a large project it takes long enough to be felt. */
+function* planSteps({ me, local, known: before, files, former, restore = false, old = false, shareDeletions = true }) {
+  let isPause = pauses()
   let known = new Map()
   let ops = []
   let differences = []
@@ -322,6 +328,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   }
   let parked = {}
   for (let [key, k] of arrived(before, local)) {
+    if (isPause()) yield
     if (k.parked) parked[key] = { at: k.at, v: k.v }
     else known.set(key, k)
   }
@@ -352,6 +359,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     if (joined.size) groupsOf.set(name, groups)
     if (name !== me) for (let rep of others) apart.push({ place: `i:${rep}`, by: name })
     for (let [raw, e] of Object.entries(entries)) {
+      if (isPause()) yield
       let key = canon(raw, items)
       if (others.size && others.has(itemPhoto(key))) {
         if (name === me) skipped[raw] = e
@@ -404,6 +412,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   // --- What anyone may change: the latest change wins; a tie is shown, not settled
   let shared = new Set([...known.keys(), ...local.shared.keys(), ...theirs.keys()].filter(k => !OWNED.includes(kindOf(k)) && kindOf(k) !== 'item'))
   for (let key of shared) {
+    if (isPause()) yield
     if (placeState(placeOf(key)) !== 'here') {
       if (theirs.has(key)) { waiting.add(placeOf(key)); park(key, theirs.get(key)) }
       continue
@@ -473,6 +482,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   }
   for (let kind of OWNED) {
     for (let [key, r] of theirs) {
+      if (isPause()) yield
       if (kindOf(key) !== kind || r.v == null) continue
       let k = known.get(key)
       if (k && k.by !== me && !here.has(`${kind} ${k.id}`)) {
@@ -511,6 +521,7 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
     }
 
     for (let [key, k] of [...known]) {
+      if (isPause()) yield
       if (kindOf(key) !== kind) continue
       let e = here.get(`${kind} ${k.id}`)
       if (k.parked) continue
@@ -537,13 +548,6 @@ function plan({ me, local, known: before, files, former, restore = false, old = 
   return { known, ops, differences, waiting, apart, skipped }
 }
 
-/** The file this member publishes: the entries they were the last to change. */
-function fileOf(me, known) {
-  let entries = {}
-  for (let [key, k] of [...known].sort(([a], [b]) => a < b ? -1 : 1)) if (k.by === me) entries[key] = { at: k.at, v: k.v }
-  return entries
-}
-
 /**
  * The items this member's file names: those with several photos, and a photo
  * that is alone here and was, or is for someone else, one of several. Without its
@@ -560,4 +564,4 @@ function itemsOf(me, { groups, items }, files) {
   return { ...groups, ...Object.fromEntries([...alone].sort().map(p => [p, [p]])) }
 }
 
-module.exports = { plan, recognise, findSelections, MAX_AT, after, HIDDEN, OWNED, fileOf, itemsOf, digest, kindOf, placeOf, nameOf }
+module.exports = { plan, planSteps, recognise, findSelections, MAX_AT, after, HIDDEN, OWNED, itemsOf, digest, kindOf, placeOf, nameOf }

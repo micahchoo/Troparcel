@@ -18,7 +18,7 @@ Tropy project window                    the shared folder
                         plan() what to do, do it
 ```
 
-`room.js` runs a round when Tropy changes (after a pause of 2 s, or every 30 s for someone who types without one; one act after a pause, such as a tag, goes out sooner, unless rounds or writes are slow: `sendLater`) and looks at the folder every 5 s, one look at a time and without waiting for the drive, because a network drive may be slow or gone. When the folder tells of a change (`fs.watch`), it looks at once, but only once between two of those: that is a hint, many drives never give it, and on Windows it is not asked for (see `watch()` in `folder.js`). Its timers are Node’s: Chromium runs those of a hidden window once a minute. It skips the round when nothing a round reads changed: its own file as it wrote it is no change, nor is Tropy saving a note. A round reads the whole project, so in a large one it stops Tropy for a moment. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`: a whole record, and beside it a log of the changes since (`record.js`).
+`room.js` runs a round when Tropy changes (after a pause of 2 s, or every 30 s for someone who types without one; one act after a pause, such as a tag, goes out sooner, unless rounds or writes are slow: `sendLater`) and looks at the folder every 5 s, one look at a time and without waiting for the drive, because a network drive may be slow or gone. When the folder tells of a change (`fs.watch`), it looks at once, but only once between two of those: that is a hint, many drives never give it, and on Windows it is not asked for (see `watch()` in `folder.js`). Its timers are Node’s: Chromium runs those of a hidden window once a minute. It skips the round when nothing a round reads changed: its own file as it wrote it is no change, nor is Tropy saving a note. A round plans only what changed since the last one, and what hangs together with it (`changed.js`): in a large project, planning all of it stops Tropy for a moment. All of it is planned at every start, for “Share now” and “Receive now”, after a round that failed, after a restore, when a large part changed, and when a member split or merged items. After rounds that planned a part, Troparcel checks them once nothing at all has happened in Tropy for some seconds: it reads and plans everything, a few ms at a time, and stops when someone clicks or types, or when a look or a round is asked for (`Sync.check`). If it finds a change that they overlooked, it logs that once, makes the change, and plans everything in each round until Tropy is closed. Rounds never overlap. What the two sides last agreed on is in `~/.troparcel/rooms/`: a whole record, and beside it a log of the changes since (`record.js`).
 
 | Module | Job |
 |---|---|
@@ -34,6 +34,9 @@ Tropy project window                    the shared folder
 | `folder-room/due.js` | Whether a waiting time is over, also when the clock was set back |
 | `folder-room/folder.js` | The members' files: which to trust, which is newest, when to write |
 | `folder-room/record.js` | What was last agreed, on disk: a whole record and a log of changes |
+| `folder-room/changed.js` | Which part of a project a round must plan again |
+| `folder-room/mine.js` | The entries of this member's file, kept from round to round |
+| `folder-room/slices.js` | Long work a few ms at a time, so that it does not hold up Tropy's window |
 | `folder-room/member-file.js` | The bytes of one file: pack, and unpack with every check |
 | `folder-room/keys.js` | A person's signing key, and a private room's keys |
 | `folder-room/photos.js`, `item-jsonld.js` | Project rooms: photos out, missing items in |
@@ -112,7 +115,7 @@ CI (`.github/workflows/test.yml`) runs `npm test` with Tropy 1.17.3, and the dri
 
 1. **The entry:** choose its key and value in the table at the top of `plan.js`, give it a `digest`, and decide whether anyone may change it or only its author.
 2. **Tropy:** the reads and the write in `store-adapter.js`. Find the action creator in Tropy's source; add its type to `tropy-action-types.js` and to `tropy-drift.test.js`; add its rules to `fake-tropy.js`.
-3. **Both ways:** read it in `Tropy#read`, write it in `Tropy#create` or `#setFields`.
+3. **Both ways:** read it in `Tropy#read`, write it in `Tropy#create` or `#setFields`. If what it says depends on anything but its own item, `changed.js` must know the link; let `test/scenarios/only-changes.test.js` edit it.
 4. **The file:** the checks of its key and value in `member-file.js`; without them every member refuses the file.
 5. **Test:** a scenario in `test/scenarios/`, then a check in `test/e2e/folder-room.e2e.js`.
 

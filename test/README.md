@@ -19,6 +19,15 @@
 
 If Tropy surprises you, encode the surprise in `fake-tropy.js` and add the e2e check that proves it.
 
+## Planning only what changed
+
+A round plans only what changed (`src/folder-room/changed.js`). `harness/both-ways.js` plans everything as well, each round, with a Troparcel that kept nothing, and fails if the two differ in anything. `scenarios/only-changes.test.js` does that to random groups. `scenarios/links.test.js` takes each rule of `changed.js` out (`harness/without.js`), and fails if nothing then notices. After a change to `plan.js`, `changed.js`, `sync.js` or `store-adapter.js`, run more of them, and load it into the other scenarios:
+
+```
+SEEDS=2500 FROM=1001 node --test --import ./test/setup.js test/scenarios/only-changes.test.js
+node --test --import ./test/setup.js --import ./test/harness/both-ways.js test/scenarios/folder-room.test.js
+```
+
 ## End to end
 
 `npm run e2e` builds the plugin and starts Flatpak Tropy instances on Xvfb, each with its own `--data` folder and a fresh project. A scripted member (`ScriptedMember` in `e2e/harness.js`) writes a file in the shared folder where a test needs someone without a Tropy. The tests drive Tropy through its HTTP API and a test-only driver plugin, and check that every kind of data arrives once, is saved, and that Tropy logs no errors.

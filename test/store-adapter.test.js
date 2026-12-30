@@ -43,6 +43,33 @@ describe('store-adapter', () => {
     assert.deepEqual(new StoreAdapter(tropy.store, quiet).getAllItemsFull()[0].photo, [])
   })
 
+  it('sees every change, and when it was, though it keeps what did not change', () => {
+    let tropy = project({ text: 'one', modified: new Date(5000) }, { text: 'two', modified: new Date(1000) })
+    seedItem(tropy, { id: 2, photos: ['def456'] })
+    let kept = new StoreAdapter(tropy.store, quiet)
+    let change = (slice, id, more) => { let s = tropy.state(); tropy.replace({ ...s, [slice]: { ...s[slice], [id]: { ...s[slice][id], ...more } } }) }
+    let without = (slice, id) => { let s = tropy.state(), { [id]: _, ...rest } = s[slice]; tropy.replace({ ...s, [slice]: rest }) }
+    let steps = [
+      [5000, () => {}],
+      [7000, () => change('selections', 20, { x: 11, modified: new Date(7000) })],
+      [7000, () => change('tags', 100, { name: 'Renamed' })],
+      [8000, () => { change('transcriptions', 40, { id: 40, parent: 20, text: 't', created: new Date(8000) }); change('selections', 20, { transcriptions: [40] }) }],
+      [8000, () => change('metadata', 1, { [TITLE]: { text: 'Other', type: 'string' } })],
+      [5000, () => change('photos', 101, { selections: [] })],
+      [1000, () => change('photos', 101, { notes: [31] })], // deleted, though still in state.notes
+      [9000, () => change('items', 2, { modified: new Date(9000) })],
+      [1000, () => change('items', 2, { deleted: true })],
+      [1000, () => without('items', 2)],
+      [0, () => without('items', 1)]
+    ]
+    for (let [latest, act] of steps) {
+      act()
+      let fresh = new StoreAdapter(tropy.store, quiet)
+      assert.deepEqual(kept.getAllItemsFull(), fresh.getAllItemsFull(), String(act))
+      assert.equal(kept.latestChange(tropy.state()), latest, String(act))
+    }
+  })
+
   it('writes a note as HTML, with every node and mark Tropy has', () => {
     let doc = node('doc', [
       node('paragraph', [text('a < b & "c"')]),

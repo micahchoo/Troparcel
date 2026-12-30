@@ -4,7 +4,9 @@ const {
   TAG, ITEM, METADATA, NOTE, NAV, SELECTION, TRANSCRIPTION, LIST, ONTOLOGY
 } = require('./tropy-action-types')
 const photoName = require('./photo-name')
+const { footerUuid } = require('./note-footer')
 const { escapeHtml } = require('./sanitize')
+const { pauses } = require('./folder-room/slices')
 
 const TITLE = 'http://purl.org/dc/elements/1.1/title'
 const LEFT = 'This project is still opening, or closing. Try again in a moment.'
@@ -121,32 +123,62 @@ class StoreAdapter {
    * cycle over a large project where little changed costs reference
    * comparisons, not a rebuild of every item.
    */
-  getAllItemsFull() {
+  getAllItemsFull() { return this._look(this._getState()).items }
+
+  /** Those of these items that are here, as getAllItemsFull() gives them. */
+  getItemsFull(ids) {
+    this.getAllItemsFull()
+    return ids.map(id => (this._itemCache.get(id) || {}).value).filter(Boolean)
+  }
+
+  /** Every item, made from the state and not from what was kept of it. May pause after each. */
+  * freshItems() {
     let state = this._getState()
+    let items = []
+    let isPause = pauses()
+    for (let key of Object.keys(state.items)) {
+      if (isPause()) yield
+      let item = this._buildItemFull(state, Number(key))
+      if (item) items.push(item)
+    }
+    return items
+  }
+
+  /** Keep nothing of the items: the next look makes them all again. */
+  forgetItems() { this._itemCache = this._looked = null }
+
+  /** { items, latest } of a state: every item, nested, and when anything in the project last changed. */
+  _look(state) {
+    let last = this._looked
+    if (last && StoreAdapter.SHARED_SLICES.every(s => last.state[s] === state[s])) return last
     let cache = this._itemCache || (this._itemCache = new Map())
-    let result = []
+    let items = []
+    let latest = 0
     let seen = new Set()
     for (let key of Object.keys(state.items)) {
       let id = Number(key)
       seen.add(id)
       let deps = this._itemInputs(state, id)
       let hit = cache.get(id)
-      if (hit && sameRefs(hit.deps, deps)) {
-        result.push(hit.value)
-        continue
+      if (!hit || !sameRefs(hit.deps, deps)) {
+        hit = { deps, value: this._buildItemFull(state, id), latest: latestIn(state, state.items[key]) }
+        cache.set(id, hit)
       }
-      let value = this._buildItemFull(state, id)
-      cache.set(id, { deps, value })
-      if (value) result.push(value)
+      if (hit.value) items.push(hit.value)
+      if (hit.latest > latest) latest = hit.latest
     }
     for (let id of cache.keys()) if (!seen.has(id)) cache.delete(id)
-    return result
+    if (last && sameRefs(last.items, items)) items = last.items
+    this._looked = { state, items: Object.freeze(items), latest } // given out again
+    return this._looked
   }
 
   /** The state objects an item's nested form is built from. */
   _itemInputs(state, id) {
     let item = state.items[id]
-    let deps = [item, state.metadata[id], state.tags]
+    let deps = [item, state.metadata[id]]
+    for (let tid of (item && item.tags) || []) deps.push(state.tags[tid]) // only its own: one new tag is no change to every item
+    for (let lid of (item && item.lists) || []) deps.push(state.lists[lid]) // not nested, but tropy.js reads its name
     for (let pid of (item && item.photos) || []) {
       let photo = state.photos[pid]
       deps.push(photo, state.metadata[pid])
@@ -200,7 +232,7 @@ class StoreAdapter {
 
       for (let nid of (photo.notes || [])) {
         let note = state.notes[nid]
-        if (note) ep.note.push({ '@id': nid, html: this.htmlOf(note) })
+        if (note) ep.note.push(this._noteEntry(nid, note))
       }
 
       for (let txid of (photo.transcriptions || [])) {
@@ -225,7 +257,7 @@ class StoreAdapter {
         }
         for (let nid of (sel.notes || [])) {
           let note = state.notes[nid]
-          if (note) es.note.push({ '@id': nid, html: this.htmlOf(note) })
+          if (note) es.note.push(this._noteEntry(nid, note))
         }
         for (let txid of (sel.transcriptions || [])) {
           let tx = state.transcriptions[txid]
@@ -238,6 +270,11 @@ class StoreAdapter {
     }
 
     return enriched
+  }
+
+  _noteEntry(id, note) {
+    let html = this.htmlOf(note)
+    return { '@id': id, html, source: footerUuid(html) } // source: someone else wrote it
   }
 
   getAllTags() {
@@ -573,27 +610,7 @@ class StoreAdapter {
    * It goes back only when the project is put back from a backup, or when
    * the thing changed last is deleted.
    */
-  latestChange(s) {
-    let latest = 0
-    let see = (...things) => {
-      for (let { created, modified } of things.filter(Boolean)) {
-        latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
-      }
-    }
-    // Only what is listed: Tropy keeps a deleted note in its state until it closes.
-    let written = thing => {
-      see(thing, ...(thing.notes || []).map(id => s.notes[id]), ...(thing.transcriptions || []).map(id => s.transcriptions[id]))
-    }
-    for (let item of Object.values(s.items)) {
-      if (item.deleted) continue
-      see(item)
-      for (let photo of (item.photos || []).map(id => s.photos[id]).filter(Boolean)) {
-        written(photo)
-        for (let id of photo.selections || []) if (s.selections[id]) written(s.selections[id])
-      }
-    }
-    return latest
-  }
+  latestChange(state) { return this._look(state).latest }
 
   /**
    * Save fields of items, photos or selections, all or none of them.
@@ -824,6 +841,27 @@ function renderMark(html, { type, attrs }) {
     case 'overline': return `<span style="text-decoration: overline">${html}</span>`
     default: return html
   }
+}
+
+/** When an item, or something on it, last changed, in ms. */
+function latestIn(s, item) {
+  let latest = 0
+  let see = (...things) => {
+    for (let { created, modified } of things.filter(Boolean)) {
+      latest = Math.max(latest, new Date(modified || 0).getTime() || 0, new Date(created || 0).getTime() || 0)
+    }
+  }
+  // Only what is listed: Tropy keeps a deleted note in its state until it closes.
+  let written = thing => {
+    see(thing, ...(thing.notes || []).map(id => s.notes[id]), ...(thing.transcriptions || []).map(id => s.transcriptions[id]))
+  }
+  if (item.deleted) return 0
+  see(item)
+  for (let photo of (item.photos || []).map(id => s.photos[id]).filter(Boolean)) {
+    written(photo)
+    for (let id of photo.selections || []) if (s.selections[id]) written(s.selections[id])
+  }
+  return latest
 }
 
 function sameRefs(a, b) {

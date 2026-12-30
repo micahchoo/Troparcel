@@ -7,6 +7,7 @@ const { StoreAdapter, LEFT, TITLE } = require('../store-adapter')
 const { Journal } = require('../journal')
 const { findRoomFolder } = require('../sync-folders')
 const { Sync } = require('./sync')
+const { isDue } = require('./due')
 const { Signer, RoomKey, checkName, hash16 } = require('./keys')
 const { kindOf, placeOf, nameOf } = require('./plan')
 
@@ -15,6 +16,9 @@ const PATIENCE = 2000 // ms: how long closing waits for a folder that does not a
 const LAST_WAIT = 10 * 1000 // ms: how long closing waits for a round that such a folder holds up
 const SILENCE = 30 * 1000 // ms: a folder that has not answered for so long is a problem to show
 const SETTLE = 200 // ms: a sync app may write a file in pieces
+const QUIET = 4000 // ms without a click or a key: less than from one poll to the next
+const SPARE = 20 // checking what earlier rounds did takes at most one part in so many of the time
+const LONGEST_REST = 10 * 60 * 1000 // ms: between two such checks
 const LONGEST_WAIT = 30 * 1000 // ms: someone who types without a pause is shared this often
 const SOON = 250 // ms: the shortest wait after one act, such as a tag, before it is sent
 const SHARE = 10 // and at least so many times as long as the last round, which stops Tropy
@@ -39,6 +43,9 @@ class FolderRoom {
     this.state = 'idle'
     this.lastSync = null
     this.queue = Promise.resolve()
+    this.asked = 0 // looks and rounds, ever
+    this.checkAt = 0 // from when check() may work again
+    this.checking = false
     this.arrived = [] // while photos are still coming: what to say at the end
   }
 
@@ -58,6 +65,7 @@ class FolderRoom {
     if (!this.options.autoSync || this.stopping) return
     this.unsubscribe = this.adapter.subscribe(change => this.sendLater(change))
     this.poll = timers.setInterval(() => {
+      if (this.checking) return // it would never end in a project where it takes longer than this
       this.mayHurry = true
       this.background({ polled: true })
     }, this.options.filePollInterval)
@@ -113,7 +121,7 @@ class FolderRoom {
     let wait = work => late ? Promise.race([work, late]) : work
     this.adapter.finish()
     if (this.photos) this.photos.stop()
-    if (this.sync && this.sync.folder.waiting && await this.answers()) await wait(this.share().catch(() => {}))
+    if (this.sync && this.sync.folder.waiting && await this.answers()) await wait(this.run({ send: true, receive: false, urgent: true }).catch(() => {}))
     this.stopping = true
     timers.clearTimeout(this.next)
     timers.clearTimeout(this.turn)
@@ -167,11 +175,13 @@ class FolderRoom {
    */
   background({ polled = false } = {}) {
     if (!this.looking) {
+      this.asked++
       this.looking = this.queue.then(() => this.look()).catch(err => err).then(async news => {
         this.looking = null
         let { syncMode, autoSync } = this.options
         let what = { send: syncMode !== 'pull', receive: syncMode === 'auto' }
         await this.run(what, { news, polled: this.polled })
+        if (!this.hasMore(what)) this.check()
         if (!autoSync || !this.hasMore(what)) return
         timers.clearTimeout(this.next)
         this.next = timers.setTimeout(() => this.background({ polled: true }), 0)
@@ -218,19 +228,20 @@ class FolderRoom {
     }, SETTLE)
   }
 
-  share() { return this.now({ send: true, receive: false, urgent: true }) }
-  receive() { return this.now({ send: false, receive: true, urgent: true }) }
+  share() { return this.now({ send: true, receive: false, urgent: true, whole: true }) }
+  receive() { return this.now({ send: false, receive: true, urgent: true, whole: true }) }
 
   /** Rounds someone asked for, until the photos have travelled too. Say so if they could not run. */
   async now(what) {
     let done = await this.run(what)
-    while (this.hasMore(what)) done.push(...await this.run(what))
+    while (this.hasMore(what)) done.push(...await this.run({ ...what, whole: false }))
     if (!this.sync || this.notNow) throw new Error(LEFT)
     if (this.sync.hold) throw new Error('Your sync app is still copying the others’ files. Nothing was shared or received yet. Troparcel does it by itself when they are here.')
     return done
   }
 
   run(what, when = {}) {
+    this.asked++ // a check gives way
     let round = this.queue.then(() => this.stopping ? [] : this.round(what, when))
     this.queue = round.catch(() => {})
     return round
@@ -302,6 +313,30 @@ class FolderRoom {
     }
   }
 
+  /**
+   * If nothing at all has happened in Tropy for some seconds, check what the
+   * rounds that planned only a part did (sync.js). It has a turn of its own, and
+   * gives way to all else: a click, a key, a look at the folder, a round. A
+   * later look then begins it again.
+   */
+  check() {
+    let turn = this.queue.then(async () => {
+      let now = this.store.getState()
+      if (this.still !== now) Object.assign(this, { still: now, stillSince: Date.now() })
+      let isQuiet = Date.now() - this.stillSince >= QUIET && !this.debounce
+      if (!isQuiet || this.stopping || !this.isOpen() || !this.sync || !this.sync.parts || !isDue(this.checkAt, Date.now(), LONGEST_REST)) return
+      let { asked, sync } = this, from = performance.now()
+      this.checking = true
+      let ended = await sync.check(() => !this.stopping && this.asked === asked && this.store.getState() === now)
+      this.checking = false
+      this.checkAt = Date.now() + Math.min(SPARE * (performance.now() - from), LONGEST_REST)
+      if (!ended || !sync.distrust || this.stopping) return
+      this.again = true
+      this.background()
+    })
+    this.queue = turn.catch(() => { this.checking = false })
+  }
+
   /** Did the last round leave photos that can travel at once? */
   hasMore({ send, receive }) {
     if (!this.photos || this.stopping || this.notNow || this.sync.hold || this.state === 'offline') return false
@@ -370,6 +405,7 @@ class FolderRoom {
 
   /** `key` as dashboardStatus() gave it. */
   async resolveConflict(key, choice) {
+    this.asked++
     let turn = this.queue.then(async () => {
       let d = this.sync && this.sync.differences.find(d => d.key === key)
       if (!d) throw new Error('That is already settled.')
