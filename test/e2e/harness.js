@@ -35,6 +35,12 @@ let bundle = process.env.TROPARCEL_BUNDLE || path.join(ROOT, 'index.js')
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
+// A signal (a time limit, Ctrl+C) ends Node without its 'exit' event, and then every Tropy would stay open.
+// A program with a handler of its own, such as film.js, ends in its own way.
+for (let [signal, number] of [['SIGTERM', 15], ['SIGINT', 2], ['SIGHUP', 1]]) {
+  process.on(signal, () => { if (process.listenerCount(signal) === 1) process.exit(128 + number) })
+}
+
 /** A server listening on `where`, or null when something else has it. */
 function listen(where) {
   return new Promise(resolve => {
@@ -105,6 +111,28 @@ function killMatching(marker, signal = 'SIGTERM', is = () => true) {
     }
   }
   return killed
+}
+
+/**
+ * Kill a process group and the children its members started in groups of their
+ * own. Flatpak's portal starts one of Tropy's helpers so, without the marker
+ * in its arguments; once the portal is gone, nothing leads to it, and it stays.
+ */
+function killGroup(group, signal) {
+  let all = []
+  for (let pid of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(pid)) continue
+    try {
+      let stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
+      let [, parent, its] = stat.slice(stat.lastIndexOf(')') + 2).split(' ').map(Number) // a name can contain spaces
+      all.push({ pid: Number(pid), parent, group: its })
+    } catch { /* gone */ }
+  }
+  let members = new Set(all.filter(p => p.group === group).map(p => p.pid))
+  let children = all.filter(p => p.group !== group && members.has(p.parent))
+  for (let pid of [-group, ...children.map(p => p.pid)]) {
+    try { process.kill(pid, signal) } catch { /* gone */ }
+  }
 }
 
 /** Tropy's own HTTP API: that of 1.17, or the one 1.18 replaced it with. */
@@ -264,7 +292,7 @@ class TropyInstance {
       : spawn('xvfb-run', ['-a', ...tropy], { detached: true, env, stdio: ['ignore', out, out] })
     let dataDir = this.dataDir
     process.on('exit', () => {
-      try { process.kill(-this.proc.pid, 'SIGKILL') } catch { /* gone, or stopped */ }
+      if (this.proc) killGroup(this.proc.pid, 'SIGKILL')
       killMatching(`--data=${dataDir}`, 'SIGKILL')
     })
 
@@ -306,7 +334,7 @@ class TropyInstance {
     // Tropy alone first, and it stops its own helpers. When they go with it, it cannot shut down, and dumps core.
     killMatching(marker, 'SIGTERM', isTropy)
     await until(`${this.name} to quit`, () => killMatching(marker, 0, isTropy) === 0, { timeout: 2000, every: 50 }).catch(() => {})
-    try { process.kill(-this.proc.pid, 'SIGTERM') } catch { /* gone */ }
+    killGroup(this.proc.pid, 'SIGTERM')
     killMatching(marker, 'SIGTERM')
     await until(`${this.name} to close`, () => killMatching(marker, 0) === 0, { timeout: 2000, every: 100 }).catch(() => {})
     killMatching(marker, 'SIGKILL')
