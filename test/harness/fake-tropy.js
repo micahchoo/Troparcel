@@ -239,7 +239,7 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
     'item.import'({ data }) {
       need(Array.isArray(data), 'item.import: payload.data must be JSON-LD nodes')
       need(Object.keys(state.ontology.template).length, 'item.import: templates not loaded yet')
-      let s = { ...state, items: { ...state.items }, photos: { ...state.photos } }
+      let s = { ...state, items: { ...state.items }, photos: { ...state.photos }, selections: { ...state.selections } }
       for (let node of data) {
         let list = (node[`${TROPY}photo`] || [])[0]
         need(list && Array.isArray(list['@list']), 'item.import: an item without photos')
@@ -254,6 +254,14 @@ function fakeTropy(initial = {}, { version = '1.17', without = [] } = {}) {
             id: pid, item: id, checksum: val('checksum'), path: val('path'),
             mimetype: val('mimetype'), filename: val('filename'), page: val('page') || 0,
             notes: [], selections: [], transcriptions: []
+          }
+          // One region that its tables do not take, and the whole item is skipped
+          for (let r of p[`${TROPY}selection`] ? p[`${TROPY}selection`][0]['@list'] : []) {
+            let [x, y, width, height, angle = 0] = ['x', 'y', 'width', 'height', 'angle'].map(k => r[`${TROPY}${k}`] && r[`${TROPY}${k}`][0]['@value'])
+            need([x, y].every(Number.isFinite) && width >= 0 && height >= 0 && angle >= 0 && angle <= 360, 'item.import: bad region')
+            let sid = nextId++
+            s.selections[sid] = { id: sid, photo: pid, x, y, width, height, angle, notes: [], transcriptions: [] }
+            s.photos[pid].selections.push(sid)
           }
           // Tropy's import keeps keys it does not know as photo metadata
           let title = p['http://purl.org/dc/elements/1.1/title']

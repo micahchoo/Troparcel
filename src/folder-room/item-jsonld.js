@@ -1,6 +1,7 @@
 'use strict'
 
 const path = require('path')
+const photoName = require('../photo-name')
 const { TITLE } = require('../store-adapter')
 
 /** An item and its photos in the form Tropy's import reads. */
@@ -25,9 +26,10 @@ function extension(photo) {
   return '.' + sub.replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '')
 }
 
-/** One item in Tropy's JSON-LD export form, with full IRIs. */
-function toJsonLd({ record, files }) {
+/** One item in Tropy's JSON-LD export form, with full IRIs. `regions`: photo name → what is drawn on it. */
+function toJsonLd({ record, files }, regions = new Map()) {
   let lit = value => [{ '@value': value }]
+  let left = new Map(regions) // an item may hold a photo twice: the first gets them
   let node = {
     '@type': [`${TROPY}Item`],
     [`${TROPY}photo`]: [{
@@ -40,6 +42,16 @@ function toJsonLd({ record, files }) {
         for (let f of PHOTO_FIELDS) if (p[f] != null) photo[`${TROPY}${f}`] = lit(p[f])
         // Any other key is photo metadata to Tropy's import: the photo's name
         if (p.title) photo[TITLE] = lit(p.title)
+        let drawn = left.get(photoName(p))
+        if (drawn) {
+          left.delete(photoName(p))
+          photo[`${TROPY}selection`] = [{
+            '@list': drawn.map(v => Object.fromEntries([
+              ['@type', [`${TROPY}Selection`]],
+              ...['x', 'y', 'width', 'height', 'angle'].map(f => [`${TROPY}${f}`, lit(v[f] || 0)])
+            ]))
+          }]
+        }
         return photo
       })
     }]

@@ -176,6 +176,15 @@ class Tropy {
     return lists('selections', photo) ? digest(kind, { ...s, on: `p:${photoName(photo)}` }) : null
   }
 
+  /** The selections on the photos of these names now: photo name → ids, in order. `names`: a Map or Set. */
+  regionsOn(names) {
+    let on = new Map()
+    if (names.size) for (let p of Object.values(this.adapter._getState().photos)) {
+      if (p.checksum && names.has(photoName(p)) && !on.has(photoName(p))) on.set(photoName(p), p.selections || [])
+    }
+    return on
+  }
+
   /** The notes and transcriptions on a selection now, as [kind, id]. */
   whatIsOn(id) {
     let { notes = [], transcriptions = [] } = this.adapter._getState().selections[id] || {}

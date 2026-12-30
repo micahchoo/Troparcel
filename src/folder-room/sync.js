@@ -130,10 +130,62 @@ class Sync {
       this.old = false
       // Photos last: a large one takes longer than everything above
       if (send && this.photos) await this.photos.copy({ urgent })
-      if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent }))
+      if (receive && this.photos) done.push(...await this.photos.importMissing(files, { save: () => this.save(), urgent, withRegions: this.regionsWith(files) }))
       if (this.photos && this.photos.failing) this.trouble = true
       return done
     } finally { this.save() } // cut short, too: the next round goes on from there
+  }
+
+  /**
+   * For photos that are imported (photos.js): the regions others drew on them
+   * come in with them. Made one by one, Tropy reads the whole photo again for
+   * each (regionsLast); an import reads none, and Tropy makes the small
+   * pictures when someone looks at the photo. Only what is plain: the next
+   * rounds make the rest, and what is written on the regions.
+   */
+  regionsWith(files) {
+    let on = null // photo name → [{ key, by, at, v }]
+    return async (names, work) => {
+      on = on || this.plainRegions(files)
+      let coming = new Map()
+      for (let name of names) {
+        let regions = (on.get(name) || []).filter(({ key }) => !this.known.has(key))
+        if (regions.length) coming.set(name, regions)
+      }
+      let all = [...coming.values()].flat()
+      for (let { key, by, at, v } of all) this.known.set(key, { by, at, coming: v })
+      if (all.length) this.save() // killed after that, the next start finds them (plan.js, arrived)
+      await work(new Map([...coming].map(([name, regions]) => [name, regions.map(({ v }) => v)])))
+      // At once, as in apply(): later, the person may have changed one
+      let done = []
+      let here = this.tropy.regionsOn(coming)
+      for (let [name, regions] of coming) {
+        let ids = here.get(name) || [] // in the order of the import
+        if (ids.length < regions.length) continue // the next round looks what became of them
+        for (let [i, { key, by, at, v }] of regions.entries()) {
+          this.known.set(key, { by, at, id: ids[i], on: v.on, seen: this.tropy.digestNow('selection', ids[i]) || '', src: digest('selection', v) })
+          done.push({ do: 'create', key, by })
+        }
+      }
+      return done
+    }
+  }
+
+  /**
+   * The regions that plan() would make, on each photo. Not one that several
+   * files name, or mine: plan() knows which counts. Nor one that Tropy's
+   * tables refuse: its item would not come.
+   */
+  plainRegions(files) {
+    let found = new Map()
+    for (let { name, entries } of files) {
+      for (let [key, { at, v }] of Object.entries(entries)) {
+        if (kindOf(key) !== 'selection' || !this.shares(key)) continue
+        let isPlain = !found.has(key) && name !== this.me && v && v.on.startsWith('p:') && v.width >= 0 && v.height >= 0 && !(v.angle < 0 || v.angle > 360)
+        found.set(key, isPlain ? { key, by: name, at, v } : null)
+      }
+    }
+    return Map.groupBy([...found.values()].filter(Boolean), ({ v }) => v.on.slice(2))
   }
 
   /**

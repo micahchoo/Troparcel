@@ -5,6 +5,13 @@
 - Fixed: when Tropy crashed just as a colleague's move of a region arrived, that
   region did not follow its author any more: later moves, and its deletion, did not
   reach you.
+- When you join a room that shares photos, the regions (selections) your colleagues
+  drew come in together with the photos. Before, Tropy read the whole photo again for
+  each region, about a third of a second each: 300 regions took a minute and a half,
+  and the notes on them waited. Now they are there in a second or two, and the notes
+  a few seconds later. Regions on a PDF or a TIFF that you had not looked at yet did
+  not come at all in Tropy 1.17; they do now. The first time you look at a photo, the
+  small pictures of its regions are grey boxes for some seconds, while Tropy makes them.
 
 ## v7.4.1 (2026-12-29) — Tropy closes while regions arrive
 
