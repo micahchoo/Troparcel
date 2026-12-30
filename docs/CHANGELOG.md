@@ -1,5 +1,21 @@
 # Troparcel Changelog
 
+## v7.4.0 (2026-12-29) — Your work goes out while regions arrive
+
+Members with 7.0.1 and later can share one room.
+
+- While Tropy makes a colleague's regions, your own edits no longer wait for all of
+  them, and neither does a colleague's next note. Troparcel now stops about every
+  2 seconds to send and receive what came meanwhile, and then goes on. Its page
+  says how much is still to come.
+
+### Known limits
+
+- Tropy 1.17.3 does not close while it makes a region, with or without Troparcel.
+  While many regions arrive, wait until Troparcel's page says no more are to come.
+  After a forced stop, the next start brings the rest.
+- The limits of 7.3.0 below stay, except that your own edits wait for regions.
+
 ## v7.3.0 (2026-12-29) — Notes before regions
 
 Members with 7.0.1 and later can share one room.

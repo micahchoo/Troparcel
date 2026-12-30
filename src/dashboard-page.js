@@ -217,6 +217,8 @@ function render(s) {
         : $('p', {}, 'Nobody else has shared anything here yet.')))
     const need = attention(e)
     if (need) kids.push(need)
+    if (e.toMake) kids.push($('section', {}, $('h2', {}, 'Still arriving'),
+      $('p', {}, e.toMake + (e.toMake === 1 ? ' region that a collaborator marked is' : ' regions that collaborators marked are') + ' still to be added to this project, with the notes on ' + (e.toMake === 1 ? 'it' : 'them') + '. You can go on working.')))
     if (e.photosWaiting) kids.push($('section', {}, $('h2', {}, 'Photos on their way'),
       $('p', {}, e.photosWaiting + (e.photosWaiting === 1 ? ' item waits' : ' items wait') + ' for photos a collaborator has not finished uploading.')))
     kids.push($('section', {}, $('h2', {}, 'Recent'),
