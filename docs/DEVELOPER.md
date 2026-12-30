@@ -125,7 +125,7 @@ CI (`.github/workflows/test.yml`) runs `npm test` with Tropy 1.17.3, and the dri
 
 `npm run build` bundles `src/plugin.js` and its dependencies into `index.js` (esbuild, CommonJS, Node target). `npm run pack` makes `troparcel.zip` with the three files Tropy needs, `package.json`, `index.js` and `icon.svg`, in a folder `troparcel`. Without that folder, Tropy does not find the plugin.
 
-The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.4.0` to the address for a release. So `main` must always work.
+The installer (`npx github:micahchoo/Troparcel install`) takes what is on `main`, not the last release. Add `#v7.4.1` to the address for a release. So `main` must always work.
 
 To release:
 
