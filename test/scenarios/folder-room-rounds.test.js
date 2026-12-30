@@ -696,10 +696,12 @@ test('on a disk that answers at once, nothing is asked of it that was not before
   let look = ['readdir letters', 'stat ada', 'stat ben']
   let does = async (what, work, expected) => { asked.length = 0; await work(); assert.deepEqual(asked, expected, what) }
 
+  // Two files of one size would need one question more (Folder.setApart): text that gzip cannot shorten keeps them apart
+  let long = bytes => crypto.randomBytes(bytes).toString('hex')
   await does('nothing new', () => ada.sync(), look)
-  await ada.title('Mine')
+  await ada.title(long(100))
   await does('my edit', () => ada.sync(), [...look, ...write])
-  await ada.title('Mine too')
+  await ada.title(long(200))
   await does('“share now”', () => ada.room.share(), [...look, ...write])
   await ben.title('His'); await ben.sync()
   await does('a colleague’s edit', () => ada.sync(), [...look, 'readFile ben', 'record'])
