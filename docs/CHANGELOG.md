@@ -1,6 +1,8 @@
 # Troparcel Changelog
 
-## Unreleased
+## v7.3.0 (2026-12-29) — Notes before regions
+
+Members with 7.0.1 and later can share one room.
 
 - When a colleague's work arrives, everything else now comes before new regions
   (selections). For each region Tropy reads the whole photo again, which takes a
@@ -14,6 +16,14 @@
   checks them. In a private room, sending or receiving a photo of 300 MB stopped
   Tropy for about half a second; now for a few hundredths of a second at most.
   Tropy itself still stops for a moment when it takes in a photo that large.
+
+### Known limits
+
+- While Tropy makes a colleague's regions, your own edits wait to be sent. With 60
+  regions on large photos, a note went out after 19 seconds.
+- If two people already have the same notes, and the shared file reaches one of
+  them late, that person can get each note twice.
+- The limits of 7.2.0 below stay.
 
 ## v7.2.0 (2026-12-29) — Shorter stops in large projects
 
