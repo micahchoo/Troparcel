@@ -97,6 +97,7 @@ Each was checked against Tropy's source.
 - **A deleted selection stays in `state.selections`.** Tropy's selections reducer has no delete case; only the photo's `selections` list loses it. Read a photo's children through its lists.
 - **`item.import` with `payload.data` takes Tropy's JSON-LD export** and trusts it: each photo's checksum, mimetype and size come from the JSON, not the file, and no duplicate check runs. `item-jsonld.js` writes full IRIs, so no context is needed. As it starts, Tropy 1.17 also leaves item view and clears the search (`nav.update`); `importItems` puts both back in the same store notification, before React draws.
 - **A note on a selection needs its `photo` too.** Without it Tropy 1.17 ignores `selection` and puts the note on what the person is looking at.
+- **`selection.create` reads the whole photo again** and makes small pictures of the region before it ends: about 0.3 s for a photo of 12 megapixels, where `note.create` takes 2 to 4 ms. So `apply` in `sync.js` makes new regions last.
 - **Change a selection with `selection.save`,** never by making it again: notes and transcriptions sit on it.
 - **Tag colours are preset names** (`red`, `green`, …), not hex values.
 - **The photo checksum is the MD5 of the stored file**, computed after any conversion at import.

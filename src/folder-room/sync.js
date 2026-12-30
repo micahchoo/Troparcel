@@ -347,22 +347,22 @@ class Sync {
       away.clear()
       for (let things of groups) stuck = await this.takeAway(things, { local, read, stuck, done, settled }) || stuck
     }
-    for (let op of ops.filter(op => !isField(op))) {
+    let one = async op => {
       let kind = kindOf(op.key)
       let thing = goesAway(op, local)
       if (thing) {
         let group = `${kind} ${thing.name || ''}`
         if (away.has(group)) away.get(group).push(thing); else away.set(group, [thing])
-        continue
+        return
       }
       if (op.do !== 'set') await takeAway() // in the order of `ops`; what is set waits until the end
       if (stuck && kind === 'note' && op.id != null) {
         if (op.do === 'replace') failed.push([op.key, null])
         this.trouble = this.missed = true
-        continue
+        return
       }
       try {
-        if (op.id != null && !this.isUntouched(op, read)) { this.leave(op, local); continue }
+        if (op.id != null && !this.isUntouched(op, read)) { this.leave(op, local); return }
         this.copy(op, local) // no await from the check to the command: nothing can be typed in between
         if (op.do === 'set') {
           let place = placeOf(op.key)
@@ -380,7 +380,7 @@ class Sync {
           if (op.do === 'replace' && kind === 'selection') { // in place: notes sit on it
             await this.tropy.adapter.saveSelection(op.id, op.v)
             settled(op, { id: op.id, on: op.v.on, seen: this.tropy.digestNow(kind, op.id) || '' })
-            continue
+            return
           }
           if (op.do === 'replace') await this.tropy.remove(kind, [op.id])
           let uuid = op.key.slice(kind.length + 1)
@@ -398,8 +398,9 @@ class Sync {
         this.warn(op.key, `${op.do} ${op.key}: ${err.message}`)
       }
     }
+    let [soon, late] = regionsLast(ops.filter(op => !isField(op)))
+    for (let op of soon) await one(op)
     await takeAway()
-    this.retryLater(failed, early)
     for (let [name, { kind, v, ids, ops }] of assign) {
       try {
         let most = this.tropy.mostAtOnce(kind, v.name)
@@ -413,6 +414,8 @@ class Sync {
         this.warn(name, `${kind} “${v.name}”: ${err.message}`)
       }
     }
+    for (let op of late) await one(op)
+    this.retryLater(failed, early)
     return done
   }
 
@@ -700,6 +703,22 @@ function goesAway(op, local) {
   if (op.do !== 'set' || op.v) return null
   let place = placeOf(op.key)
   return { op, kind, id: local.ids.get(place), name: op.key.slice(kind.length + place.length + 2) }
+}
+
+/**
+ * `ops` in two parts: the new regions, each with what is on it, are the second.
+ * For each region Tropy reads its whole photo again and makes small pictures of
+ * it: about 0.3 s for one of 12 megapixels. A note takes a few ms.
+ */
+function regionsLast(ops) {
+  let on = new Map(ops.filter(op => op.do === 'create' && kindOf(op.key) === 'selection').map(op => [`s:${op.key.slice(10)}`, [op]]))
+  let soon = []
+  for (let op of ops) {
+    if (op.do === 'create' && kindOf(op.key) === 'selection') continue
+    let region = op.v && on.get(op.v.on)
+    if (region) region.push(op); else soon.push(op)
+  }
+  return [soon, [...on.values()].flat()]
 }
 
 /** ms until the next try, after so many that failed. */

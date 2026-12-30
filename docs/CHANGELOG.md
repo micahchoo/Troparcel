@@ -1,5 +1,11 @@
 # Troparcel Changelog
 
+## Unreleased
+
+- When a colleague's work arrives, everything else now comes before new regions
+  (selections). For each region Tropy reads the whole photo again, which takes a
+  part of a second. Notes and tags used to wait for all of them.
+
 ## v7.2.0 (2026-12-29) — Shorter stops in large projects
 
 Members with 7.0.1 and later can share one room.
